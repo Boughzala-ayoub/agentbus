@@ -1955,10 +1955,14 @@ func freshFolder(home string) bool {
 }
 
 // notPackedLine is what a source build prints instead of a sign-in link.
-// Release binaries pack the cockpit; go install and go build do not.
+// Release binaries pack the cockpit; go install and go build do not, and get
+// the API only (#147). It ends with the one command that adds the cockpit.
 func notPackedLine(listen string) string {
-	return "The cockpit is not packed in this build. Install a release to get it (brew install staysup/tap/agentbus, or the install script in the README), or from a clone run tools/pack-cockpit.sh. The API's docs: http://" + linkHost(listen) + "/docs"
+	return "The cockpit is not packed in this build: go install and go build serve the API only (its docs: http://" + linkHost(listen) + "/docs). To add the cockpit, install the release: " + installCommand
 }
+
+// installCommand is the install script's one line, as the README gives it.
+const installCommand = "curl -fsSL https://raw.githubusercontent.com/staysup/agentbus/main/install.sh | sh"
 
 // dataFolderLine is what agentbus up says about its data folder when it
 // starts: which one, and whether it is new or what an earlier run left in

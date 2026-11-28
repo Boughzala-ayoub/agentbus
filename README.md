@@ -53,7 +53,7 @@ brew install staysup/tap/agentbus
 go install github.com/staysup/agentbus/cmd/agentbus@latest
 ```
 
-A source build has no cockpit. Use the install script or Homebrew to follow the Quickstart, or from a clone run `tools/pack-cockpit.sh` then `go build`.
+A source build serves the API only, with no cockpit; `agentbus up` then prints the one command that adds it.
 
 The install script takes `AGENTBUS_INSTALL_DIR` (another folder) and `AGENTBUS_VERSION` (another
 release). Check the install with `agentbus version`. If `~/.local/bin` is not on your PATH, the

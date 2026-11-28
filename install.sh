@@ -362,7 +362,8 @@ case ":$PATH:" in
 esac
 say ""
 if [ -n "$profiled" ]; then
-  say "Next: $profiled up"
+  say "Next: $profiled up -open"
 else
-  say "Next: agentbus up"
+  say "Next: agentbus up -open"
 fi
+say "It opens the cockpit in your browser, signed in."
