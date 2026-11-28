@@ -294,6 +294,17 @@ func fakeAgent() {
 			}
 		}
 	}
+	// With AGENTBUS_FAKE_WRITE_FIRST, files the turn writes in its folder
+	// before its tool call (AGENTBUS_FAKE_MCP), in AGENTBUS_FAKE_WRITE's
+	// shape; AGENTBUS_FAKE_WRITE's come after it.
+	if w := os.Getenv("AGENTBUS_FAKE_WRITE_FIRST"); w != "" {
+		for _, kv := range strings.Split(w, ";") {
+			rel, c, _ := strings.Cut(kv, "=")
+			p := filepath.FromSlash(rel)
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.WriteFile(p, []byte(c), 0o644)
+		}
+	}
 	// With AGENTBUS_FAKE_MCP, one tools/call to control's tool server
 	// ($AGENTBUS_URL/api/v0/mcp) with its own token, as Claude Code calls an
 	// AgentBus tool: the value is the call's params. "<status> <body>" goes to

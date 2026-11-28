@@ -34,6 +34,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -101,7 +102,7 @@ type Access struct {
 // subscription, openrouter, api or a provider's name (harness.Providers).
 func accessKnown(access string) bool {
 	switch access {
-	case "", harness.Subscription, harness.OpenRouter, harness.API:
+	case "", harness.Subscription, harness.OpenRouter, harness.API, harness.None:
 		return true
 	}
 	_, ok := harness.ProviderOf(access)
@@ -382,7 +383,16 @@ type Ended struct {
 	ExitCode  int
 	Stopped   bool // a stop came while it ran
 	Unsettled bool // the gateway's writes could not be confirmed
+	// Output and OutputBytes, for a harness with no model (Info.NoModel):
+	// the end of what it wrote to stdout and stderr together, at most
+	// NoModelOutput bytes, and all the bytes it wrote. Its result.
+	Output      string
+	OutputBytes int64
 }
+
+// NoModelOutput bounds the end of a no-model turn's output its result keeps,
+// as a command's was (16 KiB).
+const NoModelOutput = 16 << 10
 
 // Done is closed once the turn's run.ended is stored.
 func (t *Turn) Done() <-chan struct{} { return t.done }
@@ -801,6 +811,17 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	cmd := exec.Command(l.Path)
 	asked := askedBy(t.origin)
 	cmd.Env = turnEnv(l.Env, os.Environ(), apiURL, childTok, e.cfg.APIDir, asked)
+	noModel := h.Info().NoModel
+	if noModel {
+		// A harness with no model runs a command line someone else wrote: it
+		// gets the runner's environment without AgentBus's own variables, so
+		// no turn token, as a command AgentBus ran always did.
+		parent := l.Env
+		if parent == nil {
+			parent = os.Environ()
+		}
+		cmd.Env = commandEnv(parent, t.folder)
+	}
 	// The host's own environment, before e.home swaps in a clean session home:
 	// Copy mode hides the CLI's real login file, which sits under the host HOME,
 	// not the empty session home (its login file does not exist).
@@ -829,6 +850,11 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		}
 		needsCleanHome = needNew || existingClean
 		makeClean = makeClean || needNew
+	}
+	// A command line runs in the runner's own home, as the runner's own
+	// commands do: its build and package caches are the runner user's.
+	if noModel {
+		needsCleanHome = false
 	}
 	if e.cfg.Homes != "" && needsCleanHome {
 		var made bool
@@ -914,7 +940,13 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	// There is no whole-process wall — a Direct turn, and a Copy turn on a
 	// harness without its own command sandbox, run unwrapped.
 	perCommand := t.copy && h.Info().CopySandbox
-	spec := turnSpec(hint, t.resumeID, t.model, w, perm, t.context+t.prompt)
+	// A harness with no model runs its prompt as a command line: its own
+	// prompt alone, never the earlier conversation (t.context) ahead of it.
+	prompt := t.context + t.prompt
+	if noModel {
+		prompt = t.prompt
+	}
+	spec := turnSpec(hint, t.resumeID, t.model, w, perm, prompt)
 	spec.Access = t.access
 	// Copy mode: hand the harness its own per-command sandbox for this turn —
 	// the copy writable, its login file hidden (so Connect's stand-in is used),
@@ -1089,7 +1121,8 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		closeHoldWhy(msg)
 		return nil, refuse(code, msg)
 	}
-	copied := pipes.copy(io.MultiWriter(ids, out), io.MultiWriter(out, errs))
+	wrote := &byteCount{}
+	copied := pipes.copy(io.MultiWriter(ids, out, wrote), io.MultiWriter(out, errs, wrote))
 	started = true
 	begun := e.cfg.Now()
 	kind := "run"
@@ -1120,6 +1153,11 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			// The stop's own deadline: no second grace period.
 			tree.end(max(0, time.Until(killAt)))
 		case stoppedBySignal(code) || e.runs.isStopping():
+			tree.end(e.cfg.RunGrace)
+		case noModel:
+			// A command line's end is the end of all it started, as a
+			// command AgentBus ran always was (review P2, 2026-11-28): what
+			// it left running would outlive its time limit and its stop.
 			tree.end(e.cfg.RunGrace)
 		}
 		// A process the child left behind can keep its output open; the
@@ -1153,6 +1191,13 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		e.readModels(t.session, t.harness)
 		e.runs.release(cmd, t.session)
 		res.end = Ended{ExitCode: code, Stopped: stopped, Unsettled: unsettled}
+		if noModel {
+			b, _ := out.Bytes()
+			if len(b) > NoModelOutput {
+				b = b[len(b)-NoModelOutput:]
+			}
+			res.end.Output, res.end.OutputBytes = strings.ToValidUTF8(string(b), ""), wrote.n.Load()
+		}
 		close(res.done)
 	}()
 	return res, nil
@@ -1435,6 +1480,14 @@ func (e *Engine) keepOutput(t turn, args []string, code int, ended time.Time, ou
 		buf.WriteByte('\n')
 	}
 	e.cfg.RunLog(t.session, buf.Bytes())
+}
+
+// byteCount counts the bytes written to it, from both of a child's outputs.
+type byteCount struct{ n atomic.Int64 }
+
+func (c *byteCount) Write(p []byte) (int, error) {
+	c.n.Add(int64(len(p)))
+	return len(p), nil
 }
 
 // MaxStdoutLine bounds one line of a child's stdout that is read for its

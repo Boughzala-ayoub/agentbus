@@ -48,7 +48,6 @@ agentbus-api GET /api/v0/turns/T/diff               # a turn's summary: counts, 
 agentbus-api GET /api/v0/turns/T/changes            # a page of the turn's changed files
 agentbus-api GET "/api/v0/sessions/S/search?q=cache" # search a session's history
 agentbus-api POST /api/v0/turns '{"agent":"<agent id>","prompt":"..."}'  # ask another agent
-agentbus-api POST /api/v0/commands '{"command":"make gate"}'  # run a long command, then end your turn
 ```
 
 `T` is a turn id (`t_` and 16 hex digits). `S` is a session id. `W` is a workspace id (`ws_` and 16
@@ -109,11 +108,12 @@ work, ask for a review of your turn, then end your turn.
 ## Long commands
 
 A command that takes minutes, such as a gate, belongs to AgentBus, not to your turn. Hand it over
-with `run_command` (or `POST /api/v0/commands`), say so, and end your turn. Do not run it in the
+with `run_command`, say so, and end your turn. Do not run it in the
 background: that keeps your turn running, and the person's messages wait behind it.
 
-It runs in your workspace, on the runner that holds it, under your command rules, once your turn
-has ended. A command your rules would hold for a person is refused, since no one is there to
+It runs at once, on a copy of your workspace's files as they are when you call (in a direct
+workspace, in the folder itself), on the runner that holds it, under your command rules. What it
+writes stays in that copy. Stop it with `POST /api/v0/turns/{id}/stop`, the id it answered. A command your rules would hold for a person is refused, since no one is there to
 answer. When it ends, **its result comes back to your session as a later turn**: the command, how
 it ended, its exit code and the end of its output. While it runs, the person can still talk to
 your session. It does not get your turn's token. It never gets more than your turn may do:

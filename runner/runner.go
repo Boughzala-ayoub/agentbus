@@ -696,10 +696,14 @@ type attempt struct {
 	// (Direct) has no space: AgentBus keeps no record of what its turns
 	// change. session is the turn's session once it started. ref is the
 	// folder reference of a session's first job, for the record.
-	folder  string
-	ref     string
-	ws      *queue.Workspace
-	space   *isolation.Space
+	folder string
+	ref    string
+	ws     *queue.Workspace
+	space  *isolation.Space
+	// running is the turn's copy once its child has started, for the
+	// checkpoints control asks of it while it runs (checkpointsAsked). Nil
+	// before, and for a turn in a folder as it is.
+	running atomic.Pointer[isolation.Space]
 	start   string
 	session string
 
@@ -1092,6 +1096,14 @@ func (at *attempt) changes() (workspace.Changes, bool) {
 func (at *attempt) heartbeats(ctx context.Context, done <-chan struct{}) {
 	t := time.NewTicker(at.r.heartbeat)
 	defer t.Stop()
+	// A checkpoint control asks for is taken off this loop (takeCheckpoint),
+	// so a slow one never holds up a heartbeat or a cancel. taking are the
+	// asks being taken or answered and not yet sent; results brings each
+	// answer, which goes out with a heartbeat sent at once, and again with the
+	// next one if that heartbeat fails.
+	taking := map[string]bool{}
+	results := make(chan queue.CheckpointTaken)
+	var answers []queue.CheckpointTaken
 	for {
 		select {
 		case <-done:
@@ -1099,12 +1111,24 @@ func (at *attempt) heartbeats(ctx context.Context, done <-chan struct{}) {
 		case <-at.stale:
 			return
 		case <-t.C:
+		case a := <-results:
+			answers = append(answers, a)
 		}
 		var b jobs.AttemptBeat
 		var e jobs.JobError
-		status, err := at.post(ctx, "heartbeat", jobs.AttemptCall{Number: at.a.Number}, &b, &e)
+		status, err := at.post(ctx, "heartbeat", jobs.AttemptCall{Number: at.a.Number, Checkpoints: answers}, &b, &e)
 		switch {
 		case err == nil && status == http.StatusOK:
+			// Control holds the answers sent: it asks for those no more.
+			for _, a := range answers {
+				delete(taking, a.ID)
+			}
+			answers = nil
+			for _, ask := range b.Checkpoints {
+				if !taking[ask.ID] && at.takeCheckpoint(ask, results, done) {
+					taking[ask.ID] = true
+				}
+			}
 			if b.Cancel {
 				at.cancelOnce.Do(func() { close(at.cancel) })
 			}
@@ -1115,6 +1139,36 @@ func (at *attempt) heartbeats(ctx context.Context, done <-chan struct{}) {
 		}
 	}
 }
+
+// takeCheckpoint records the running turn's copy for a fork control asked
+// for (queue/checkpoints.go, isolation.Freeze) on a goroutine of its own, and
+// sends how it went to results. Before the turn's child starts it takes none
+// and answers false, so the ask comes again on a later heartbeat and the
+// answer is never of a copy the turn has not begun in.
+func (at *attempt) takeCheckpoint(ask queue.CheckpointAsk, results chan<- queue.CheckpointTaken, done <-chan struct{}) bool {
+	s := at.running.Load()
+	if s == nil {
+		return false
+	}
+	go func() {
+		out := queue.CheckpointTaken{ID: ask.ID}
+		if name, err := freeze(s, ask.Name); err != nil {
+			at.r.cfg.Logf("job %s: the checkpoint control asked for could not be taken: %s", at.job.ID, err)
+			out.Error = checkpointFailed
+		} else {
+			out.Checkpoint = name
+		}
+		select {
+		case results <- out:
+		case <-done:
+		case <-at.stale:
+		}
+	}()
+	return true
+}
+
+// checkpointFailed: the copy could not be recorded when control asked.
+const checkpointFailed = "the turn's copy could not be recorded"
 
 func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 	at := &attempt{r: r, job: job, a: a, next: 1,
@@ -1269,6 +1323,9 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 		return
 	}
 	at.session = turn.Session
+	if at.space != nil {
+		at.running.Store(at.space)
+	}
 	at.event("turn.created", map[string]any{"session": turn.Session, "turn": turn.ID})
 	at.flush(ctx)
 	// The turn's record reaches control while it runs (record.go).
@@ -2025,7 +2082,14 @@ func (r *Runner) follow(ctx context.Context, at *attempt, turn *run.Turn) {
 	// it (Agents), not while its end is sent.
 	agentEnded := at.agentEnded
 	quit, cancelCh := ctx.Done(), (<-chan struct{})(at.cancel)
-	cancelled, shutdown := false, false
+	cancelled, shutdown, timedOut := false, false, false
+	began := time.Now()
+	var limit <-chan time.Time // the turn's time limit, when it has one
+	if s := at.job.Spec.TimeLimit; s > 0 {
+		t := time.NewTimer(time.Duration(s) * time.Second)
+		defer t.Stop()
+		limit = t.C
+	}
 	var stopWait <-chan time.Time // set once a stop is sent
 	stop := func(why string) {
 		at.event("turn.stop", map[string]any{"why": why, "running": r.cfg.Engine.Stop(turn.ID)})
@@ -2050,6 +2114,9 @@ wait:
 		case <-cancelCh:
 			cancelCh, cancelled = nil, true
 			stop("cancel")
+		case <-limit:
+			limit, timedOut = nil, true
+			stop(queue.ReasonTimeout)
 		case <-at.stale:
 			stop("stale")
 			select {
@@ -2090,6 +2157,17 @@ wait:
 		cost := t.CostUSD
 		res.State, res.Error, res.ModelCalls, res.CostUSD = t.State, t.Error, t.ModelCalls, &cost
 	}
+	// A harness with no model: its result is its output's end, its exit code
+	// and how long it ran, as a command's was. A turn stopped by its time
+	// limit says so.
+	noModel := false
+	if h, ok := harness.Get(at.job.Spec.Harness); ok && h.Info().NoModel {
+		noModel = true
+		res.Output, res.OutputBytes, res.DurationMS = end.Output, end.OutputBytes, time.Since(began).Milliseconds()
+		// Its error line is its own stderr, already at the end of its output.
+		res.Error = ""
+	}
+	res.TimedOut = timedOut
 	// The turn's reply is not copied into the result: it lives once in the
 	// record (its model.responded event). Control reads a review's verdict,
 	// and an asked result's reply, from there by the turn (store.TurnText).
@@ -2098,10 +2176,15 @@ wait:
 	switch {
 	case shutdown:
 		f.Status, f.Reason = queue.Failed, ReasonRunnerStopped
+	case timedOut:
+		f.Status, f.Reason = queue.Failed, queue.ReasonTimeout
 	case cancelled:
 		f.Status = queue.Cancelled
 	case res.State == "finished":
 		f.Status = queue.Finished
+	case noModel:
+		// A command line that exited non-zero, as a command's end said.
+		f.Status, f.Reason = queue.Failed, queue.ReasonExit
 	default:
 		f.Status, f.Reason = queue.Failed, queue.ReasonAgent
 	}
@@ -2180,3 +2263,7 @@ func callErr(ctx context.Context, c *http.Client, u, token string, body, out, er
 	}
 	return resp.StatusCode, nil
 }
+
+// freeze is isolation.Freeze, which a test may hold up to see that a slow
+// checkpoint holds nothing else up.
+var freeze = isolation.Freeze

@@ -456,6 +456,10 @@ type Spec struct {
 	// that holds the source), and a put-away of the workspace does not wait
 	// for its changes to be applied, since they never are.
 	Fork *Fork `json:"fork,omitempty"`
+	// TimeLimit, for a turn: the most seconds it may run before its runner
+	// stops it, as a stop does, and it ends failed with reason timeout. 0 is
+	// no limit.
+	TimeLimit int64 `json:"time_limit,omitempty"`
 }
 
 // Fork is where a workspace made from another workspace's copy comes from:
@@ -895,7 +899,7 @@ func Open(path string, now func() time.Time) (*Queue, error) {
 			return nil, fmt.Errorf("queue: migrate sessions to copies: %w", err)
 		}
 	}
-	if _, err := db.Exec(schema + loginsSchema + notesSchema); err != nil {
+	if _, err := db.Exec(schema + loginsSchema + notesSchema + checkpointAsksSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("queue: create tables: %w", err)
 	}

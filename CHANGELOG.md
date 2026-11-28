@@ -16,6 +16,17 @@ All notable changes to AgentBus. Full notes for each release are on the
   failed with that reason.
 
 ### Changed
+- **run_command runs on a copy of your files as they are when you call.** The tool, its inputs
+  and its answer are the same, and the result comes back as before: the command, how it ended, its
+  exit code and the end of its output. It now runs at once, as a turn of the new `shell` agent (no
+  model: its prompt is one command line) in a workspace made from your copy at the call, so it never
+  writes in your copy and your turn's later edits never reach it. What it left running ends with it.
+  In a direct workspace it runs in the folder itself. A shell turn runs only in a new session. Its id is the shell turn's (`t_...`): stop it with
+  `POST /api/v0/turns/{id}/stop`. The same refusals hold: only an agent's turn may run one, it never
+  gets more than that turn may do, and your command rules decide its line.
+  `POST /api/v0/workspaces` takes `from` with no checkpoint, from a turn token, to record that
+  turn's copy as it is now, inside the call. `POST /api/v0/turns` takes `timeout_minutes`.
+  `POST /api/v0/commands` still works as before, and retires next.
 - **An on watches a session, not one turn.** `POST /api/v0/ons` takes
   `{"event":"turn.completed","filter":{"session":"S"}}`. Every turn of S that ends from then on has
   its reply delivered to a session, your own by default. It stays until you remove it. So a

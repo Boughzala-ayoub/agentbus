@@ -37,6 +37,7 @@ import (
 	"github.com/staysup/agentbus/blobs"
 	"github.com/staysup/agentbus/credentials"
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/settings"
 	"github.com/staysup/agentbus/workspace"
@@ -666,6 +667,9 @@ func (s *Server) take(w http.ResponseWriter, r *http.Request, rn queue.Runner) {
 // AttemptCall is the body of start and heartbeat: the attempt's number.
 type AttemptCall struct {
 	Number int `json:"number"`
+	// Checkpoints, on a heartbeat: the runner's answers to the checkpoints
+	// asked of the attempt's turn (AttemptBeat.Checkpoints).
+	Checkpoints []queue.CheckpointTaken `json:"checkpoints,omitempty"`
 }
 
 // AttemptStarted is the answer to start.
@@ -783,6 +787,9 @@ func (s *Server) signin(j queue.Job) string {
 		return ""
 	}
 	access := sp.Access
+	if access == harness.None {
+		return "" // no model, so no credential
+	}
 	if access == "" {
 		access = credentials.AccessSubscription
 	}
@@ -797,6 +804,10 @@ type AttemptBeat struct {
 	// (queue/notes.go). The runner gives each one once, at the turn's next
 	// main-thread model call.
 	Notes []queue.Note `json:"notes,omitempty"`
+	// Checkpoints are the checkpoints asked of the turn's copy not answered
+	// yet (queue/checkpoints.go). The runner records each now, and answers
+	// on its next heartbeat, which it sends at once.
+	Checkpoints []queue.CheckpointAsk `json:"checkpoints,omitempty"`
 }
 
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, rn queue.Runner) {
@@ -810,12 +821,21 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, rn queue.Runn
 		s.queueError(w, err)
 		return
 	}
+	if err := s.cfg.Queue.CheckpointsTaken(rn.ID, r.PathValue("id"), b.Number, b.Checkpoints); err != nil {
+		s.queueError(w, err)
+		return
+	}
 	notes, err := s.cfg.Queue.AttemptNotes(rn.ID, r.PathValue("id"), b.Number)
 	if err != nil {
 		s.queueError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, AttemptBeat{until, c, notes})
+	asks, err := s.cfg.Queue.AttemptCheckpoints(rn.ID, r.PathValue("id"), b.Number)
+	if err != nil {
+		s.queueError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, AttemptBeat{LeaseUntil: until, Cancel: c, Notes: notes, Checkpoints: asks})
 }
 
 // Events is the body of an events batch: the attempt's number, the sequence

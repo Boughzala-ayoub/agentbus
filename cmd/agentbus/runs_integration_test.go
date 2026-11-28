@@ -496,6 +496,9 @@ func jsonStr(s string) string { b, _ := json.Marshal(s); return string(b) }
 // gateway's credentials sent to the vendor. A run refuses, storing nothing.
 func TestRunRefusesWhenServiceSendsAgentElsewhere(t *testing.T) {
 	for _, h := range harness.All() {
+		if h.Info().NoModel {
+			continue // no model, so no endpoint to be sent elsewhere
+		}
 		agent, v := h.Info().Name, h.Info().OwnEndpointEnv
 		home := t.TempDir()
 		env := map[string]string{v: "https://gateway.example"}

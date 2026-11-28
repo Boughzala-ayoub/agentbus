@@ -61,7 +61,7 @@ func TestCreateWorkspaceFrom(t *testing.T) {
 		"with a folder":       {`{"from":{"workspace":"` + src.ID + `","checkpoint":"base"},"folder_ref":"fld_0123456789abcdef"}`, 400},
 		"bad checkpoint":      {`{"from":{"workspace":"` + src.ID + `","checkpoint":"../x"}}`, 400},
 		"lock checkpoint":     {`{"from":{"workspace":"` + src.ID + `","checkpoint":"t1.lock"}}`, 400},
-		"no checkpoint":       {`{"from":{"workspace":"` + src.ID + `"}}`, 400},
+		"no checkpoint":       {`{"from":{"workspace":"` + src.ID + `"}}`, 403}, // only a turn's own copy, now
 		"direct":              {`{"from":{"workspace":"` + src.ID + `","checkpoint":"base"},"sandbox":false}`, 400},
 		"unknown workspace":   {`{"from":{"workspace":"ws_dead0000dead0000","checkpoint":"base"}}`, 404},
 		"direct source":       {`{"from":{"workspace":"` + direct.ID + `","checkpoint":"base"}}`, 400},

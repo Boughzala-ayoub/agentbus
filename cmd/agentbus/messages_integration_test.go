@@ -225,10 +225,15 @@ func TestHarnessesListsFoundVersionsAndSignIn(t *testing.T) {
 			} `json:"access"`
 		} `json:"harnesses"`
 	}
-	if err := json.Unmarshal([]byte(raw), &got); err != nil || len(got.Harnesses) != 4 {
+	if err := json.Unmarshal([]byte(raw), &got); err != nil || len(got.Harnesses) != 5 {
 		t.Fatalf("got %s (%v)", raw, err)
 	}
-	cl, cx, ag, oc := got.Harnesses[0], got.Harnesses[1], got.Harnesses[2], got.Harnesses[3]
+	cl, cx, ag, oc, sh := got.Harnesses[0], got.Harnesses[1], got.Harnesses[2], got.Harnesses[3], got.Harnesses[4]
+	// The shell has no model: found at its own program, never on PATH, with
+	// access none only.
+	if sh.Name != "shell" || !sh.Found || sh.SignedIn != nil || len(sh.Access) != 1 || sh.Access[0].Kind != "none" {
+		t.Errorf("shell: %+v", sh)
+	}
 	// agy has no sign-in status command: signed_in is left out.
 	if ag.Name != "agy" || ag.Found || ag.SignedIn != nil || len(ag.Access) != 3 || ag.Access[0].Disabled || !ag.Access[1].Disabled || ag.Access[2].Disabled {
 		t.Errorf("agy: %+v", ag)

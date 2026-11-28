@@ -195,7 +195,9 @@ var routes = slices.Concat([]route{
 			"one runner runs at most [limits] max_delegated_at_once of those at once (8 by default; GET /api/v0/runners says how many are busy and waiting), and the rest wait, oldest first.\n\n" +
 			"A session whose turn runs, or has turns waiting, is never refused: the new turn queues behind them and runs next, in order, " +
 			"and ahead says how many of the session's turns are before it.\n\n" +
-			"To have the turn's reply delivered to another session, register an on over its session first (POST /api/v0/ons, event turn.completed, filter.session). The delivery field was removed in 0.6.8: a body that sends it is 410.",
+			"To have the turn's reply delivered to another session, register an on over its session first (POST /api/v0/ons, event turn.completed, filter.session). The delivery field was removed in 0.6.8: a body that sends it is 410.\n\n" +
+			"agent shell is no saved agent and has no model: its turn runs the prompt, and nothing else, as one shell command line (/bin/sh -c), from 1 byte to 16 KiB, in the workspace's folder, in a new session only (409 in a session that already has turns), with the runner's environment and home and no AgentBus variables, so no turn token. When it exits, whatever it left running is ended too. Its result, delivered by an on, is the command, how it ended, its exit code and the end of its output (16 KiB); a non-zero exit ends it failed with reason exit. run_command asks for one in a workspace made from the asking turn's copy (POST /api/v0/workspaces with from). " +
+			"Only an agent's turn token may send one (403 otherwise), and it is held to that turn as a command always was: it never gets more than the turn may do (403, saying why), and the turn's command rules decide its line (a forbid rule refuses it, and one a person would have to answer is refused too). Its time limit is 30 minutes unless timeout_minutes says otherwise.",
 		body: TurnRequest{},
 		at:   atBody,
 		// B15: ask_agent is no longer a tool on this route; it is a default app
@@ -209,7 +211,7 @@ var routes = slices.Concat([]route{
 		replies: []reply{ok(202, Started{}, "The turn: running, or queued behind the session's earlier turns, or, for delegated work, for a place."), turnRefused,
 			fail(403, "A turn token's request is refused: error says why, such as a cap on asked work."),
 			fail(404, "This service keeps no queue, or the session sent has no events."),
-			fail(409, "The session sent cannot be continued from here, it is closed, its machine was removed, or the idempotency key names another turn. A session whose turn is running is not refused: the new turn waits behind it (queued)."),
+			fail(409, "The session sent cannot be continued from here, it is closed, it already has turns and agent is shell, its machine was removed, or the idempotency key names another turn. A session whose turn is running is not refused: the new turn waits behind it (queued)."),
 			fail(http.StatusGone, "The body sent delivery, removed in 0.6.8: register an on over the session (POST /api/v0/ons) instead."),
 			fail(http.StatusTooManyRequests, "Too many turns are waiting; wait for some to end."), turnFailed, stopping},
 		turns: true,

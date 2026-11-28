@@ -9,9 +9,11 @@ package api
 // the folders, since its copy did not start from them.
 
 import (
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/ids"
@@ -21,8 +23,8 @@ import (
 
 // WorkspaceFromRequest is the from of POST /api/v0/workspaces.
 type WorkspaceFromRequest struct {
-	Workspace  string `json:"workspace" doc:"The workspace whose copy the new one is made from (ws_ and 16 hex digits). It must work in a copy (sandbox true) and not be closed. Required."`
-	Checkpoint string `json:"checkpoint" doc:"The checkpoint of that copy the new copy starts from: base (the copy as it was first made), or a turn of that workspace that changed files. 1 to 128 characters of A-Z, a-z, 0-9 and . _ -. Required."`
+	Workspace  string `json:"workspace,omitempty" doc:"The workspace whose copy the new one is made from (ws_ and 16 hex digits). It must work in a copy (sandbox true) and not be closed. Required with checkpoint; without checkpoint, absent or your own turn's workspace."`
+	Checkpoint string `json:"checkpoint,omitempty" doc:"The checkpoint of that copy the new copy starts from: base (the copy as it was first made), or a turn of that workspace that changed files. 1 to 128 characters of A-Z, a-z, 0-9 and . _ -. Absent, for an agent's turn token only: AgentBus records your own turn's copy as it is now, inside this call, and the new copy starts from that (the call waits for your turn's runner, up to 30 seconds). Your workspace working in its folder as it is (sandbox false) has no copy to record: the new workspace then works in the same folders as they are."`
 }
 
 // checkpointShape is a checkpoint's name as a copy keeps it: base or a turn
@@ -45,6 +47,10 @@ const (
 	fromMachine      = "machine must be the machine of the workspace named in from, or left out"
 	fromOutsideReach = "a turn token makes a workspace only from a workspace in its authority"
 	fromConflict     = "idempotency_key already made a workspace with other fields; send a new key"
+	fromNowTurns     = "from with no checkpoint records your own turn's copy as it is now, so only an agent's turn token may send it"
+	fromNowOwn       = "from with no checkpoint records your own turn's copy: name no workspace, or your own"
+	fromNowStopped   = "your turn is not running on a runner now, so its copy cannot be recorded"
+	fromNowSlow      = "your turn's runner did not record its copy in time; nothing was made, send it again"
 )
 
 // createForkWorkspace serves POST /api/v0/workspaces with from.
@@ -54,7 +60,8 @@ func (a *API) createForkWorkspace(w http.ResponseWriter, r *http.Request, body W
 	case body.Folder != "" || body.FolderRef != "" || len(body.Folders) > 0:
 		writeError(w, http.StatusBadRequest, fromWithFolders)
 		return
-	case !sessionID.MatchString(f.Workspace) || !checkpointOK(f.Checkpoint):
+	case f.Checkpoint == "" && f.Workspace != "" && !sessionID.MatchString(f.Workspace),
+		f.Checkpoint != "" && (!sessionID.MatchString(f.Workspace) || !checkpointOK(f.Checkpoint)):
 		writeError(w, http.StatusBadRequest, badFrom)
 		return
 	case body.Sandbox != nil && !*body.Sandbox:
@@ -65,6 +72,28 @@ func (a *API) createForkWorkspace(w http.ResponseWriter, r *http.Request, body W
 		return
 	}
 	c := callerOf(r)
+	now := f.Checkpoint == ""
+	if now {
+		// The caller's own turn's copy, as it is now: only a turn has one.
+		if c.Turn == "" || c.Session == "" {
+			writeError(w, http.StatusForbidden, fromNowTurns)
+			return
+		}
+		own, found, err := a.workspaceOf(c.Session)
+		if err != nil {
+			a.internal(w)
+			return
+		}
+		if !found {
+			writeError(w, http.StatusConflict, commandNoWorkspace)
+			return
+		}
+		if f.Workspace != "" && f.Workspace != string(own) {
+			writeError(w, http.StatusBadRequest, fromNowOwn)
+			return
+		}
+		f.Workspace = string(own)
+	}
 	src := ids.WorkspaceID(f.Workspace)
 	// The new copy holds the source's files, so making it reads the source:
 	// a turn token may make one only from a workspace it may read.
@@ -90,7 +119,7 @@ func (a *API) createForkWorkspace(w http.ResponseWriter, r *http.Request, body W
 			case !found:
 				writeError(w, http.StatusNotFound, fromNoWorkspace)
 				return event.Event{}, false
-			case !ws.Sandbox:
+			case !ws.Sandbox && !now:
 				writeError(w, http.StatusBadRequest, fromNotCopy)
 				return event.Event{}, false
 			case ws.Closed != nil:
@@ -102,8 +131,21 @@ func (a *API) createForkWorkspace(w http.ResponseWriter, r *http.Request, body W
 			}
 			sb := true
 			e := event.Event{ID: "wc_" + id, Kind: event.WorkspaceCreated, Time: a.cfg.Now().UTC(),
-				Workspace: id, Machine: ws.Machine, Sandbox: &sb, Origin: maker,
-				MadeFrom: &event.WorkspaceFrom{Workspace: ws.ID, Checkpoint: f.Checkpoint}}
+				Workspace: id, Machine: ws.Machine, Sandbox: &sb, Origin: maker}
+			switch {
+			case now && !ws.Sandbox:
+				// A folder used as it is has no copy to record: the new
+				// workspace works in the same folders as they are.
+				sb = false
+			case now:
+				cp, ok := a.checkpointNow(w, r, c.Turn)
+				if !ok {
+					return event.Event{}, false
+				}
+				e.MadeFrom = &event.WorkspaceFrom{Workspace: ws.ID, Checkpoint: cp}
+			default:
+				e.MadeFrom = &event.WorkspaceFrom{Workspace: ws.ID, Checkpoint: f.Checkpoint}
+			}
 			if len(ws.Folders) > 1 {
 				for _, wf := range ws.Folders {
 					e.Folders = append(e.Folders, event.WorkspaceFolderEntry{Name: string(wf.Name), Folder: wf.Folder, FolderRef: wf.FolderRef})
@@ -121,6 +163,53 @@ func (a *API) createForkWorkspace(w http.ResponseWriter, r *http.Request, body W
 			}
 			writeJSON(w, http.StatusCreated, out)
 		})
+}
+
+// checkpointNow asks the runner of the caller's running turn to record its
+// copy now (queue/checkpoints.go) and waits for the answer, up to the turn
+// wait. It answers the checkpoint, or false once it has written why not.
+func (a *API) checkpointNow(w http.ResponseWriter, r *http.Request, turn string) (string, bool) {
+	ask, err := a.cfg.Queue.AskCheckpoint(queue.DefaultTeam, turn)
+	switch {
+	case errors.Is(err, queue.ErrTurnNotRunning):
+		writeError(w, http.StatusConflict, fromNowStopped)
+		return "", false
+	case err != nil:
+		a.internal(w)
+		return "", false
+	}
+	wait := a.cfg.TurnWait
+	if wait == 0 {
+		wait = DefaultTurnWait
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		done, cp, why, err := a.cfg.Queue.CheckpointAnswer(queue.DefaultTeam, ask)
+		switch {
+		case err != nil:
+			a.internal(w)
+			return "", false
+		case done && why != "":
+			if why == queue.ErrTurnNotRunning.Error() {
+				why = fromNowStopped
+			}
+			writeError(w, http.StatusConflict, why)
+			return "", false
+		case done:
+			return cp, true
+		}
+		select {
+		case <-r.Context().Done():
+			return "", false
+		case <-deadline.C:
+			writeError(w, http.StatusGatewayTimeout, fromNowSlow)
+			return "", false
+		case <-tick.C:
+		}
+	}
 }
 
 // forkNotApplied: an apply or an update of a workspace made from another's

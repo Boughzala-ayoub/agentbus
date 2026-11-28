@@ -43,19 +43,25 @@ func defaultApps() []toolreg.Tool {
 	return []toolreg.Tool{askAgentApp(), reviewTurnApp(), runCommandApp()}
 }
 
-// runCommandApp is run_command (H1): hand a long shell command to AgentBus, so
-// the turn ends when it answers and the command's end comes back as a new
-// turn. One step over POST /api/v0/commands, which records the delivery on in
-// the same write; an app rather than a route's own tool so a retried call
-// gets an idempotency key from the tool call and runs the command once.
+// runCommandApp is run_command: hand a long shell command to AgentBus, so the
+// turn ends when it answers and the command's end comes back as a new turn.
+// It is ask_agent with the agent fixed to shell (harness/shell.go), in a
+// workspace made from the asking turn's copy as it is at the call
+// (plans/DESIGN_one_writer.md section 2): the asker's copy keeps one writer.
+// Four steps over the public API, as data: the workspace (its checkpoint taken
+// inside this call), a session in it, the on that delivers its turns' results
+// to the asker, then the shell turn, which POST /api/v0/turns holds to what the
+// asking turn may do. Its reply is the command's id (the shell turn's) and its
+// state, as before.
 func runCommandApp() toolreg.Tool {
 	return toolreg.Tool{
 		Name: "run_command",
 		Description: "Hand a long shell command (such as a 10 to 15 minute make gate) to AgentBus, so your turn can end while it runs. " +
 			"Use it instead of a background shell command or nohup: those keep your turn running, or run where nothing records them. " +
-			"It runs in your workspace, on the runner that holds it, under your command rules, once your turn has ended; it never gets more than your turn may do, so it is refused, saying why, when your turn may not edit or your harness runs your commands in its own sandbox (Claude Code in a sandbox copy; codex always). " +
+			"It runs on a copy of your workspace's files as they are when you call (in a direct workspace, in the folder itself), on the runner that holds it, under your command rules; what it writes stays in that copy. " +
+			"It never gets more than your turn may do, so it is refused, saying why, when your turn may not edit or your harness runs your commands in its own sandbox (Claude Code in a sandbox copy; codex always). " +
 			"The reply names the command at once; when it ends, its exit code and the end of its output come back to your session as a later turn: end your turn, and do not wait or poll for it. " +
-			"Stop it with POST /api/v0/commands/{id}/stop through agentbus-api. It does not give the command your turn's token.",
+			"Stop it with POST /api/v0/turns/{id}/stop through agentbus-api. It does not give the command your turn's token.",
 		Inputs: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -68,11 +74,20 @@ func runCommandApp() toolreg.Tool {
 		Where: toolreg.WhereControl,
 		Run: toolreg.Run{Kind: toolreg.RunApp, App: &toolreg.App{
 			Steps: []toolreg.Step{
-				{StepID: "run", OperationID: "runCommand",
-					RequestBody: map[string]any{"command": "$inputs.command", "timeout_minutes": "$inputs.timeout_minutes"},
-					Outputs:     map[string]string{"command": "$response.body#/command", "state": "$response.body#/state"}},
+				// from with no checkpoint: the asking turn's own copy, recorded now.
+				{StepID: "workspace", OperationID: "createWorkspace",
+					RequestBody: map[string]any{"from": map[string]any{}},
+					Outputs:     map[string]string{"workspace": "$response.body#/workspace"}},
+				{StepID: "session", OperationID: "createSession",
+					RequestBody: map[string]any{"workspace": "$steps.workspace.outputs.workspace"},
+					Outputs:     map[string]string{"session": "$response.body#/session"}},
+				onStep(),
+				{StepID: "start", OperationID: "startTurn",
+					RequestBody: map[string]any{"session": "$steps.session.outputs.session", "agent": "shell",
+						"prompt": "$inputs.command", "timeout_minutes": "$inputs.timeout_minutes"},
+					Outputs: map[string]string{"command": "$response.body#/turn", "state": "$response.body#/state"}},
 			},
-			Outputs: map[string]string{"command": "$steps.run.outputs.command", "state": "$steps.run.outputs.state"},
+			Outputs: map[string]string{"command": "$steps.start.outputs.command", "state": "$steps.start.outputs.state"},
 		}},
 	}
 }

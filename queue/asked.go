@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/workspace"
 )
@@ -406,6 +407,11 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	if j.Kind == KindExec {
 		return CommandPrompt(j)
 	}
+	// A turn of a harness with no model ran one command line (run_command):
+	// its result reads as a command's always did.
+	if h, ok := harness.Get(j.Spec.Harness); ok && h.Info().NoModel {
+		return commandPrompt(j, j.Spec.Prompt, "/api/v0/turns/")
+	}
 	r, _ := ReadResult(j.Result)
 	var b strings.Builder
 	// B15: a review is a normal turn (the review_turn app), so a delivered
@@ -509,12 +515,16 @@ func oneLine(s string) string {
 // CommandPrompt is the prompt of the turn that delivers exec job j's result:
 // the command, how it ended, its exit code and the end of its output. It says
 // that AgentBus wrote it, not the person.
-func CommandPrompt(j Job) string {
+func CommandPrompt(j Job) string { return commandPrompt(j, j.Spec.Command, "/api/v0/commands/") }
+
+// commandPrompt is CommandPrompt for the command line line, whose id the
+// route at path reads.
+func commandPrompt(j Job, line, path string) string {
 	r, _ := ReadResult(j.Result)
 	var b strings.Builder
 	b.WriteString("[AgentBus] This message is from AgentBus, not from the person: the command you asked AgentBus to run has ended, and this is its result.\n\n")
-	fmt.Fprintf(&b, "Command: %s\n", short(j.Spec.Command))
-	fmt.Fprintf(&b, "Id: %s (GET /api/v0/commands/%s)\n", j.Turn, j.Turn)
+	fmt.Fprintf(&b, "Command: %s\n", short(line))
+	fmt.Fprintf(&b, "Id: %s (GET %s%s)\n", j.Turn, path, j.Turn)
 	state := TurnState(j.State)
 	switch {
 	case r.TimedOut:

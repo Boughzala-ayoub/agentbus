@@ -25,10 +25,12 @@ import (
 //     files stay as the clone found them.
 //
 // A copy that keeps no private git (an overlay on Linux, a git worktree, a
-// copy built from a snapshot) keeps no commit to reset to. Its fork holds the
-// source's files as they are when the fork is made, ignored folders included,
-// and its Base is that state. The checkpoint must still be one the source
-// holds. This is never less than a command run in the live copy saw.
+// copy built from a snapshot) keeps no commit to reset to. A checkpoint taken
+// for a fork (Freeze) also keeps a frozen copy of its files then, in the
+// source's state, and the fork is made from those files, never from the live
+// copy later. A fork of such a copy at a checkpoint no Freeze took holds the
+// source's files as they are when the fork is made, ignored folders included;
+// the checkpoint must still be one the source holds.
 
 // Refusals of a copy made from another copy. Fixed wording: none names a path.
 const (
@@ -104,21 +106,72 @@ func openFork(r Request) (*Space, error) {
 	return s, nil
 }
 
-// forkAsItIs makes s from the files src holds now, for a source with no
-// private git, and records them as s's Base in a private git of s's own.
-func forkAsItIs(r Request, src, s *Space) (*Space, error) {
-	b, ok := Get(src.Backend)
+// Freeze records s as it is now for a fork made from it later (a run_command
+// asked at this moment), and answers the checkpoint the fork names. A copy
+// with private git takes a checkpoint, which holds its files. A copy without
+// it takes one too, and keeps its files as they are now under name in its
+// state (frozenDir), which the fork is made from: its live files may change
+// before the fork is made. A retry of the same name finds them kept.
+func Freeze(s *Space, name string) (string, error) {
+	if !checkpointName.MatchString(name) || !gitRefSafe(name) {
+		return "", ErrBadName
+	}
+	b, ok := Get(s.Backend)
 	if !ok {
-		return nil, &Refusal{refusedForkKind}
+		return "", &Refusal{refusedForkKind}
 	}
-	list, err := b.Checkpoints(src)
+	c, err := b.Checkpoint(s, name)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if _, ok := findCheckpoint(list, r.FromCheckpoint); !ok {
-		return nil, &Refusal{refusedForkCheckpoint}
+	if s.hasShadow() {
+		return c.Name, nil
 	}
-	method, err := cloneTree(ctxOf(r), src.Dir, s.Root)
+	dst := s.frozenDir(name)
+	if exists(dst) {
+		return name, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return "", err
+	}
+	tmp := dst + ".part"
+	os.RemoveAll(tmp)
+	if _, err := cloneTree(s.stopCtx(), s.Dir, tmp); err != nil {
+		os.RemoveAll(tmp)
+		return "", err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		os.RemoveAll(tmp)
+		return "", err
+	}
+	return name, nil
+}
+
+// frozenDir is where Freeze keeps s's files for the fork named name.
+func (s *Space) frozenDir(name string) string { return filepath.Join(s.state(), "frozen", name) }
+
+// forkAsItIs makes s from src's files frozen at r.FromCheckpoint (Freeze),
+// or, for a checkpoint no Freeze took, the files src holds now, for a source
+// with no private git, and records them as s's Base in a private git of s's
+// own.
+func forkAsItIs(r Request, src, s *Space) (*Space, error) {
+	from := src.frozenDir(r.FromCheckpoint)
+	frozen := exists(from)
+	if !frozen {
+		b, ok := Get(src.Backend)
+		if !ok {
+			return nil, &Refusal{refusedForkKind}
+		}
+		list, err := b.Checkpoints(src)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := findCheckpoint(list, r.FromCheckpoint); !ok {
+			return nil, &Refusal{refusedForkCheckpoint}
+		}
+		from = src.Dir
+	}
+	method, err := cloneTree(ctxOf(r), from, s.Root)
 	if err != nil {
 		retire(s)
 		return nil, err
@@ -141,6 +194,10 @@ func forkAsItIs(r Request, src, s *Space) (*Space, error) {
 	if err := s.record(); err != nil {
 		retire(s)
 		return nil, err
+	}
+	// The fork holds them now: the frozen files go (a retry finds the fork).
+	if frozen {
+		os.RemoveAll(from)
 	}
 	return s, nil
 }

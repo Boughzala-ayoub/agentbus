@@ -429,6 +429,11 @@ func (s *Store) Resolve(id string) (Agent, error) {
 	if offers(id, Subscription) {
 		return Agent{Harness: id, Access: Subscription}, nil
 	}
+	// A harness with no model (the shell) is no saved agent: a turn names it
+	// by its harness, on its one access.
+	if h, ok := harness.Get(id); ok && h.Info().NoModel {
+		return Agent{Harness: id, Access: harness.None}, nil
+	}
 	return Agent{}, err
 }
 
