@@ -46,9 +46,9 @@ type OnFilter struct {
 // OnView is a registered on, as the API shows it. The queue's job id stays out.
 type OnView struct {
 	ID     string    `json:"id" doc:"The on's id (on_...), to remove it with DELETE /api/v0/ons/{id}."`
-	Event  string    `json:"event" doc:"The event it reacts to: turn.completed, or command.ended for a command an agent handed to AgentBus (POST /api/v0/commands)."`
+	Event  string    `json:"event" doc:"The event it reacts to: turn.completed, or command.ended for a command an agent handed to AgentBus through POST /api/v0/commands before that route was removed."`
 	Filter *OnFilter `json:"filter,omitempty" doc:"For an on over a session: the session whose turns it watches. It stays until it is removed."`
-	Turn   string    `json:"turn,omitempty" doc:"For an on over one turn or command, which control registers itself (a command's delivery, or an on made before 0.6.8): the turn it watches, or for command.ended the command (c_...; GET /api/v0/commands/{id}). It goes once it fires."`
+	Turn   string    `json:"turn,omitempty" doc:"For an on over one turn or command, which control registers itself (a command's delivery, or an on made before 0.6.8): the turn it watches, or for command.ended the command (c_...). It goes once it fires."`
 	// Session is where the on delivers, for both shapes.
 	Session string `json:"session" doc:"The session its action delivers to."`
 	// By is who registered it, as the queue's Maker names it.

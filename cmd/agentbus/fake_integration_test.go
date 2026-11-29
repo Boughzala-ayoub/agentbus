@@ -315,6 +315,11 @@ func fakeAgent() {
 		// not this turn
 	} else if p := os.Getenv("AGENTBUS_FAKE_MCP"); p != "" {
 		fakePost("/api/v0/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+p+`}`, os.Getenv("AGENTBUS_FAKE_MCP_OUT"))
+		// With AGENTBUS_FAKE_MCP_AGAIN_OUT, the same call once more, with the
+		// same request id, as a client resends one whose answer it lost.
+		if again := os.Getenv("AGENTBUS_FAKE_MCP_AGAIN_OUT"); again != "" {
+			fakePost("/api/v0/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+p+`}`, again)
+		}
 	}
 	// With AGENTBUS_FAKE_POST ("<path> <JSON body>"), one POST to control's
 	// API with its own token, as agentbus-api sends it. "<status> <body>"

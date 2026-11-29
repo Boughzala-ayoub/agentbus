@@ -26,7 +26,12 @@ All notable changes to AgentBus. Full notes for each release are on the
   gets more than that turn may do, and your command rules decide its line.
   `POST /api/v0/workspaces` takes `from` with no checkpoint, from a turn token, to record that
   turn's copy as it is now, inside the call. `POST /api/v0/turns` takes `timeout_minutes`.
-  `POST /api/v0/commands` still works as before, and retires next.
+- **`POST /api/v0/commands` is removed.** It, `GET /api/v0/commands/{id}` and
+  `POST /api/v0/commands/{id}/stop` answer 410 with one line saying what to use: the `run_command`
+  tool, or a turn of the agent `shell`, read and stopped as a turn. A command queued before the
+  upgrade still runs and its result is still delivered, but it can no longer be read or stopped by
+  its `c_` id.
+- **A retried run_command answers with the command it first made.** It was refused with 409.
 - **An on watches a session, not one turn.** `POST /api/v0/ons` takes
   `{"event":"turn.completed","filter":{"session":"S"}}`. Every turn of S that ends from then on has
   its reply delivered to a session, your own by default. It stays until you remove it. So a

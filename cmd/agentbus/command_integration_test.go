@@ -175,13 +175,9 @@ func waitCommand(t *testing.T, svc *service, id string) queue.Job {
 }
 
 // waitCommandState waits for command id's job to reach state.
-// commandJob is the job of the command id: run_command's shell turn (t_),
-// or an exec job POST /api/v0/commands made (c_).
+// commandJob is the job of the command id: run_command's shell turn.
 func commandJob(svc *service, id string) (queue.Job, error) {
-	if strings.HasPrefix(id, "t_") {
-		return svc.queue.JobByTurn(queue.DefaultTeam, id)
-	}
-	return svc.queue.JobByCommand(queue.DefaultTeam, id)
+	return svc.queue.JobByTurn(queue.DefaultTeam, id)
 }
 
 func waitCommandState(t *testing.T, svc *service, id, state string) {
@@ -218,25 +214,6 @@ func deliveredOf(t *testing.T, svc *service, j queue.Job) queue.Job {
 	}
 	t.Fatalf("no turn delivered the result of %s", j.ID)
 	return queue.Job{}
-}
-
-// commandEnded reads command id's command.ended from svc's record.
-func commandEnded(t *testing.T, svc *service, id string) event.Event {
-	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		recs, err := svc.store.After(0, store.Filter{Turn: id}, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, r := range recs {
-			var e event.Event
-			if r.Kind == event.CommandEnded && json.Unmarshal(r.Data, &e) == nil {
-				return e
-			}
-		}
-	}
-	t.Fatalf("the record holds no command.ended for %s", id)
-	return event.Event{}
 }
 
 // run_command: an agent hands a long command to AgentBus and its turn ends; the
@@ -415,22 +392,34 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	}
 	line := `echo x > written-by-command.txt`
 	// try runs a turn of agent that hands line to AgentBus, over HTTP (as
-	// agentbus-api) or over MCP (the run_command tool), and returns the answer.
+	// agentbus-api: a turn of the agent shell in a new session of its
+	// workspace) or over MCP (the run_command tool), and returns the answer.
 	try := func(agent string, mcp bool) string {
 		t.Helper()
 		out := filepath.Join(t.TempDir(), "out")
 		t.Setenv("AGENTBUS_FAKE_MCP", "")
 		t.Setenv("AGENTBUS_FAKE_POST", "")
+		ws := newWorkspaceOf(t, e.server, e.tok, map[string]any{"folder_ref": e.ref, "machine": e.machine, "sandbox": false})
+		inWS := func() string {
+			t.Helper()
+			b, _ := json.Marshal(map[string]any{"workspace": ws})
+			code, got, raw := postAPI(t, e.server, e.tok, "/api/v0/sessions", b)
+			s, _ := got["session"].(string)
+			if code != 201 || s == "" {
+				t.Fatalf("POST /api/v0/sessions: %d %s", code, raw)
+			}
+			return s
+		}
+		sess := inWS()
 		if mcp {
 			askCommand(t, line)
 			t.Setenv("AGENTBUS_FAKE_MCP_OUT", out)
 		} else {
 			t.Setenv("AGENTBUS_FAKE_MCP_PROMPT", "")
-			b, _ := json.Marshal(map[string]any{"command": line})
-			t.Setenv("AGENTBUS_FAKE_POST", "/api/v0/commands "+string(b))
+			b, _ := json.Marshal(map[string]any{"session": inWS(), "agent": "shell", "prompt": line})
+			t.Setenv("AGENTBUS_FAKE_POST", "/api/v0/turns "+string(b))
 			t.Setenv("AGENTBUS_FAKE_POST_OUT", out)
 		}
-		sess := newSessionOf(t, e.server, e.tok, map[string]any{"folder_ref": e.ref, "machine": e.machine, "sandbox": false})
 		code, j := startTurn(t, e.server, e.tok, map[string]any{"session": sess, "agent": agent, "prompt": "run it"})
 		if code != 202 {
 			t.Fatalf("POST /api/v0/turns: %d", code)
@@ -459,8 +448,14 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	setEdit(true)
 	refused("codex over HTTP", try("codex", false), "own sandbox")
 	refused("codex over MCP", try("codex", true), "own sandbox")
-	if list, err := e.server.queue.List(queue.DefaultTeam, queue.Filter{Kind: queue.KindExec}, 10); err != nil || len(list) != 0 {
-		t.Fatalf("refused commands made %d jobs (%v)", len(list), err)
+	list, err := e.server.queue.List(queue.DefaultTeam, queue.Filter{Kind: queue.KindTurn}, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range list {
+		if j.Spec.Harness == "shell" {
+			t.Fatalf("a refused command made a job: %s %s", j.ID, j.Spec.Prompt)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(e.folder, "written-by-command.txt")); err == nil {
 		t.Fatal("a refused command wrote in the folder")
@@ -551,5 +546,36 @@ func TestShellTurnNeedsANewSession(t *testing.T) {
 	}
 	if status, body, _ := strings.Cut(string(b), " "); status != "409" || !strings.Contains(body, "agent shell runs only in a new session") {
 		t.Fatalf("a shell turn in a session with turns: %s", b)
+	}
+}
+
+// A run_command call sent again, as a client resends one whose answer it
+// lost, answers with the command the first call made and runs nothing new
+// (review P2, 2026-11-28: the new-session check ran before the key was looked
+// up, so the retry was refused, 409, by the very turn it had made).
+func TestRunCommandRetriedAnswersTheSameCommand(t *testing.T) {
+	e := newCommandEnv(t)
+	out := askCommand(t, `echo once >> ran.txt`)
+	again := filepath.Join(t.TempDir(), "mcp-again")
+	t.Setenv("AGENTBUS_FAKE_MCP_AGAIN_OUT", again)
+	sess := newSessionOf(t, e.server, e.tok, map[string]any{"folder_ref": e.ref, "machine": e.machine, "sandbox": false})
+	code, asking := startTurn(t, e.server, e.tok, map[string]any{"session": sess, "agent": "claude", "prompt": "run it"})
+	if code != 202 {
+		t.Fatalf("POST /api/v0/turns: %d", code)
+	}
+	waitJob(t, e.server, e.tok, asking.ID)
+	id := commandOf(t, out)
+	b, err := os.ReadFile(again)
+	if err != nil {
+		t.Fatalf("the second call left no answer: %v", err)
+	}
+	if strings.Contains(string(b), `"isError":true`) || !strings.Contains(string(b), id) {
+		t.Fatalf("the retried call did not answer with command %s: %s", id, b)
+	}
+	if j := waitCommand(t, e.server, id); j.State != queue.Finished {
+		t.Fatalf("the command: %s %s", j.State, j.Result)
+	}
+	if b, err := os.ReadFile(filepath.Join(e.folder, "ran.txt")); err != nil || string(b) != "once\n" {
+		t.Fatalf("the command ran other than once: %q %v", b, err)
 	}
 }
