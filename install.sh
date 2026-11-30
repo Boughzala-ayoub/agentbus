@@ -6,6 +6,9 @@
 # Settings, all optional:
 #   AGENTBUS_VERSION      a version such as 0.1.0; the latest release when unset
 #   AGENTBUS_INSTALL_DIR  where to put the binary; ~/.local/bin when unset
+#   AGENTBUS_RELEASE_URL  the folder holding the tarball and checksums.txt, such
+#                         as file:///tmp/dist for a local build; needs
+#                         AGENTBUS_VERSION. The GitHub release when unset.
 #
 # On Linux systems that restrict unprivileged user namespaces (Ubuntu 24.04
 # and later), agentbus needs an AppArmor profile for a Copy session's command
@@ -245,6 +248,7 @@ case "$(uname -m)" in
   *) fail "unsupported machine $(uname -m); amd64 and arm64 only" ;;
 esac
 
+[ -z "${AGENTBUS_RELEASE_URL:-}" ] || [ -n "${AGENTBUS_VERSION:-}" ] || fail "AGENTBUS_RELEASE_URL needs AGENTBUS_VERSION"
 if [ -n "${AGENTBUS_VERSION:-}" ]; then
   version="${AGENTBUS_VERSION#v}"
 else
@@ -259,7 +263,7 @@ else
 fi
 
 archive="agentbus_${version}_${os}_${arch}.tar.gz"
-base="https://github.com/$repo/releases/download/v$version"
+base="${AGENTBUS_RELEASE_URL:-https://github.com/$repo/releases/download/v$version}"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
