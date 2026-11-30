@@ -22,6 +22,7 @@ import (
 	"github.com/staysup/agentbus/settings"
 	"github.com/staysup/agentbus/store"
 	"github.com/staysup/agentbus/wall"
+	"github.com/staysup/agentbus/wall/walltest"
 )
 
 // wallEngine is sandboxEngine with a Copy wall: build, when set, builds it;
@@ -291,7 +292,14 @@ func TestCopyTurnRefusedWhenFoldersUnread(t *testing.T) {
 // turn's processes write the copy and anywhere else, but not the person's own
 // folders, and not srt's mandatory denies in the copy (.git/hooks). Set
 // AGENTBUS_WALL_REQUIRED=1 to fail where it cannot run.
+//
+// With walltest.BundleEnv set it runs as a program beside that bundle, and
+// its wall must be from there: the way a runner installed beside
+// libexec/agentbus-tools finds it.
 func TestCopyWallRealSrt(t *testing.T) {
+	if !walltest.Beside(t) {
+		return
+	}
 	if p := wall.Probe(context.Background(), exec.LookPath, os.Environ()); p.Problem != "" {
 		if os.Getenv("AGENTBUS_WALL_REQUIRED") != "" {
 			t.Fatalf("srt cannot build a wall here: %s", p.Problem)
@@ -309,6 +317,9 @@ func TestCopyWallRealSrt(t *testing.T) {
 		found, err := wall.Find(exec.LookPath)
 		if err != nil {
 			return nil, "", err
+		}
+		if found.Root != walltest.Root() {
+			t.Errorf("the wall is from %q, want %q", found.Root, walltest.Root())
 		}
 		return found.Command(w.Dir, wall.Spec{Level: w.Level, Dir: w.Folder, Keep: w.Keep, Deny: w.Deny, Own: w.Own, Hide: w.Hide}, argv)
 	})

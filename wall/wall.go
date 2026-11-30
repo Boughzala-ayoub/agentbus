@@ -135,10 +135,21 @@ var versionShape = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]
 // with Unix sockets closed (Spec.NoSockets), which brings the helper back:
 // if that one holds, this runner walls its turns that way (Result.NoSockets);
 // if neither holds, it builds no wall (Loose).
+//
+// With the tools bundle beside the binary (tools.go), srt and node are the
+// bundle's, and nothing is looked for on PATH but Linux's tools.
 func Probe(ctx context.Context, look func(string) (string, error), env []string) Result {
-	bin, err := look(Engine)
+	b, there, err := bundled()
 	if err != nil {
-		return Result{Problem: NotInstalled}
+		return Result{Problem: err.Error()}
+	}
+	version, notRun := []string{b.Node, b.cli, "--version"}, noRunBundle
+	if !there {
+		bin, err := look(Engine)
+		if err != nil {
+			return Result{Problem: NotInstalled}
+		}
+		version, notRun = []string{bin, "--version"}, noRun
 	}
 	dir, err := os.MkdirTemp("", "agentbus-wall-")
 	if err != nil {
@@ -151,13 +162,13 @@ func Probe(ctx context.Context, look func(string) (string, error), env []string)
 		dir = d
 	}
 	env = Environ(env)
-	out, ok := run(ctx, []string{bin, "--version"}, dir, env)
+	out, ok := run(ctx, version, dir, env)
 	if !ok {
-		return Result{Problem: noRun}
+		return Result{Problem: notRun}
 	}
 	v := strings.TrimSpace(out)
 	if !versionShape.MatchString(v) {
-		return Result{Problem: noRun}
+		return Result{Problem: notRun}
 	}
 	if v != Version {
 		return Result{Version: v, Problem: "srt " + v + " is installed; AgentBus needs " + Version + ": " + install}
@@ -347,11 +358,41 @@ type Wall struct {
 	Node, Lib string
 	// Tools are srt's own programs on Linux (linuxTools), nil elsewhere.
 	Tools *Tools
+	// Root is the tools bundle the wall's node and srt are from, "" when
+	// they are from PATH. No process in the wall writes to it (Command):
+	// what one turn wrote there would run outside the next turn's wall.
+	Root string
+	// cli is the bundle's srt CLI, which the probe asks its version.
+	cli string
 }
 
-// Find finds the wall's parts through look: srt (a link into its package,
+// Find finds the wall's parts: from the tools bundle beside the binary when
+// one is there (FromBundle; one that is not the locked bundle is Mismatch,
+// and PATH is not tried), else through look: srt (a link into its package,
 // as install.sh and npm make it), its library beside its CLI, and node.
+// srt's own tools on Linux are found through look either way.
 func Find(look func(string) (string, error)) (Wall, error) {
+	w, there, err := bundled()
+	if err != nil {
+		return Wall{}, err
+	}
+	if !there {
+		if w, err = onPath(look); err != nil {
+			return Wall{}, err
+		}
+	}
+	if linuxTools {
+		t, err := findTools(look)
+		if err != nil {
+			return Wall{}, err
+		}
+		w.Tools = &t
+	}
+	return w, nil
+}
+
+// onPath finds srt and node through look.
+func onPath(look func(string) (string, error)) (Wall, error) {
 	bin, err := look(Engine)
 	if err != nil {
 		return Wall{}, errors.New(NotInstalled)
@@ -368,15 +409,7 @@ func Find(look func(string) (string, error)) (Wall, error) {
 	if err != nil {
 		return Wall{}, errors.New(noRun)
 	}
-	w := Wall{Node: node, Lib: lib}
-	if linuxTools {
-		t, err := findTools(look)
-		if err != nil {
-			return Wall{}, err
-		}
-		w.Tools = &t
-	}
-	return w, nil
+	return Wall{Node: node, Lib: lib}, nil
 }
 
 // linuxTools says srt runs tools of its own outside the wall, by their
@@ -649,7 +682,7 @@ func (s Spec) Settings() (map[string]any, error) {
 // Command writes the launcher and s's settings into dir, a new folder of
 // the turn's own outside its copy, and answers the command line that runs
 // argv in the wall (through the starter, this program run with StartArg), and the SHA-256 of the settings in hex. The wall denies
-// writes to dir. Start the command in s.Dir. The caller removes dir when the
+// writes to dir, and to the tools bundle its node and srt are from (Root). Start the command in s.Dir. The caller removes dir when the
 // command has ended.
 func (w Wall) Command(dir string, s Spec, argv []string) ([]string, string, error) {
 	if !Builds(s.Level) {
@@ -666,6 +699,9 @@ func (w Wall) Command(dir string, s Spec, argv []string) ([]string, string, erro
 		return nil, "", errFiles
 	}
 	s.Deny = append(append([]string{}, s.Deny...), dir)
+	if w.Root != "" {
+		s.Deny = append(s.Deny, w.Root)
+	}
 	s.Tools = w.Tools
 	set, err := s.Settings()
 	if err != nil {

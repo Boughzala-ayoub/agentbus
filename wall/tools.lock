@@ -1,0 +1,23 @@
+# The wall's tools bundle: the Node.js and srt that every Copy turn's wall
+# runs, shipped beside agentbus (libexec/agentbus-tools) and compiled into it
+# (wall/tools.go). tools/pack-tools.sh builds each platform's bundle from the
+# sources below and checks it against its line. plans/DESIGN_own_tools.md in
+# the notes says why. Change a tool: raise bundle, run
+# tools/pack-tools.sh -print, and put its sums here.
+
+bundle 1
+node 22.23.5
+srt 0.0.83
+
+# The official Node.js builds, by the sha256 in nodejs.org's SHASUMS256.txt.
+# The bundle takes bin/node and LICENSE from each, unchanged.
+source node-v22.23.5-darwin-arm64.tar.gz e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d
+source node-v22.23.5-darwin-x64.tar.gz c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422
+source node-v22.23.5-linux-arm64.tar.gz 8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3
+source node-v22.23.5-linux-x64.tar.gz c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1
+
+# Each platform's bundle, unpacked, by wall.Sum (go run ./tools/toolsum DIR).
+darwin_arm64 f457f97e46fa4dcc0addd607287a9b593f1d1abdad20b2b039247a38b1135af2
+darwin_amd64 5ada13f725f9691fc13ddc2cb7f271945bbfe4c19fef4e5659336e219ce03f4f
+linux_arm64 4776664dc49dec2d6ef69ebe3ea4a019ddfd403bddaa30704f04d5d0384eb418
+linux_amd64 23810ded2cbcd4a6839cf99fcdb5651af6f1dfea3839a95b9e407cd6c29e670c

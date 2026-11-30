@@ -9,6 +9,9 @@ before:
     # cockpit tag of the same name, so cockpit and control always match.
     # Tag the cockpit first. COCKPIT_REPO may name a local checkout.
     - sh tools/pack-cockpit.sh {{ .Tag }}
+    # The wall's tools bundle per platform (Node.js and srt, pinned by
+    # wall/tools.lock), checked against the lock agentbus is built with.
+    - sh tools/pack-tools.sh
 
 builds:
   - id: agentbus
@@ -45,6 +48,10 @@ archives:
       # The AppArmor profile Ubuntu 24.04 needs for the session wall and
       # [network] contain; install.sh writes the same rules.
       - packaging/apparmor/agentbus
+      # The wall's tools bundle for this platform, beside the binary as
+      # agentbus looks for it (../libexec/agentbus-tools; wall/tools.go).
+      - src: "build/tools/{{ .Os }}_{{ .Arch }}/agentbus-tools/**/*"
+        dst: libexec/agentbus-tools
 
 checksum:
   name_template: checksums.txt
@@ -66,8 +73,11 @@ brews:
     homepage: https://github.com/staysup/agentbus
     description: Cross-vendor middleware framework for coding agents
     license: FSL-1.1-ALv2
+    # The tools bundle goes in the keg's libexec, beside bin, where the
+    # binary looks for it (../libexec/agentbus-tools from the Cellar's bin).
     install: |
       bin.install "agentbus"
+      libexec.install "libexec/agentbus-tools"
     test: |
       assert_match "usage: agentbus up", shell_output("#{bin}/agentbus 2>&1", 2)
       assert_match version.to_s, shell_output("#{bin}/agentbus version")

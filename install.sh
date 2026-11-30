@@ -24,13 +24,14 @@
 #
 # To take it away: sudo apparmor_parser -R /etc/apparmor.d/agentbus && sudo rm /etc/apparmor.d/agentbus
 #
-# The wall around a turn's processes is srt (sandbox-runtime), at the version
-# in packaging/srt. It needs Node.js 22.12 or later, and on Linux bwrap, socat
-# and ripgrep. install.sh installs srt with npm ci from that lockfile into
-# <install dir>/../lib/agentbus-srt and links srt next to agentbus. As root on
-# Linux it installs bwrap, socat and ripgrep too; otherwise it prints the
-# command. A missing piece never stops the install: the runner probes the wall
-# and reports what is missing. AGENTBUS_WALL=no skips this step.
+# The wall around a turn's processes is srt (sandbox-runtime). It runs on its
+# own Node.js: both come in the release tarball, pinned, and go beside the
+# binary as <install dir>/../libexec/agentbus-tools, where agentbus looks for
+# them. Nothing needs Node.js on the machine. On Linux the wall also needs
+# bwrap, socat and ripgrep: as root install.sh installs them; otherwise it
+# prints the command. A missing piece never stops the install: the runner
+# probes the wall and reports what is missing. AGENTBUS_WALL=no skips that
+# Linux step.
 #
 set -eu
 
@@ -118,20 +119,6 @@ $home/.local/bin/agentbus"
   done
 }
 
-# srt_version is the srt that packaging/srt pins; wall.Version in the code.
-srt_version=0.0.83
-
-# node_ok says the Node.js version $1 (as node --version prints it) is
-# 22.12 or later, which srt needs.
-node_ok() {
-  v=${1#v}
-  major=${v%%.*}
-  rest=${v#*.}
-  minor=${rest%%.*}
-  case "$major$minor" in '' | *[!0-9]*) return 1 ;; esac
-  [ "$major" -gt 22 ] || { [ "$major" -eq 22 ] && [ "$minor" -ge 12 ]; }
-}
-
 # linux_wall_tools installs bwrap, socat and ripgrep as root with the
 # system's package manager, or prints the command.
 linux_wall_tools() {
@@ -154,48 +141,35 @@ linux_wall_tools() {
   fi
 }
 
-# install_srt installs the pinned srt next to the binary in $1: npm ci from
-# packaging/srt at the release's tag, into $1/../lib/agentbus-srt,
-# and srt linked into $1. It says what is missing and returns, never fails.
-install_srt() {
-  # Absolute, so the link's target holds from inside $1 (AGENTBUS_INSTALL_DIR
-  # may be relative).
-  bindir=$(cd "$1" && pwd -P) || { say "Cannot read $1; srt is not installed."; return 0; }
-  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-    say "The wall needs srt, which runs on Node.js 22.12 or later; node and npm are not on PATH."
-    say "Install Node.js (macOS: brew install node; or https://nodejs.org), then run this script again."
+# install_tools puts the wall's tools bundle (Node.js and srt, pinned) from
+# the unpacked release in $tmp beside the binary's folder $1, as
+# $1/../libexec/agentbus-tools, where agentbus looks for it. It is copied in
+# under another name and then renamed, so a stopped install leaves the old
+# bundle whole. It says what failed and returns, never fails.
+install_tools() {
+  if [ ! -d "$tmp/libexec/agentbus-tools" ]; then
+    say "agentbus $version carries no tools bundle; its wall looks for srt and Node.js on PATH."
     return 0
   fi
-  if ! node_ok "$(node --version 2>/dev/null)"; then
-    say "The wall needs srt, which runs on Node.js 22.12 or later; this node is $(node --version 2>/dev/null)."
-    say "Install a newer Node.js (macOS: brew install node; or https://nodejs.org), then run this script again."
+  # Absolute and links resolved, as agentbus finds its own folder.
+  bindir=$(cd "$1" && pwd -P) || { say "Cannot read $1; the wall's tools are not installed."; return 0; }
+  libexec="$(dirname "$bindir")/libexec"
+  if ! mkdir -p "$libexec" 2>/dev/null || [ ! -w "$libexec" ]; then
+    say "Cannot write to $libexec; the wall's tools are not installed."
     return 0
   fi
-  lib="$(dirname "$bindir")/lib/agentbus-srt"
-  src="https://raw.githubusercontent.com/$repo/$srt_ref/packaging/srt"
-  if ! mkdir -p "$tmp/srt" ||
-    ! curl -fsSL -o "$tmp/srt/package.json" "$src/package.json" ||
-    ! curl -fsSL -o "$tmp/srt/package-lock.json" "$src/package-lock.json"; then
-    say "Could not download $src; srt is not installed."
+  rm -rf "$libexec/.agentbus-tools.new" "$libexec/.agentbus-tools.old"
+  if ! cp -R "$tmp/libexec/agentbus-tools" "$libexec/.agentbus-tools.new"; then
+    rm -rf "$libexec/.agentbus-tools.new"
+    say "Could not copy the wall's tools into $libexec; they are not installed."
     return 0
   fi
-  say "Installing srt $srt_version (sandbox-runtime) for the wall"
-  if ! mkdir -p "$lib" 2>/dev/null || [ ! -w "$lib" ]; then
-    say "Cannot write to $lib; srt is not installed."
-    return 0
+  if [ -e "$libexec/agentbus-tools" ]; then
+    mv "$libexec/agentbus-tools" "$libexec/.agentbus-tools.old"
   fi
-  cp "$tmp/srt/package.json" "$tmp/srt/package-lock.json" "$lib/"
-  if ! npm ci --prefix "$lib" --omit=dev --no-fund --no-audit >/dev/null 2>&1; then
-    say "npm ci in $lib failed; srt is not installed. Run it there to see why."
-    return 0
-  fi
-  ln -sf "$lib/node_modules/.bin/srt" "$bindir/srt"
-  got=$("$bindir/srt" --version 2>/dev/null) || got=
-  if [ "$got" = "$srt_version" ]; then
-    say "Installed $bindir/srt $srt_version"
-  else
-    say "srt in $lib did not report $srt_version; the runner will say what is wrong."
-  fi
+  mv "$libexec/.agentbus-tools.new" "$libexec/agentbus-tools"
+  rm -rf "$libexec/.agentbus-tools.old"
+  say "Installed the wall's tools (Node.js and srt) in $libexec/agentbus-tools"
 }
 
 # apparmor_profile prints the profile for the binary at $1: the profile in
@@ -305,13 +279,16 @@ else
 fi
 [ "$got" = "$want" ] || fail "checksum mismatch for $archive; nothing installed"
 
-tar -xzf "$tmp/$archive" -C "$tmp" agentbus || fail "could not unpack $archive"
+tar -xzf "$tmp/$archive" -C "$tmp" || fail "could not unpack $archive"
+[ -f "$tmp/agentbus" ] || fail "$archive holds no agentbus"
 
 if ! mkdir -p "$dir" 2>/dev/null || [ ! -w "$dir" ]; then
   fail "cannot write to $dir. Run again with AGENTBUS_INSTALL_DIR set to a folder you own, or with sudo for /usr/local/bin:
   curl -fsSL https://raw.githubusercontent.com/$repo/main/install.sh | sudo AGENTBUS_INSTALL_DIR=/usr/local/bin sh"
 fi
 
+# The tools first: a new binary checks its bundle, an old one never looks.
+install_tools "$dir"
 # Copy then rename, so a running agentbus is never half overwritten.
 cp "$tmp/agentbus" "$dir/.agentbus.new"
 chmod 755 "$dir/.agentbus.new"
@@ -346,12 +323,7 @@ if [ "$os" = linux ] && needs_apparmor; then
   [ -z "$profiled" ] || other_binaries "$profiled"
 fi
 if [ "${AGENTBUS_WALL:-yes}" != no ]; then
-  say ""
-  # packaging/srt is read at the release's tag, so srt is the version that
-  # release's runner probes for.
-  srt_ref="v$version"
-  install_srt "$dir"
-  [ "$os" != linux ] || linux_wall_tools
+  [ "$os" != linux ] || { say ""; linux_wall_tools; }
 fi
 case ":$PATH:" in
   *":$dir:"*) ;;

@@ -10,6 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+
+	"github.com/staysup/agentbus/wall/walltest"
 	"testing"
 )
 
@@ -194,14 +197,18 @@ func TestProbe(t *testing.T) {
 // The real srt, where it is installed: the probe passes on a machine srt
 // can wall. Set AGENTBUS_WALL_REQUIRED=1 to fail when it is missing.
 func TestProbeRealSrt(t *testing.T) {
+	if !walltest.Beside(t) {
+		return
+	}
 	platformTools(t)
-	if _, err := exec.LookPath(Engine); err != nil {
+	look := realLook(t)
+	if _, err := exec.LookPath(Engine); err != nil && walltest.Root() == "" {
 		if os.Getenv("AGENTBUS_WALL_REQUIRED") != "" {
 			t.Fatal("srt is not on PATH")
 		}
 		t.Skip("srt is not on PATH")
 	}
-	got := Probe(context.Background(), exec.LookPath, os.Environ())
+	got := Probe(context.Background(), look, os.Environ())
 	if got.Problem != "" {
 		if os.Getenv("AGENTBUS_WALL_REQUIRED") == "" {
 			t.Skipf("srt on %s: %s (a sandboxed shell refuses a nested one)", runtime.GOOS, got.Problem)
@@ -221,27 +228,72 @@ func TestProbeRealSrt(t *testing.T) {
 // realWall is srt as installed here, for a test of the launcher through the
 // real wall: skipped where srt is missing or cannot wall (a sandboxed shell
 // refuses a nested one), unless AGENTBUS_WALL_REQUIRED is set.
-func realWall(t *testing.T) Wall {
+func realWall(t *testing.T) (Wall, bool) {
 	t.Helper()
+	if !walltest.Beside(t) {
+		return Wall{}, false
+	}
 	platformTools(t)
 	required := os.Getenv("AGENTBUS_WALL_REQUIRED") != ""
-	if _, err := exec.LookPath(Engine); err != nil {
+	look := realLook(t)
+	if _, err := exec.LookPath(Engine); err != nil && walltest.Root() == "" {
 		if required {
 			t.Fatal("srt is not on PATH")
 		}
 		t.Skip("srt is not on PATH")
 	}
-	if got := Probe(context.Background(), exec.LookPath, os.Environ()); got.Problem != "" {
+	if got := Probe(context.Background(), look, os.Environ()); got.Problem != "" {
 		if required {
 			t.Fatalf("srt on %s: %+v", runtime.GOOS, got)
 		}
 		t.Skipf("srt on %s: %s (a sandboxed shell refuses a nested one)", runtime.GOOS, got.Problem)
 	}
-	w, err := Find(exec.LookPath)
+	w, err := Find(look)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return w
+	if w.Root != walltest.Root() {
+		t.Fatalf("the wall is from %q, want %q", w.Root, walltest.Root())
+	}
+	return w, true
+}
+
+// realLook is how the real-srt tests find their tools. Run beside a bundle
+// (walltest.Beside), the wall must take srt and node from it and ask PATH
+// only for srt's own Linux tools: a look for srt or node fails the test.
+func realLook(t *testing.T) func(string) (string, error) {
+	t.Helper()
+	if walltest.Root() == "" {
+		return exec.LookPath
+	}
+	return func(name string) (string, error) {
+		if name == Engine || name == "node" {
+			t.Errorf("the wall looked for %s on PATH with a bundle beside it", name)
+			return "", exec.ErrNotFound
+		}
+		return exec.LookPath(name)
+	}
+}
+
+// The bundle alone, checked against the compiled-in lock, runs its srt with
+// srt and node nowhere on PATH: the version the probe asks for comes back.
+func TestBundleRunsItsSrt(t *testing.T) {
+	if os.Getenv(walltest.BundleEnv) == "" {
+		t.Skip(walltest.BundleEnv + " is not set")
+	}
+	if !walltest.Beside(t) {
+		return
+	}
+	look := realLook(t)
+	w, err := Find(look)
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}
+	out, ok := run(context.Background(), []string{w.Node, w.cli, "--version"}, t.TempDir(), env)
+	if !ok || strings.TrimSpace(out) != Version {
+		t.Fatalf("the bundle's srt --version: %q ok=%v, want %s", out, ok, Version)
+	}
 }
 
 // Through the real wall, a command's output reaches the runner whole, when
@@ -250,7 +302,10 @@ func realWall(t *testing.T) Wall {
 // and bwrap pass it through), so nothing is queued in a process that exits
 // (found in review 2026-11-29, t_f7f7177fbdaec80a).
 func TestRealSrtOutputArrivesWhole(t *testing.T) {
-	w := realWall(t)
+	w, here := realWall(t)
+	if !here {
+		return
+	}
 	dir := realTemp(t)
 	copyDir := filepath.Join(dir, "copy")
 	if err := os.Mkdir(copyDir, 0o700); err != nil {
@@ -275,7 +330,10 @@ func TestRealSrtOutputArrivesWhole(t *testing.T) {
 // bash, which reads a start-up file (BASH_ENV) first: the file prints on
 // both, and none of it arrives; the command's own words do.
 func TestRealSrtStartUpWordsNeverReachTheRunner(t *testing.T) {
-	w := realWall(t)
+	w, here := realWall(t)
+	if !here {
+		return
+	}
 	dir := realTemp(t)
 	copyDir := filepath.Join(dir, "copy")
 	if err := os.Mkdir(copyDir, 0o700); err != nil {

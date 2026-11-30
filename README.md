@@ -179,8 +179,10 @@ refused at its start.
   written, so Copy does not protect your machine. Package and build caches go to the session's own
   folder by default, and closing the session removes them. Reads stay open. The network, Docker
   and ssh-agent work as normal. Copy has no permission rules, so nothing waits for you. A runner
-  needs srt for Copy (`install.sh` installs it). Several sessions can work on the same code without
-  stepping on each other.
+  needs srt for Copy. The release tarball and Homebrew bring srt and the Node.js it runs on, pinned,
+  in `libexec/agentbus-tools` beside `agentbus`, so you install neither. A source build or
+  `go install` still needs srt on PATH, on Node.js 22.12 or later, until it fetches them itself.
+  Several sessions can work on the same code without stepping on each other.
 - **Sandbox.** Copy, with your permission rules on. It runs in the same srt wall as Copy, so it
   writes, reads and reaches the network as Copy does. Allow, Ask and Forbid in Settings decide every
   command and tool the agent asks for, so a call can wait for you or be refused (see
@@ -280,8 +282,9 @@ with `agentbus runner -capacity N`.
 - **Copy can write outside the copy.** The wall keeps your project folders and AgentBus's data
   folder from being written, and srt keeps `.git/hooks`, `.git/config` and shell rc files in the
   copy from being written. Your home, your cache folders and `/tmp` can be written, and a program
-  placed there runs later outside any wall. That includes Node.js and srt, which build every later
-  wall. Sandbox's wall is the same as Copy's. A command an agent hands to AgentBus (`run_command`) runs in a copy
+  placed there runs later outside any wall. That includes a Node.js and srt found on PATH, which
+  then build every later wall. The ones in `libexec/agentbus-tools` cannot be written from inside
+  the wall. Sandbox's wall is the same as Copy's. A command an agent hands to AgentBus (`run_command`) runs in a copy
   made from the session's, inside the same kind of wall.
 - **Some turns can still add files to the data folder.** New copies go to a folder beside it
   (`~/.local/share/agentbus-copies`), so the wall refuses every write to the data folder. Two kinds

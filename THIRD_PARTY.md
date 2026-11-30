@@ -62,25 +62,45 @@ entry, and run the tests: `api/docs_test.go` checks that `/docs` serves the file
 - Source: https://go.googlesource.com/text
 - License: BSD 3-Clause, Copyright 2009 The Go Authors.
 
-## Installed beside the binary
+## Shipped beside the binary
 
-Not in the binary. `install.sh` installs these with `npm ci` from `packaging/srt/package-lock.json`,
-so each is the exact version and hash listed there.
+Not in the binary. The release tarball and the Homebrew formula carry them in
+`libexec/agentbus-tools`, beside `bin/agentbus`: the wall's tools bundle. `tools/pack-tools.sh`
+builds the bundle for each platform from `wall/tools.lock`, which pins each source by its sha256
+and each unpacked bundle by `wall.Sum`; `agentbus` is built with the same lock and refuses a bundle
+that does not match it. A person installs none of them. Each one's licence text ships inside the
+bundle, in the tool's own folder.
+
+### Node.js 22.23.5
+
+- What: runs srt (below), the wall around a Copy turn's processes. srt is a Node.js program and
+  needs 22.12 or later; shipping it means no person installs Node.js for AgentBus.
+- Where: `libexec/agentbus-tools/node/bin/node` and `node/LICENSE`, taken unchanged from the
+  official builds `node-v22.23.5-<os>-<arch>.tar.gz` on nodejs.org, by the sha256 in its
+  `SHASUMS256.txt` (listed in `wall/tools.lock`). The macOS builds keep the Node.js project's
+  signature. Never put on PATH.
+- Source: https://github.com/nodejs/node
+- License: MIT, Copyright Node.js contributors. `node/LICENSE` also holds the licences of what
+  Node.js carries (V8, libuv, OpenSSL, ICU and others).
 
 ### sandbox-runtime (srt) 0.0.83
 
 - What: the wall around a turn's processes (`wall/`): Seatbelt on macOS, bwrap and seccomp on
   Linux. The runner probes it and reports it; from 0.6.9 a Copy turn runs inside it.
-- Where: `<install dir>/../lib/agentbus-srt`, with `srt` linked next to `agentbus`. The npm
-  package `@anthropic-ai/sandbox-runtime@0.0.83`, integrity
+- Where: `libexec/agentbus-tools/srt`, made by `npm ci --ignore-scripts --no-bin-links` from
+  `packaging/srt/package-lock.json`, so each package is the exact version and hash listed there.
+  The npm package `@anthropic-ai/sandbox-runtime@0.0.83`, integrity
   `sha512-yEusORnVJrNseF/9fvjVYyk6tr79/aFbIB3T/X8p2puLZdaaiGNeYN50v0CE+1DT70v7XuzKOAnTivh1f5cksA==`.
+  It carries its own prebuilt `apply-seccomp` for Linux (`vendor/seccomp/{x64,arm64}`).
 - Source: https://github.com/anthropics/sandbox-runtime
-- License: Apache 2.0.
-- Needs Node.js 22.12 or later, and on Linux bwrap (bubblewrap), socat and ripgrep from the
-  system's packages.
+- License: Apache 2.0. Its LICENSE ships in its package folder; it has no NOTICE file.
+- On Linux it still needs bwrap (bubblewrap), socat and ripgrep from the system's packages.
 - It brings: `zod` 3.25.76 (MIT), `commander` 12.1.0 (MIT), `@pondwader/socks5-server` 1.0.10
-  (MIT), and `node-forge` 1.4.4 (BSD 3-Clause or GPL 2.0; used under BSD 3-Clause).
+  (MIT), and `node-forge` 1.4.4 (BSD 3-Clause or GPL 2.0; used under BSD 3-Clause). Each one's
+  LICENSE ships in its package folder.
 
-To update it, change the version in `packaging/srt/package.json`, run
-`npm install --package-lock-only` there, set `wall.Version` and `srt_version` in `install.sh` to
-match (`TestWallPinAgrees` checks all three), update this entry, and run a live probe.
+To update a tool, change its pin (`packaging/srt/package.json` and `npm install
+--package-lock-only` there, with `wall.Version`; or the Node.js version and its `source` lines in
+`wall/tools.lock`), raise `bundle` in the lock, run `tools/pack-tools.sh -print` and put its four
+lines in the lock, update this entry, and run a live probe. `TestWallPinAgrees` and package wall's
+start check that the srt versions agree.
