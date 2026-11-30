@@ -459,10 +459,11 @@ func (s *Server) turnRules(runnerID string, j queue.Job, a queue.Attempt) (*sett
 		if err != nil {
 			return nil, err
 		}
-		// A Copy turn runs under the Copy rules, kept and pinned as its own
+		// Only a Sandbox turn runs under the person's rules. Every other turn
+		// (Copy, Direct) runs under no rules, kept and pinned as their own
 		// version, so its token is decided by what the turn runs under.
-		if queue.CopyTurn(j.Kind, j.Spec) {
-			now.Permissions, now.PermissionsVersion = settings.CopyRules(now.Permissions)
+		if !queue.RulesApply(j.Kind, j.Spec) {
+			now.Permissions, now.PermissionsVersion = settings.NoRules(now.Permissions)
 		}
 		if s.cfg.Settings != nil {
 			if err := settings.Keep(s.cfg.Settings, now.Permissions, now.PermissionsVersion); err != nil {

@@ -174,7 +174,7 @@ func TestXProcWallReportAndRefusal(t *testing.T) {
 		t.Fatalf("the runner with no srt reports %v", w)
 	}
 	if w := wallOf(t, x, "walled"); w["engine"] != "srt" || w["version"] != wall.Version || w["problem"] != nil ||
-		fmt.Sprint(w["levels"]) != "[copy]" {
+		fmt.Sprint(w["levels"]) != "[copy sandbox]" {
 		t.Fatalf("the runner whose srt holds the wall reports %v", w)
 	}
 

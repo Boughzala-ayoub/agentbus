@@ -148,7 +148,7 @@ behind it changes. From an empty AgentBus:
 Claude Code's tools are tuned for Claude, so other models may behave differently; give clear steps
 and read what they reply.
 
-## How a session runs: Direct, Copy, Locked
+## How a session runs: Direct, Copy, Sandbox
 
 When you start a session you pick how it runs. The choice is remembered.
 
@@ -161,9 +161,14 @@ When you start a session you pick how it runs. The choice is remembered.
   Reads stay open. The network, Docker and ssh-agent work as normal. Copy has no permission rules,
   so nothing waits for you. A runner needs srt for Copy (`install.sh` installs it). Several
   sessions can work on the same code without stepping on each other.
-- **Direct.** The session works in your folder itself, like your terminal. Nothing is held back.
-- **Locked.** Copy, plus hidden secrets and no writing to the internet. This comes later; the
-  selector shows it, disabled.
+- **Direct.** The session works in your folder itself, like your terminal. Nothing is held back,
+  and no permission rule applies.
+- **Sandbox.** Copy, with your permission rules on: every command and tool the agent asks for is
+  decided by Allow, Ask and Forbid in Settings, so a call can wait for you or be refused. It runs
+  inside the same wall as Copy today. Still to come in Sandbox: hidden secrets, a home of its own, a
+  network allow-list, Docker and ssh-agent closed, and git push held until Apply. A runner needs
+  srt for Sandbox, as for Copy. Through the API it is `"mode":"sandbox"` on
+  `POST /api/v0/workspaces`.
 
 A Copy session brings your setup in read only, leaving out the agents' own login files so Connect's
 sign-in is used.
@@ -182,7 +187,7 @@ through the API (`/api/v0/settings/permissions` and `/api/v0/settings/instructio
 their defaults are in `/docs`, under Settings).
 
 - **Permissions:** whether an agent may apply its own changes (off by default; you always may), then
-  rules by name, over **Commands** and **Tools**. **Allow** runs without asking, **Ask** holds the
+  rules by name, over **Commands** and **Tools**, which apply in Sandbox sessions only. **Allow** runs without asking, **Ask** holds the
   call, and **Forbid** never runs it. By default Allow holds `*` (every command) and `tool:*` (every
   tool) and Forbid holds `tool:subagent`, so everything runs except starting subagents; narrow the
   lists to hold or refuse what you choose. A command or tool on none of the lists is held for a
@@ -197,8 +202,9 @@ their defaults are in `/docs`, under Settings).
 - **Limits:** how much work one message may cause: how deep agents may ask each other, how many
   turns, and the cost; and how many turns agents start may run at once (see [Limits](#limits)).
 
-Whether a session runs Direct, Copy or Locked is a per-session choice in **New Session**, not a
-global setting; see [How a session runs](#how-a-session-runs-direct-copy-locked). A Copy's folder is
+Whether a session runs Direct, Copy or Sandbox is a per-session choice in **New Session**, not a
+global setting; see [How a session runs](#how-a-session-runs-direct-copy-sandbox). The permission
+rules apply in Sandbox sessions only; Direct and Copy sessions have none. A Copy's folder is
 cloned copy-on-write where the disk supports it, so a big `node_modules` costs nothing to copy.
 
 ## Limits
@@ -234,12 +240,12 @@ with `agentbus runner -capacity N`.
 - **Copy does not hide your secrets.** Reads across your disk stay open, so `~/.aws`, `~/.ssh` and
   git credentials work as in your terminal, and a `.env` in a folder you read is visible. Only the
   agents' own login files are hidden, so Connect's sign-in is used. Hiding secrets comes with
-  **Locked**, later.
+  **Sandbox**, later; today a Sandbox session reads what a Copy session reads.
 - **Copy can write outside the copy.** The wall keeps your own folders and AgentBus's data folder
   from being written, and srt keeps `.git/hooks`, `.git/config` and shell rc files in the copy from
   being written. Your home, your cache folders and `/tmp` can be written, and a program planted
   there runs later outside any wall. That includes Node.js and srt, which build every later wall.
-  Locked, which comes next, closes that. A command an agent
+  Sandbox will close that; today its wall is the same as Copy's. A command an agent
   hands to AgentBus (`run_command`) runs in a copy made from the session's, inside the same kind of wall.
 - **Some turns can still add files to the data folder.** New copies go to a folder beside it
   (`~/.local/share/agentbus-copies`), so the wall refuses every write to the data folder. Two kinds
@@ -250,7 +256,7 @@ with `agentbus runner -capacity N`.
   list of folders it started with, so it can still write a folder added after it started.
 - **Another session's copy made while a turn runs is not protected from that turn.** A Copy turn
   keeps the list of copies it started with. A copy's changes still reach your folder only through
-  that session's review and Apply. Locked, with its allow-list, closes this.
+  that session's review and Apply. Sandbox, with its allow-list, will close this.
 - **A folder whose path holds `*`, `?`, `[` or `]` stops Copy turns on that machine.** srt reads
   such a path as a pattern, which would not cover the folder, so the wall refuses to start while
   the folder is registered.

@@ -228,10 +228,12 @@ func (agy) Unkept(t Turn) []string {
 
 func (agy) Args(t Turn) []string {
 	a := []string{"--output-format", "json", "--settings", agySettings(t)}
-	// Copy has no permission rules (his call, 2026-11-28): in the wall every
-	// tool call is approved, outside the copy too (--dangerously-skip-
-	// permissions, listed in agy --help, 1.5.18, 2026-11-28: re-check live).
-	if t.Walled {
+	// Copy has no permission rules (his call, 2026-11-28): with its checks
+	// off every tool call is approved, outside the copy too (--dangerously-
+	// skip-permissions, listed in agy --help, 1.5.18, 2026-11-28: re-check
+	// live). A Sandbox turn keeps agy's checks. agy has no sandbox of its
+	// own to turn off in the wall: AgentBus never passes --sandbox.
+	if t.NoChecks {
 		a = append(a, "--dangerously-skip-permissions")
 	}
 	if t.ResumeID != "" {
@@ -290,9 +292,9 @@ func agySettings(t Turn) string {
 	if len(deny) > 0 {
 		perm["deny"] = deny
 	}
-	// In the wall agy reads and writes outside its folder too, as the wall
-	// allows (Copy has no permission rules).
-	v := map[string]any{"allowNonWorkspaceAccess": t.Walled, "permissions": perm}
+	// With its checks off (a Copy turn) agy reads and writes outside its
+	// folder too, as the wall allows (Copy has no permission rules).
+	v := map[string]any{"allowNonWorkspaceAccess": t.NoChecks, "permissions": perm}
 	if t.Access == API {
 		// The Gemini API, with the key in GEMINI_API_KEY (WireAPI):
 		// "Set modelProvider: \"gemini\" in settings.json, export

@@ -109,7 +109,7 @@ func TestCopyTurnPinsCopyRules(t *testing.T) {
 	if code := send(t, srv, r.Token, "POST", "/api/v0/runner/attempts/"+taken.Attempt.ID+"/start", AttemptCall{Number: 1}, &st); code != 200 || st.Settings == nil {
 		t.Fatalf("start: %d %+v", code, st)
 	}
-	want, v := settings.CopyRules(p)
+	want, v := settings.NoRules(p)
 	got := st.Settings.Permissions
 	if st.Settings.PermissionsVersion != v || len(got.Ask) != 0 || len(got.Forbid) != 0 || strings.Join(got.Allow, ",") != strings.Join(want.Allow, ",") {
 		t.Fatalf("a Copy turn's pinned rules: %s %+v, want the Copy rules %s", st.Settings.PermissionsVersion, got, v)
@@ -127,7 +127,7 @@ func TestCopyTurnPinsCopyRules(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	if _, again := settings.CopyRules(back); again != v {
+	if _, again := settings.NoRules(back); again != v {
 		t.Fatalf("the Copy rules taken again on the runner: %s, want %s", again, v)
 	}
 }

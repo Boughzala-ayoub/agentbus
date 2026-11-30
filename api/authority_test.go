@@ -388,13 +388,16 @@ var agentRefusals = map[string]string{
 	`agentLimits.home: "a turn token has no workspace to create a session in"`: limWhere,
 	`API.workspaceAuthority: msg`:                                              limPass,
 	`API.workspaceAuthority: agentDirectRefused`:                               limWhere,
-	`API.workspaceAuthority: agentFolderRefused`:                               limWhere,
-	`API.workspaceAuthority: agentMachineRefused`:                              limWhere,
-	`API.workspaceAuthority: agentNoWorkspace`:                                 limWhere,
-	`API.workspaceAuthority: agentPathRefused`:                                 limWhere,
-	`API.homeFiles: homeRefused`:                                               limWhere,
-	`API.createForkWorkspace: fromOutsideReach`:                                limWhere,
-	`API.createForkWorkspace: fromNowTurns`:                                    limNoAgent, // the main token has no turn whose copy to record
+	// A Sandbox agent that made a Copy workspace would work on without the
+	// person's permission rules: it would take its own brakes off.
+	`API.workspaceAuthority: agentCopyRefused`:    limOwn,
+	`API.workspaceAuthority: agentFolderRefused`:  limWhere,
+	`API.workspaceAuthority: agentMachineRefused`: limWhere,
+	`API.workspaceAuthority: agentNoWorkspace`:    limWhere,
+	`API.workspaceAuthority: agentPathRefused`:    limWhere,
+	`API.homeFiles: homeRefused`:                  limWhere,
+	`API.createForkWorkspace: fromOutsideReach`:   limWhere,
+	`API.createForkWorkspace: fromNowTurns`:       limNoAgent, // the main token has no turn whose copy to record
 	// A shell turn (run_command): what POST /api/v0/commands held a command to.
 	`API.shellTurn: commandOnlyTurns`:                       limNoAgent,
 	`API.shellTurn: commandLimitUnknown`:                    limWhere,

@@ -1312,7 +1312,7 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 	// 2026-11-29, t_d30bb016c76d34ec). The one reading of the probe allows
 	// the turn and names its wall's shape.
 	if r.copyTurn(at) {
-		msg, noSockets := r.wallReading(queue.WallCopy)
+		msg, noSockets := r.wallReading(wallLevel(at))
 		if msg != "" {
 			at.space, at.ws = nil, nil
 			at.finish(ctx, queue.Finish{Status: queue.Failed, Reason: queue.ReasonSetup,
@@ -1407,6 +1407,19 @@ func (r *Runner) copyTurn(at *attempt) bool {
 	return w != nil && (w.Kind == queue.WorkspaceCopy || w.Kind == queue.WorkspaceWorktree)
 }
 
+// wallLevel is the level of a Copy turn's wall (copyTurn): the Sandbox
+// wall when control stamped it on the job (queue.WallOf, from the
+// workspace's mode, on every job it hands out), else the Copy wall. The
+// probe is read for this level and the engine builds this level, so a
+// runner that cannot build the Sandbox wall never runs a Sandbox turn in the
+// Copy one.
+func wallLevel(at *attempt) string {
+	if at.job.Spec.Wall == queue.WallSandbox {
+		return queue.WallSandbox
+	}
+	return queue.WallCopy
+}
+
 // request is the turn the attempt runs. Its id is the job's turn. A turn
 // job's first turn opens the session the queue named for it; a review opens
 // one of its own, in the reviewed job's folder, as a normal turn (B12).
@@ -1417,6 +1430,8 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 	if r.copyTurn(at) {
 		req.Copy = true
 		req.WallNoSockets = at.wallNoSockets
+		// A Sandbox workspace's turn keeps the person's permission rules.
+		req.Sandbox = wallLevel(at) == queue.WallSandbox
 		// Its commands keep their caches in the workspace's own state, which
 		// Close removes, never in the person's cache folders.
 		if at.space != nil {

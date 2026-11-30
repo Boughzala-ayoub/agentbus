@@ -203,8 +203,18 @@ func (codex) WireAPI(w APIWire) (env, args []string) {
 // turns retired in 0.6 (B12); a review runs like any turn, with the person's
 // own MCP servers loaded, not turned off.
 func (codex) Refuse(t Turn) string {
+	// Codex keeps edits forbidden only with its own read-only sandbox, which
+	// cannot start inside AgentBus's wall (Args). A walled turn that may not
+	// edit (a Sandbox turn whose rules forbid tool:edit) is refused rather
+	// than run with edits it may not make.
+	if t.InWall && len(t.Writes.Edit) == 0 {
+		return codexWalledNoEdit
+	}
 	return ""
 }
+
+// codexWalledNoEdit is why a walled codex turn that may not edit is refused.
+const codexWalledNoEdit = "codex cannot keep edits forbidden inside AgentBus's wall: its own read-only sandbox cannot start there; allow tool:edit in Sandbox, or use claude, opencode or agy"
 
 // OwnServers are the names of the mcp_servers of codex's own config.toml in
 // the home the turn runs in: $CODEX_HOME/config.toml, which a session's home
@@ -293,11 +303,12 @@ func (codex) Args(t Turn) []string {
 	// in, runs read-only (Edit).
 	write := len(t.Writes.Edit) > 0
 	switch {
-	case t.Walled:
-		// Inside AgentBus's wall (a Copy turn) codex's own sandbox cannot be
-		// built: every command would exit 71 (codex-cli 0.164.0, 2026-11-11).
-		// The wall is the boundary (codex-cli 0.167.0, 2026-11-28: re-check
-		// live).
+	case t.InWall:
+		// Inside AgentBus's wall (a Copy or Sandbox turn) codex's own sandbox
+		// cannot be built: every command would exit 71 (codex-cli 0.164.0,
+		// 2026-11-11). The wall is the boundary (codex-cli 0.167.0,
+		// 2026-11-28: re-check live). Codex's only edit check is that
+		// sandbox, so a walled turn that may not edit is refused (Refuse).
 		a = append(a, "--sandbox", "danger-full-access")
 	default:
 		a = append(a, "--sandbox", codexSandbox(!write))
@@ -318,7 +329,7 @@ func (codex) Args(t Turn) []string {
 	// A turn that may write may also reach the network, as Claude Code
 	// can under typical settings: the person's decision, 2026-11-06. Per
 	// turn, on the command line; ~/.codex/config.toml is never edited.
-	if write && !t.Walled {
+	if write && !t.InWall {
 		a = append(a, codexNetwork()...)
 	}
 	// permissions.toml gives codex no flags. read_folders: codex's
@@ -491,7 +502,7 @@ func tomlString(s string) string {
 // read_only is true, else workspace-write, which lets codex write in the
 // turn's folder (and its temporary folders) and nowhere else (codex-cli
 // 0.164.0, `codex exec --help`). danger-full-access is used only inside
-// AgentBus's wall (Turn.Walled).
+// AgentBus's wall (Turn.InWall).
 func codexSandbox(readOnly bool) string {
 	if readOnly {
 		return "read-only"

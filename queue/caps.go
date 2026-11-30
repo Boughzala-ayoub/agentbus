@@ -202,15 +202,16 @@ const FolderCapacity = 4
 var SpaceShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // wallOf is the wall a job's turn runs in, from the job itself: every turn
-// of a Copy workspace (an isolated copy, or a worktree) runs in the Copy
-// wall, the same rule create stamps as spec.wall. It is read from the
+// in a copy (an isolated copy, or a worktree) runs in the Sandbox wall when
+// its workspace is a Sandbox one (spec.mode), else in the Copy wall, the
+// same rule create stamps as spec.wall (WallOf). It is read from the
 // workspace fields, never the stamp, so a job queued before the stamp
 // existed (by a build before 0.6.9, then taken again after a lapsed attempt,
 // or found again by an idempotent retry) needs the wall all the same (found
 // in review 2026-11-28).
 const wallOf = `(CASE WHEN j.kind = 'turn' AND (COALESCE(json_extract(j.spec, '$.isolate'), 0) != 0
 	OR COALESCE(json_extract(j.spec, '$.repo'), '') != '' OR COALESCE(json_extract(j.spec, '$.repo_ref'), '') != '')
-	THEN '` + WallCopy + `' ELSE '' END)`
+	THEN (CASE WHEN COALESCE(json_extract(j.spec, '$.mode'), '') = '` + ModeSandbox + `' THEN '` + WallSandbox + `' ELSE '` + WallCopy + `' END) ELSE '' END)`
 
 // wallTake: a job whose turn runs in a wall (wallOf) goes to a runner whose
 // last wall probe lists that level. When no runner that could take the job

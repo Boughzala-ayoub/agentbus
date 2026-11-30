@@ -267,16 +267,20 @@ func (claude) Args(t Turn) []string {
 	// bypass key in --settings, which wins over the project and user settings.json
 	// alike by command-line precedence.)
 	a := []string{"-p", "--output-format", "json"}
-	// In AgentBus's wall (Turn.Walled) Claude Code's own sandbox is off, as a
+	// In AgentBus's wall (Turn.InWall) Claude Code's own sandbox is off, as a
 	// second --settings the engine folds into the gateway one
 	// (CombineSettings): one Seatbelt profile cannot hold a second. The flag
 	// outranks the person's settings.json and a cloned project's alike, so
 	// neither can turn it back on (2.1.332, 2026-11-28: re-check live).
-	// Copy has no permission rules (his call, 2026-11-28): in the wall the
-	// turn's tools ask nothing, outside the copy too, so bypassPermissions
-	// (listed in claude --help, 2.1.332, 2026-11-28: re-check live).
-	if t.Walled {
-		a = append(a, "--settings", `{"sandbox":{"enabled":false}}`, "--permission-mode", "bypassPermissions")
+	if t.InWall {
+		a = append(a, "--settings", `{"sandbox":{"enabled":false}}`)
+	}
+	// Copy has no permission rules (his call, 2026-11-28): its tools ask
+	// nothing, outside the copy too, so bypassPermissions (listed in claude
+	// --help, 2.1.332, 2026-11-28: re-check live). A Sandbox turn keeps
+	// Claude Code's checks: what --allowedTools below lets it do.
+	if t.NoChecks {
+		a = append(a, "--permission-mode", "bypassPermissions")
 	}
 	// The hint goes at the end of Claude Code's system prompt. Own replay
 	// keeps each request's system prompt as the agent sent it, and the

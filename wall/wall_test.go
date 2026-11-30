@@ -12,12 +12,12 @@ import (
 	"testing"
 )
 
-// This build builds the Copy wall and no other.
+// This build builds the Copy and Sandbox walls and no other.
 func TestBuildsCopyOnly(t *testing.T) {
-	if !Builds(Copy) {
-		t.Fatal("Builds(copy) is false")
+	if !Builds(Copy) || !Builds(Sandbox) {
+		t.Fatal("Builds(copy) or Builds(sandbox) is false")
 	}
-	for _, l := range []string{"sandbox", "read_only", ""} {
+	for _, l := range []string{"read_only", ""} {
 		if Builds(l) {
 			t.Fatalf("Builds(%q)", l)
 		}

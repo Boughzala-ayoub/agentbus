@@ -196,7 +196,7 @@ func TestClaudeSettingsPinBypassVectors(t *testing.T) {
 // setting of AgentBus's at all.
 func TestClaudeWalledSandboxOff(t *testing.T) {
 	var c claude
-	args := c.Args(Turn{Walled: true, Prompt: "hi"})
+	args := c.Args(Turn{InWall: true, Prompt: "hi"})
 	i := slices.Index(args, "--settings")
 	if i < 0 || args[i+1] != `{"sandbox":{"enabled":false}}` {
 		t.Fatalf("a walled turn's args %q do not turn Claude Code's sandbox off", args)

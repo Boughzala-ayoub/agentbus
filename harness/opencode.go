@@ -153,7 +153,8 @@ func (opencode) TurnEnv(t Turn, env []string) []string {
 //     OpenCode's write, edit and apply_patch tools. Outside its folder
 //     OpenCode asks (external_directory), which opencode run refuses.
 //   - task: deny when subagents are off.
-//   - In the wall (Turn.Walled): every action allow, and task as above.
+//   - With its checks off (Turn.NoChecks, a Copy turn): every action
+//     allow, and task as above. A Sandbox turn is mapped as above.
 func opencodePermission(t Turn) orderedRules {
 	// Copy has no permission rules (his call, 2026-11-28): in the wall the
 	// whole map is allow, so no tool asks, which opencode run would refuse
@@ -164,7 +165,7 @@ func opencodePermission(t Turn) orderedRules {
 	// come last, where the last match wins. Read in opencode's source at
 	// 54b4698 (2026-11-17), for opencode 2.1.1, 2026-11-28: re-check live.
 	// Subagents stay off where the turn has them off: "task" comes after.
-	if t.Walled {
+	if t.NoChecks {
 		p := orderedRules{"*": "allow"}
 		if t.NoSubagents {
 			p["task"] = "deny"

@@ -1324,7 +1324,7 @@ func (s *service) sweep(svcLog *logfile.Log, name func(string) string) {
 					if err != nil || !ok {
 						return queue.DeliverTo{}, false, err
 					}
-					return queue.DeliverTo{Workspace: w.ID, FolderRef: w.FolderRef, Folders: api.Places(w), Machine: w.Machine, Isolate: w.Sandbox, Fork: api.ForkOf(w)}, true, nil
+					return queue.DeliverTo{Workspace: w.ID, FolderRef: w.FolderRef, Folders: api.Places(w), Machine: w.Machine, Isolate: w.Sandbox, Mode: api.ModeOf(w), Fork: api.ForkOf(w)}, true, nil
 				}
 				if n, err := s.queue.FireOns(queue.DefaultTeam, s.store.Ended, deliverTo, name, s.deliveredAgent); err != nil {
 					svcLog.Printf("queue.fire_ons_failed")
@@ -1470,7 +1470,7 @@ func (s *service) workspacePlace(ws string) (queue.DeliverTo, bool, error) {
 	if err != nil || !ok {
 		return queue.DeliverTo{}, false, err
 	}
-	return queue.DeliverTo{Workspace: w.ID, FolderRef: w.FolderRef, Folders: api.Places(w), Machine: w.Machine, Isolate: w.Sandbox, Fork: api.ForkOf(w)}, true, nil
+	return queue.DeliverTo{Workspace: w.ID, FolderRef: w.FolderRef, Folders: api.Places(w), Machine: w.Machine, Isolate: w.Sandbox, Mode: api.ModeOf(w), Fork: api.ForkOf(w)}, true, nil
 }
 
 // jobDelay is how long a job an on over the record queues waits before a
@@ -1610,7 +1610,7 @@ var (
 	findWall  = wall.Find
 )
 
-// copyWall builds a Copy turn's wall with srt, found through look on each
+// copyWall builds a Copy or Sandbox turn's wall with srt, found through look on each
 // turn: what the engine runs in place of the harness, in the shape the turn
 // came with (engine.Wall.NoSockets). Its errors are fixed wording.
 func copyWall(look func(string) (string, error)) func(engine.Wall, []string) ([]string, string, error) {

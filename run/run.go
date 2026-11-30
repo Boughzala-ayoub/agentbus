@@ -333,6 +333,11 @@ type Request struct {
 	// its wall probe that allowed the turn, and the engine hands it to what
 	// builds the wall (Wall.NoSockets); nothing reads the probe again.
 	WallNoSockets bool
+	// Sandbox, with Copy: the turn is a Sandbox workspace's (the job's wall
+	// is the Sandbox one). It runs as a Copy turn does, in a wall of the
+	// Sandbox level, and it keeps the person's permission rules, which a
+	// Copy turn runs without.
+	Sandbox bool
 	// Cache is a Copy turn's own cache folder, in its workspace's state on
 	// the runner (isolation.CacheDir), made at the turn's start if it is not
 	// there. Its tools' cache variables point there (cacheEnv), so Close
@@ -500,7 +505,7 @@ func (e *Engine) Start(req Request) (*Turn, error) {
 	if model == "" {
 		model = req.AgentModel
 	}
-	return e.start(turn{harness: req.Harness, folder: req.Folder, folderRef: req.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, cache: req.Cache, session: id, id: req.Turn,
+	return e.start(turn{harness: req.Harness, folder: req.Folder, folderRef: req.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, sandbox: req.Copy && req.Sandbox, cache: req.Cache, session: id, id: req.Turn,
 		model: model, prompt: req.Prompt, key: req.IdempotencyKey,
 		agentID: req.AgentID, access: req.Access, keyEnv: req.KeyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
 		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
@@ -652,7 +657,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 		return fail(refuse(http.StatusBadRequest, "folder is not this session's folder "+strconv.Quote(c.Folder)+
 			"; leave folder out to use the session's"))
 	}
-	t := turn{harness: agent, folder: c.Folder, folderRef: c.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, cache: req.Cache, session: session, id: req.Turn, resumeID: c.ResumeID, replayFrom: from,
+	t := turn{harness: agent, folder: c.Folder, folderRef: c.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, sandbox: req.Copy && req.Sandbox, cache: req.Cache, session: session, id: req.Turn, resumeID: c.ResumeID, replayFrom: from,
 		recoveredFrom: recovered, recoveredWhy: recoveredWhy, continuity: continuity, model: model,
 		prompt: req.Prompt, context: context, key: req.IdempotencyKey,
 		agentID: agentID, access: access, keyEnv: keyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
@@ -719,8 +724,9 @@ type turn struct {
 	rulesErr                 *settings.Error          // or why it has none
 	harness, folder, session string
 	workspace                string // the workspace the turn runs in; stored on turn.started
-	copy                     bool   // Copy mode: the folder is a copy, every process walled (Config.Wall)
+	copy                     bool   // the folder is a copy, every process walled (Config.Wall): Copy mode, or Sandbox
 	wallNoSockets            bool   // its wall closes Unix sockets (Request.WallNoSockets)
+	sandbox                  bool   // with copy, Sandbox mode: the person's permission rules apply
 	cache                    string // Copy mode: the session's own cache folder (Request.Cache)
 	folderRef                string // the person's folder, by its reference
 	id                       string // the turn id
@@ -777,12 +783,14 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		}
 		return nil, e.unusable(t.harness, reason, err)
 	}
-	// A Copy turn runs under the Copy rules (settings.CopyRules): control
-	// pinned them for a job's turn, and a turn this service starts takes them
-	// here. They are kept under their own version, which the turn's token
-	// names, so the gateway and control's tool gate decide by the same rules.
-	if t.copy {
-		snap.Policy, snap.PolicyVersion = settings.CopyRules(snap.Policy)
+	// Only a Sandbox turn runs under the person's rules: they are what
+	// Sandbox adds. Every other turn (Copy, Direct) runs under no rules
+	// (settings.NoRules): control pinned them for a job's turn, and a turn
+	// this service starts takes them here. They are kept under their own
+	// version, which the turn's token names, so the gateway and control's
+	// tool gate decide by the same rules.
+	if !t.sandbox {
+		snap.Policy, snap.PolicyVersion = settings.NoRules(snap.Policy)
 	}
 	perm := snap.Policy
 	hint := e.fillInstructions(snap.Instructions, t.session)
@@ -949,8 +957,8 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	// claude and codex alike (gateway/guard.go, gateway/approvals.go); a harness
 	// whose format the guard does not read refuses a turn with forbid or ask
 	// (Harness.Refuse). Set after withAPI, so allow carries the API client.
-	// A Copy turn is not guarded: it has no rules, and its wall keeps it.
-	if !t.copy {
+	// Only a Sandbox turn is guarded: Copy and Direct have no rules.
+	if t.sandbox {
 		e.turnRules.set(t.session, t.id, perm.Allow, perm.Ask, perm.Forbid, t.allowOnce)
 	}
 	if hint != "" {
@@ -977,7 +985,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	spec := turnSpec(hint, t.resumeID, t.model, w, perm, prompt)
 	spec.Access = t.access
 	// Copy mode: every process of the turn runs in one wall AgentBus builds
-	// (package wall), so the harness's own sandbox is off (Turn.Walled): one
+	// (package wall), so the harness's own sandbox is off (Turn.InWall): one
 	// Seatbelt profile cannot hold a second (macOS), and a nested bwrap
 	// weakens the outer one (Linux).
 	var walled *Wall
@@ -1018,8 +1026,15 @@ func (e *Engine) start(t turn) (*Turn, error) {
 				keep = append(keep, k)
 			}
 		}
-		walled = &Wall{Level: WallCopy, Folder: t.folder, Keep: keep, Deny: deny, Own: own, Hide: hide, NoSockets: t.wallNoSockets}
-		spec.Walled = true
+		level := WallCopy
+		if t.sandbox {
+			level = WallSandbox
+		}
+		walled = &Wall{Level: level, Folder: t.folder, Keep: keep, Deny: deny, Own: own, Hide: hide, NoSockets: t.wallNoSockets}
+		// Two facts: the harness's own sandbox is off in any wall; its own
+		// permission checks are off in Copy only, which has no rules.
+		spec.InWall = true
+		spec.NoChecks = !t.sandbox
 	}
 	// The person's own MCP servers in the turn's home: every turn loads them
 	// now that read-only is retired (harness.Turn.OwnServers). Names only,
@@ -1423,14 +1438,18 @@ type Wall struct {
 	NoSockets             bool
 }
 
-// WallCopy is the level of every Copy turn's wall.
-const WallCopy = "copy"
+// WallCopy is the level of every Copy turn's wall, WallSandbox of every
+// Sandbox turn's.
+const (
+	WallCopy    = "copy"
+	WallSandbox = "sandbox"
+)
 
 // WallEngine names what builds the wall, for the record.
 const WallEngine = "srt"
 
 // noWall is why a Copy turn did not start: its runner cannot build the wall.
-const noWall = "this turn runs in a Copy wall, and this runner cannot build one now"
+const noWall = "this turn runs in a wall (Copy or Sandbox), and this runner cannot build one now"
 
 // commandLimit is the one rule for a command AgentBus runs for turn t (the
 // shell turn run_command asks for, and POST /api/v0/commands): why it would
@@ -1443,7 +1462,7 @@ const noWall = "this turn runs in a Copy wall, and this runner cannot build one 
 //     command;
 //   - a harness with its own sandbox (Info.OwnSandbox, codex in a Direct
 //     folder) runs the turn's commands in it, and a command would run outside
-//     it. In AgentBus's wall that sandbox is off (Turn.Walled).
+//     it. In AgentBus's wall that sandbox is off (Turn.InWall).
 //
 // A Copy turn's wall is no reason here: the turn.started records it
 // (event.Wall), and control runs that turn's command only as a turn that is
@@ -1455,7 +1474,7 @@ func commandLimit(h harness.Harness, t harness.Turn) string {
 	switch {
 	case len(t.Writes.Edit) == 0:
 		return "your turn may not edit its folder (edits are forbidden, or it runs read-only), and a command could write"
-	case h.Info().OwnSandbox && !t.Walled:
+	case h.Info().OwnSandbox && !t.InWall:
 		return h.Info().Label + " runs your commands in its own sandbox (read-only or workspace-write)"
 	}
 	return ""

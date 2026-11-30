@@ -196,8 +196,9 @@ func TestCopyTurnRunsInWall(t *testing.T) {
 }
 
 // A Copy turn has no permission rules: a forbid and an ask list of the
-// person's do not reach it, and the gateway does not guard it, while a Direct
-// turn is guarded by them.
+// person's do not reach it, and the gateway does not guard it. Nor is a
+// Direct turn: rules apply only in Sandbox (his call, 2026-11-30;
+// TestSandboxTurnKeepsTheRules has the guarded one).
 func TestCopyTurnHasNoRules(t *testing.T) {
 	t.Setenv("HOME", realDir(t))
 	path := filepath.Join(t.TempDir(), settings.PolicyFile)
@@ -218,7 +219,7 @@ func TestCopyTurnHasNoRules(t *testing.T) {
 	for _, c := range []struct {
 		copy    bool
 		guarded bool
-	}{{true, false}, {false, true}} {
+	}{{true, false}, {false, false}} {
 		folder := realDir(t)
 		turn, err := e.Start(Request{Harness: "claude", Folder: folder, Copy: c.copy, Prompt: "hi"})
 		if err != nil {

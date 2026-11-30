@@ -6,6 +6,20 @@ All notable changes to AgentBus. Full notes for each release are on the
 ## Unreleased
 
 ### Added
+- **Sandbox, the third way a session runs (it was named Locked).** A Sandbox session works in its
+  own copy, inside the wall, as a Copy session does, and its turns run under your permission rules:
+  Allow, Ask and Forbid for commands and tools. A Copy session has no rules. Make one with
+  `"mode":"sandbox"` on `POST /api/v0/workspaces`; `mode` is `direct`, `copy` (the default) or
+  `sandbox`, and the older `sandbox` true or false is still read. A workspace and a session now
+  show `mode`. A Sandbox turn records the wall level `sandbox` and goes only to a runner that lists
+  that level; any other runner refuses it and says why. An agent working in a Sandbox workspace
+  can make only Sandbox workspaces, so the rules follow its work. Not in yet: hidden secrets, a
+  home of its own, a network allow-list, Docker and ssh-agent closed, and git push held until
+  Apply. Until then the Sandbox wall is the same as Copy's. In the wall each agent's own sandbox
+  is off, as in Copy, but its own permission checks stay on: Claude Code gets no
+  `bypassPermissions`, OpenCode and agy map your rules as they do outside a wall. Codex keeps
+  edits forbidden only with its own read-only sandbox, which cannot start in the wall, so a codex
+  Sandbox turn whose rules forbid `tool:edit` is refused and says why.
 - **Each runner checks for the wall and says what it found.** The wall is srt (sandbox-runtime)
   0.0.83. A runner tests it for real: it lets a shell inside the wall write one folder, then
   checks that a write next to it was refused. `GET /api/v0/runners` shows each runner's `wall`:
@@ -14,6 +28,12 @@ All notable changes to AgentBus. Full notes for each release are on the
   bwrap, socat and ripgrep.
 
 ### Changed
+- **Direct no longer applies permission rules.** Allow, Ask and Forbid apply only in Sandbox. A
+  Direct session works in your folder like your terminal: nothing is held for you and nothing is
+  refused by a rule, from its next turn. Use Sandbox for a session that should ask first. The
+  agent API rules (`agent_api`) and the limits still apply everywhere.
+- **In Direct, the default `tool:subagent` forbid no longer applies, so subagents run there.** Nor
+  does a `tool:*` forbid, so AgentBus tools are on in Direct. Use Sandbox to keep either off.
 - **run_command runs on a copy of your files as they are when you call.** The tool, its inputs
   and its answer are the same, and the result comes back as before: the command, how it ended, its
   exit code and the end of its output. It now runs at once, as a turn of the new `shell` agent (no
@@ -31,10 +51,10 @@ All notable changes to AgentBus. Full notes for each release are on the
   AgentBus's data folder. The turn's own copy, cache and home are the exception. srt's own rules
   still apply in the copy: no writes to `.git/hooks`, `.git/config` or shell rc files. The network
   is open, and so are Docker and ssh-agent. Your setup is there as usual. Writing to your own cache
-  folders is the accepted trade-off. Locked, which comes next, protects them. Each tool's cache
+  folders is the accepted trade-off. Sandbox will protect them. Each tool's cache
   still goes to the session's own cache by default, so Close removes it.
-- **Copy has no permission rules.** Inside the wall, nothing waits for a person. Allow, ask and
-  forbid apply to Direct turns. The agent API rules (`agent_api`) still apply.
+- **Copy has no permission rules.** Inside the wall, nothing waits for a person. The agent API
+  rules (`agent_api`) still apply.
 - **The vendor sandboxes are off in Copy.** Claude Code gets `sandbox.enabled: false` and Codex gets
   `--sandbox danger-full-access`, since one sandbox cannot run inside another. The Claude Code
   sandbox block, its network allow-list and the gateway's copy guard are gone. Direct turns are

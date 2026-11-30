@@ -394,14 +394,14 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	// try runs a turn of agent that hands line to AgentBus, over HTTP (as
 	// agentbus-api: a turn of the agent shell in a new session of its
 	// workspace) or over MCP (the run_command tool), and returns the answer.
-	// sandbox makes its workspace a Copy one.
-	sandbox := false
+	// mode is its workspace's: direct, copy or sandbox.
+	mode := "direct"
 	try := func(agent string, mcp bool) string {
 		t.Helper()
 		out := filepath.Join(t.TempDir(), "out")
 		t.Setenv("AGENTBUS_FAKE_MCP", "")
 		t.Setenv("AGENTBUS_FAKE_POST", "")
-		ws := newWorkspaceOf(t, e.server, e.tok, map[string]any{"folder_ref": e.ref, "machine": e.machine, "sandbox": sandbox})
+		ws := newWorkspaceOf(t, e.server, e.tok, map[string]any{"folder_ref": e.ref, "machine": e.machine, "mode": mode})
 		inWS := func() string {
 			t.Helper()
 			b, _ := json.Marshal(map[string]any{"workspace": ws})
@@ -440,13 +440,16 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 			t.Errorf("%s: %s, want a refusal saying %q", name, got, want)
 		}
 	}
+	// Rules apply only in Sandbox, so a turn kept from editing is a Sandbox
+	// one. (Codex refuses such a turn at its start: in the wall it cannot
+	// keep edits off, harness.codexWalledNoEdit.)
 	setEdit(false)
-	for _, agent := range []string{"codex", "claude"} {
-		refused(agent+" read-only over HTTP", try(agent, false), "may not edit")
-		refused(agent+" read-only over MCP", try(agent, true), "may not edit")
-	}
-	// Edits allowed: codex still runs its shell in its own sandbox, and the
-	// command would leave it.
+	mode = "sandbox"
+	refused("claude read-only over HTTP", try("claude", false), "may not edit")
+	refused("claude read-only over MCP", try("claude", true), "may not edit")
+	mode = "direct"
+	// Edits allowed: codex in a Direct folder still runs its shell in its
+	// own sandbox, and the command would leave it.
 	setEdit(true)
 	refused("codex over HTTP", try("codex", false), "own sandbox")
 	refused("codex over MCP", try("codex", true), "own sandbox")
@@ -469,7 +472,7 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	// A Copy turn runs in the wall, with the vendor's own sandbox off and no
 	// command rules. Its run_command is a shell turn in a copy, walled too, so
 	// codex's is taken, and a forbid rule on its line does not refuse it. A
-	// Direct turn's line is still decided by the rule.
+	// Sandbox turn's line is still decided by the rule.
 	p, _, err := e.server.sdb.Policy()
 	if err != nil {
 		t.Fatal(err)
@@ -478,7 +481,8 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	if _, _, err := e.server.sdb.SetPolicy(p, settings.Any); err != nil {
 		t.Fatal(err)
 	}
-	refused("claude direct, a forbidden line", try("claude", true), "refused by the rule")
+	mode = "sandbox"
+	refused("claude sandbox, a forbidden line", try("claude", true), "refused by the rule")
 	// The shell turns so far (the Direct turn's, over HTTP) are not walled;
 	// only those the Copy turns make below are counted.
 	direct := map[string]bool{}
@@ -489,7 +493,7 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	} else {
 		t.Fatal(err)
 	}
-	sandbox = true
+	mode = "copy"
 	for _, agent := range []string{"codex", "claude"} {
 		if got := try(agent, true); strings.Contains(got, `"isError":true`) || !strings.Contains(got, `\"state\":\"queued\"`) {
 			t.Errorf("%s in a copy, run_command: %s, want its shell turn queued", agent, got)

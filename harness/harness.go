@@ -66,7 +66,7 @@ type Info struct {
 	// OwnSandbox: outside AgentBus's wall it runs every command of a turn in
 	// a sandbox of its own (codex's --sandbox, read-only or workspace-write),
 	// so a command AgentBus runs for the turn would get more than the turn.
-	// Inside the wall (Turn.Walled) that sandbox is off.
+	// Inside the wall (Turn.InWall) that sandbox is off.
 	OwnSandbox bool
 	// StatusArgs is its own offline sign-in status command: exit 0 signed
 	// in, 1 not. Its output is never read, since it can name the account.
@@ -368,12 +368,19 @@ type Turn struct {
 	// turn loads them and may call them, reviews included (read-only retired,
 	// B12). Names only: never a server's settings, which may hold a token.
 	OwnServers []string
-	// Walled says AgentBus's own wall (package wall) holds every process of
-	// the turn, a Copy turn's: the harness's own sandbox is off, since macOS
-	// cannot build one Seatbelt sandbox inside another ("sandbox_apply:
-	// Operation not permitted", measured 2026-11-11 on macOS 13.0.1) and a
-	// nested bwrap weakens the outer one on Linux.
-	Walled bool
+	// InWall says AgentBus's own wall (package wall) holds every process of
+	// the turn, at any level (Copy or Sandbox): the harness's own sandbox is
+	// off, since macOS cannot build one Seatbelt sandbox inside another
+	// ("sandbox_apply: Operation not permitted", measured 2026-11-11 on macOS
+	// 13.0.1) and a nested bwrap weakens the outer one on Linux. It says
+	// nothing of the harness's permission checks: NoChecks does.
+	InWall bool
+	// NoChecks says the harness's own permission checks are off: every tool
+	// call is approved, outside the folder too. Only a Copy turn has it, since
+	// Copy has no permission rules (his call, 2026-11-28) and its wall keeps
+	// its one promise. A Sandbox turn is in the wall and keeps every check:
+	// the harness maps the turn's rules as it does outside any wall.
+	NoChecks bool
 	// Access is how the turn's agent reaches its model: "" or
 	// Subscription, OpenRouter or API. A harness whose flags differ by
 	// access reads it (agy's provider).
