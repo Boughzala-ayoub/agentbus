@@ -142,3 +142,35 @@ func TestFoldSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("turns %+v", s.Turns)
 	}
 }
+
+// The paths an update's write left as they were stand until a successful
+// apply or a discard, as a merge's markers do; a path left again holds what
+// the later update left; and a snapshot keeps them.
+func TestFoldLeft(t *testing.T) {
+	var f Fold
+	f.Changed("t1", "cs1", "cp1")
+	f.Updated(UpdateInForce{From: "theirs", To: "merged", HeadTurn: "t1"}, nil, true)
+	f.LeftBy([]LeftFile{{Path: "cache"}, {Path: "a.txt", Hash: "h1"}})
+	f.LeftBy([]LeftFile{{Path: "a.txt", Hash: "h2"}})
+	want := []LeftFile{{Path: "cache"}, {Path: "a.txt", Hash: "h2"}}
+	if s := f.State(); !reflect.DeepEqual(s.Left, want) || s.Settled() {
+		t.Fatalf("left %+v, want %+v, and not settled", s.Left, want)
+	}
+	var g Fold
+	g.Restore(f.State().Snapshot())
+	if s := g.State(); !reflect.DeepEqual(s.Left, want) {
+		t.Fatalf("after a snapshot: left %+v", s.Left)
+	}
+	f.Applied("t1", "merged", false)
+	if s := f.State(); len(s.Left) != 2 {
+		t.Fatalf("after a refused apply: left %+v, want them kept", s.Left)
+	}
+	f.Applied("t1", "merged", true)
+	if s := f.State(); s.Left != nil {
+		t.Fatalf("after an apply: left %+v", s.Left)
+	}
+	g.Discarded(time.Unix(1, 0), nil)
+	if s := g.State(); s.Left != nil {
+		t.Fatalf("after a discard: left %+v", s.Left)
+	}
+}

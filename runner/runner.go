@@ -697,6 +697,18 @@ type attempt struct {
 	// turn has not been given yet; given, those it was given (notes.go).
 	notes []queue.Note
 	given map[int64]bool
+	// The asks of the turn's agent for its copy to take in the folder that
+	// control sent (updAsks) and the runner answered (updDone), the base
+	// control named for a first merge, and the last id of a note the runner
+	// gave itself (turnupdate.go). What a merge did is never kept here: it
+	// is in the copy's private git, and read from there.
+	updAsks, updDone int
+	updBase          string
+	local            int64
+	// keptShown are the kept contents (keptKey) a note or an answer showed
+	// whole: a later update_files answer gives every other. Lost with the
+	// runner, which then gives them again: never one not shown.
+	keptShown map[string]bool
 
 	// The workspace, once known: its folder, and for a session's first job
 	// the workspace to record. In an isolated session, space is its copy and
@@ -1024,13 +1036,21 @@ func (at *attempt) addChanges(ctx context.Context, f *queue.Finish) (answered bo
 	// as the finish is, and a turn whose changes cannot be sent ends failed.
 	if at.job.Kind == queue.KindTurn && at.r.cfg.BlobSink != nil {
 		h, err := "", errors.New("the copy could not be read")
+		var ups []queue.UpdateResult
 		if ok {
-			h, err = at.r.publish(ctx, at.space, c.To)
+			// The merges the turn's agent asked for ride on its end, read
+			// from the copy's private git. They are the baseline the turn's
+			// changes are applied against, so a turn never ends finished
+			// unless control holds them too: a send that fails is tried
+			// again or ends the turn failed, exactly as its changes' does.
+			if h, err = at.r.publish(ctx, at.space, c.To); err == nil {
+				ups, err = at.publishUpdates(ctx, c.From, c.To)
+			}
 		}
 		var local *localError
 		switch {
 		case err == nil:
-			res.Changeset = h
+			res.Changeset, res.Updates = h, ups
 		case errors.Is(err, blobs.ErrUnreachable):
 			return false // control did not answer, or not whole (deliver)
 		case !errors.As(err, &local) && ok:
@@ -1088,11 +1108,20 @@ func (at *attempt) changes() (workspace.Changes, bool) {
 	if !ok {
 		return workspace.Changes{}, false
 	}
+	// The agent has ended: an update it asked for and has not had is made
+	// now, and one whose write stopped part way is finished, so the end
+	// checkpoint never holds half a merge.
+	at.updateAtEnd()
+	if _, err := isolation.FinishUpdates(s); err != nil {
+		at.r.cfg.Logf("job %s: an update left part way could not be finished: %s", at.job.ID, err)
+		return workspace.Changes{}, false
+	}
 	end, err := b.Checkpoint(s, at.job.Turn)
 	if err != nil {
 		return workspace.Changes{}, false
 	}
-	c, err := b.Diff(s, at.start, end.Name)
+	// Without the merges its agent asked for (turnupdate.go).
+	c, err := at.ownChanges(b, end.Name)
 	return c, err == nil
 }
 
@@ -1141,6 +1170,7 @@ func (at *attempt) heartbeats(ctx context.Context, done <-chan struct{}) {
 				at.cancelOnce.Do(func() { close(at.cancel) })
 			}
 			at.heardNotes(b.Notes)
+			at.heardUpdate(b.Update)
 		case err == nil && (e.Stale || status == http.StatusNotFound):
 			at.staleOnce.Do(func() { close(at.stale) })
 			return
@@ -2092,6 +2122,10 @@ func (r *Runner) checkpointStart(at *attempt) *queue.Result {
 				at.start = c.Name
 			}
 		}
+	}
+	// An update a turn left part way is finished before this one starts.
+	if why := at.finishPartWay(); why != "" {
+		return &queue.Result{Refused: why}
 	}
 	return nil
 }

@@ -1034,6 +1034,8 @@ func (s *Space) pruneUnreachableRefs(ctx context.Context) error {
 	for _, oid := range strings.Fields(string(logOut)) {
 		reachable[oid] = true
 	}
+	var drop []string
+	gone := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(refOut)), "\n") {
 		if line == "" {
 			continue
@@ -1042,6 +1044,15 @@ func (s *Space) pruneUnreachableRefs(ctx context.Context) error {
 		if !ok || reachable[oid] {
 			continue
 		}
+		drop = append(drop, ref)
+		gone[strings.TrimPrefix(ref, "refs/checkpoints/")] = true
+	}
+	// The updates these checkpoints carry go first: a failure there leaves
+	// every checkpoint in place, so a failed discard drops no turn.
+	if err := s.pruneUpdates(ctx, gone); err != nil {
+		return err
+	}
+	for _, ref := range drop {
 		if _, err := s.shadowGit(ctx, "update-ref", "-d", ref); err != nil {
 			return err
 		}

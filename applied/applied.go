@@ -33,6 +33,10 @@ type State struct {
 	// Markers: a merge left conflict markers in the copy after the latest
 	// successful apply or discard, so an apply checks the files it writes.
 	Markers bool
+	// Left are the paths an update's write left as they were, after the
+	// latest successful apply or discard, each with what it held then: an
+	// apply refuses one that still holds it (LeftFile).
+	Left []LeftFile
 	// DiscardedAt is when the latest apply-or-discard was a discard; nil when
 	// it was an apply (of any result), or there was neither.
 	DiscardedAt *time.Time
@@ -42,6 +46,19 @@ type State struct {
 	changed         map[string]bool   // every turn that recorded a changeset, dropped or folded too
 	turnCheckpoint  map[string]string // changeset -> the newest turn's end checkpoint
 	mergeCheckpoint map[string]string // changeset -> the newest update's checkpoint of it
+}
+
+// LeftFile is one path an update's write did not make as its merge has it:
+// a folder was in the way, it is a nested repository, it changed after the
+// update saved the copy, or what it held was replaced and kept. Hash is what
+// the path held when the write left it, as a changeset names a file's
+// content; empty when it held no file. The copy at that path is then not the
+// merge's, so an apply would write the difference into the person's folder as
+// the session's own work. It is unresolved while the copy still holds Hash
+// there: a turn that changes the path resolves it.
+type LeftFile struct {
+	Path string `json:"path" doc:"The path, from the copy's top."`
+	Hash string `json:"sha256,omitempty" doc:"What the path held when the update left it: the SHA-256 of a file's content, as a changeset names it. Absent when it held no file."`
 }
 
 // AppliableTurn is one appliable turn: its changeset and its end checkpoint.
@@ -162,7 +179,7 @@ func (f *Fold) Applied(turn, to string, ok bool) {
 	}
 	f.s.AppliedTurn, f.s.AppliedTo, f.s.Applied = turn, to, true
 	f.applied = append(f.applied, turn)
-	f.s.Update, f.s.Markers = nil, false
+	f.s.Update, f.s.Markers, f.s.Left = nil, false, nil
 }
 
 // Discarded is a discard at when that dropped the turns dropped.
@@ -172,7 +189,22 @@ func (f *Fold) Discarded(when time.Time, dropped []string) {
 	for _, t := range dropped {
 		f.gone[t] = true
 	}
-	f.s.Update, f.s.Markers = nil, false
+	f.s.Update, f.s.Markers, f.s.Left = nil, false, nil
+}
+
+// LeftBy is the paths an update's write left as they were. A path a later
+// update left again holds what that one left.
+func (f *Fold) LeftBy(left []LeftFile) {
+	f.init()
+	for _, l := range left {
+		kept := f.s.Left[:0:0]
+		for _, x := range f.s.Left {
+			if x.Path != l.Path {
+				kept = append(kept, x)
+			}
+		}
+		f.s.Left = append(kept, l)
+	}
 }
 
 // Updated is a clean update u that folded the turns folded into its merge and
@@ -223,6 +255,7 @@ type AppliedSnapshot struct {
 	Applied     bool            `json:"applied" doc:"An apply succeeded."`
 	Update      *UpdateInForce  `json:"update,omitempty" doc:"The clean update setting the folder's baseline, when no successful apply or discard came after it."`
 	Markers     bool            `json:"markers,omitempty" doc:"A merge left conflict markers in the copy since the latest successful apply or discard."`
+	Left        []LeftFile      `json:"left,omitempty" doc:"The paths an update left as they were since the latest successful apply or discard: an apply refuses one that still holds what it held then."`
 	DiscardedAt *time.Time      `json:"discarded_at,omitempty" doc:"When the latest apply-or-discard was a discard."`
 	ClosedAt    *time.Time      `json:"closed_at,omitempty" doc:"When the copy was closed, until a later turn starts."`
 	Changed     []string        `json:"changed" doc:"Every turn that recorded a changeset, dropped or folded ones too."`
@@ -235,7 +268,7 @@ type AppliedSnapshot struct {
 // Snapshot is s as the record keeps it.
 func (s State) Snapshot() AppliedSnapshot {
 	sn := AppliedSnapshot{Turns: s.Turns, Mark: s.Mark, AppliedTurn: s.AppliedTurn, AppliedTo: s.AppliedTo, Applied: s.Applied,
-		Update: s.Update, Markers: s.Markers, DiscardedAt: s.DiscardedAt, ClosedAt: s.ClosedAt, Changed: []string{},
+		Update: s.Update, Markers: s.Markers, Left: s.Left, DiscardedAt: s.DiscardedAt, ClosedAt: s.ClosedAt, Changed: []string{},
 		TurnCheckpoints: s.turnCheckpoint, MergeCheckpoints: s.mergeCheckpoint}
 	if sn.Turns == nil {
 		sn.Turns = []AppliableTurn{}
@@ -258,6 +291,7 @@ func (f *Fold) Restore(sn AppliedSnapshot) {
 	}
 	f.s.AppliedTurn, f.s.AppliedTo, f.s.Applied = sn.AppliedTurn, sn.AppliedTo, sn.Applied
 	f.s.Update, f.s.Markers, f.s.DiscardedAt = sn.Update, sn.Markers, sn.DiscardedAt
+	f.s.Left = append([]LeftFile(nil), sn.Left...)
 	f.s.ClosedAt = sn.ClosedAt
 	for _, t := range sn.Changed {
 		f.s.changed[t] = true

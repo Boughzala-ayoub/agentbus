@@ -405,7 +405,8 @@ var agentRefusals = map[string]string{
 	`API.shellTurn: commandRefusedPrefix + quoteRule(rule)`: limBrake,
 	`API.shellTurn: commandNeedsPerson`:                     limBrake,
 	// Commands an agent hands to AgentBus (H1).
-	`refuseLimit: commandBeyondTurn + limit`: limWhere, // the turn's shell wall the command would leave
+	`refuseLimit: commandBeyondTurn + limit`: limWhere,   // the turn's shell wall the command would leave
+	`API.askUpdate: updateOnlyTurns`:         limNoAgent, // the main token and the turns token: no turn of their own to update
 }
 
 // O2.3: every refusal an agent's turn can get is one of the three limits. A

@@ -328,8 +328,10 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// an exec job, not a turn; its result is delivered as a turn by its on. 83
 	// with GET /api/v0/workspaces/{id}/outcome, which reads one action's outcome.
 	// 84 with GET /api/v0/plan-usage, plan usage a turn token may read.
-	if len(ops) != 84 {
-		t.Errorf("%d endpoints, want 84: %v", len(ops), ops)
+	// 85 with POST /api/v0/updates, a running turn's ask to take in its
+	// folder: the runner merges, and no turn starts.
+	if len(ops) != 85 {
+		t.Errorf("%d endpoints, want 85: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",

@@ -2,6 +2,7 @@ package queue
 
 import (
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -67,6 +68,16 @@ func recordOutcomes(t *testing.T, q *Queue, st *store.Store, ws ids.WorkspaceID)
 			if _, err := st.AppendOnce(event.Event{ID: "started_" + j.ID, Kind: event.TurnStarted, Time: now, Session: j.Session, Turn: j.Turn,
 				Workspace: string(ws)}); err != nil {
 				t.Fatal(err)
+			}
+			// The updates its agent made while it ran come first, as
+			// jobs.keepOutcomes writes them.
+			for i, u := range r.Updates {
+				if _, err := st.AppendOnce(event.Event{ID: "evt_wu_" + j.ID + "_" + strconv.Itoa(i), Kind: event.WorkspaceUpdated, Time: now,
+					Workspace: string(ws), Session: j.Session, Turn: j.Turn, Updated: &event.Updated{Result: "updated", From: u.From, To: u.To,
+						FoldedTurns: u.Folded, TheirsCheckpoint: u.TheirsCheckpoint, MergedCheckpoint: u.MergedCheckpoint,
+						Unresolved: u.Unresolved, Left: u.Left}}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			e = event.Event{ID: "evt_tc_" + j.ID, Kind: event.TurnChanged, Time: now, Session: j.Session, Turn: j.Turn,
 				Changes: &event.TurnChanges{Isolated: true, To: r.Checkpoint, Files: []event.ChangedFile{}}, Changeset: r.Changeset, Checkpoint: r.Checkpoint}

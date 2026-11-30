@@ -6,6 +6,51 @@ All notable changes to AgentBus. Full notes for each release are on the
 ## Unreleased
 
 ### Added
+- **A running turn can take in its folder's changes.** When another workspace applies into the
+  same folder, each turn running in a copy of it gets a note at its next model call: "Your folder
+  changed: N files (...). Call update_files when you are ready." Nothing is written into the copy
+  until the agent calls `update_files`, a new tool with no inputs (`POST /api/v0/updates`). At the
+  agent's next model call, while it waits for the model, its runner saves the agent's files as they
+  stand, merges the folder's changes in, and writes the result. A line both sides changed gets
+  conflict markers. A note in that call says which files came in and which have markers. The
+  turn's own changes never include the folder's: they are its edits before and after the merge, and
+  a conflict it resolves counts as its edit. The merge is written file by file, and never over a
+  change made since the agent's files were saved, such as one by a command the agent left running.
+  No file is written over in place: each new file is put in place by an atomic swap (`renamex_np`
+  with `RENAME_SWAP` on macOS, `renameat2` with `RENAME_EXCHANGE` on Linux), and the file it
+  displaced is then looked at, its exact mode too. A file found changed, in content or in mode, is
+  joined with the folder's where both are text, under the conflict markers Apply refuses. What a
+  file held when it was replaced at the very last moment is saved in the copy's private git, never
+  as a file, so Apply cannot carry it into the folder. The note gives that text itself, up to
+  64 KiB; the next `update_files` answer gives a longer text in full and other content in base64, up
+  to 1 MiB. Nothing the agent reads names git or the private git's place.
+  New files are staged outside the copy, and displaced files land there, so nothing of AgentBus's
+  own is ever a file of the copy and a long file name gets no longer. A finish of an update that
+  stopped never goes on from where it stopped: it drives every path of the merge to the merge's
+  state again, and its answer is the merge's full result, whichever call or start finishes it.
+  Every path a write leaves as it was (a folder in the way, a nested repository, a file changed
+  while it wrote, a file whose content was replaced and kept) goes on the turn's end with what it
+  held, and Apply refuses it by its marker check until a turn changes it, so what an update could
+  not combine is never applied as the session's own work. A path the copy refuses to change (a
+  folder the agent made read-only, say) is left and named the same way, and its mode is never
+  widened. A turn whose updates name more files than its end can carry (about ten thousand) ends
+  failed and says so, rather than leave one out. The runner asks control for an
+  `update_files` ask at every model call of a turn in a copy, and makes one still open when the
+  agent ends, before the end checkpoint.
+  Three limits: workspaces with several folders get no note, so their agents call `update_files`
+  themselves; `update_files`
+  expects no other process of the turn to change files while it runs, so a change made at the very
+  moment of a swap can be undone or left out of the note; and, as with `git checkout` and editors,
+  a process the agent started that still holds a file open keeps writing to the old file, and such
+  a write is lost. The tool's description tells the agent to stop its background processes first.
+  A copy on a disk without the swap (NFS, say), or whose staging folder is on another disk, gets
+  no update during a turn, and the note says so; Update between turns still works there.
+  The merge is recorded as a `workspace.updated` when the turn ends, so the next Apply writes only
+  the turn's work; a turn whose merge cannot reach control ends failed and says why. What a merge
+  did is kept in the copy's own record, so a runner that restarts still reports it. A merge that
+  stops part way is finished forward at the next update, the turn's end or the next turn's start.
+  Between turns, Update works as before, except that an Update queued behind a running turn now
+  reads its merge base when it runs, so it merges from the folder as that turn last took it in.
 - **Sandbox, the third way a session runs (it was named Locked).** A Sandbox session works in its
   own copy, inside the wall, as a Copy session does, and its turns run under your permission rules:
   Allow, Ask and Forbid for commands and tools. A Copy session has no rules. Make one with

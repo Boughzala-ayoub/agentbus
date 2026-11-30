@@ -117,6 +117,16 @@ type Backend interface {
 	// does, so no side wins silently. A backend that cannot do it returns
 	// ErrNoUpdate.
 	UpdateFrom(s *Space, base string, folders FolderPaths, merge bool) (UpdateResult, error)
+	// UpdateInTurn is a running turn's own update, made while its agent waits
+	// on a model call (inturn.go): the copy as it stands is committed first
+	// (UpdateResult.Ours), under an id fresh for each call, then the folders
+	// are merged in as UpdateFrom with merge does, and the merge is written
+	// into the copy path by path, never over a change made since the copy
+	// was saved (UpdateResult.Left names those files). What it did is kept
+	// in the copy's private git (UpdatesBetween). base is the checkpoint the
+	// folder last matched ("" for Base). A backend that cannot do it returns
+	// ErrNoUpdate.
+	UpdateInTurn(s *Space, base string, folders FolderPaths) (UpdateResult, error)
 	// Close removes the copy and everything the space kept.
 	Close(s *Space) error
 }
@@ -145,6 +155,19 @@ type UpdateResult struct {
 	// fails (publishing the changesets, say) resets the copy to PriorHead to undo
 	// the merge, so the copy matches control's unchanged view.
 	PriorHead string
+	// Ours, on UpdateInTurn: the checkpoint of the copy as it stood before
+	// the merge, the merge's first parent.
+	Ours string
+	// Left, on UpdateInTurn: the files changed after the copy was saved,
+	// which the write did not write over, sorted. They are in Unresolved too.
+	Left []string
+	// Kept, on UpdateInTurn: what paths held when the write replaced them,
+	// where it was not what the update had saved. Each is in the copy's
+	// private git, never a file of the copy (KeptContent reads one).
+	Kept []Kept
+	// Finished, on UpdateInTurn: the records of earlier updates this call
+	// finished before it made its own, oldest first. Set with an error too.
+	Finished []Update
 }
 
 // FolderPaths finds the person's folder of a reference on this machine: the
@@ -432,6 +455,9 @@ func (f fallback) Checkpoints(s *Space) ([]Checkpoint, error) { return f.own(s).
 func (f fallback) RestoreTo(s *Space, name string) error      { return f.own(s).RestoreTo(s, name) }
 func (f fallback) UpdateFrom(s *Space, base string, folders FolderPaths, merge bool) (UpdateResult, error) {
 	return f.own(s).UpdateFrom(s, base, folders, merge)
+}
+func (f fallback) UpdateInTurn(s *Space, base string, folders FolderPaths) (UpdateResult, error) {
+	return f.own(s).UpdateInTurn(s, base, folders)
 }
 func (f fallback) Diff(s *Space, from, to string) (workspace.Changes, error) {
 	return f.own(s).Diff(s, from, to)

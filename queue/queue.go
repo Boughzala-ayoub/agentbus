@@ -432,6 +432,11 @@ type Spec struct {
 	// workspace with no such merge, so a file that only shows the markers (a
 	// doc) applies there.
 	CheckMarkers bool `json:"check_markers,omitempty"`
+	// CheckLeft, with CheckMarkers: the paths an update's write left as they
+	// were in the copy since the last finished apply or discard, each with
+	// what it held then. A file to write or remove that the copy still
+	// holds so is refused by the same check, never applied.
+	CheckLeft []LeftFile `json:"check_left,omitempty"`
 	// Typed and TypedMachine: a new session's folder as the request typed
 	// it, and the machine it named. They are never stored; they only keep
 	// the request's hash what was asked, so a retry with the same key gets
@@ -940,7 +945,7 @@ func Open(path string, now func() time.Time) (*Queue, error) {
 			return nil, fmt.Errorf("queue: migrate sessions to copies: %w", err)
 		}
 	}
-	if _, err := db.Exec(schema + loginsSchema + notesSchema + checkpointAsksSchema); err != nil {
+	if _, err := db.Exec(schema + loginsSchema + notesSchema + checkpointAsksSchema + updateAsksSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("queue: create tables: %w", err)
 	}
@@ -1810,6 +1815,10 @@ func (q *Queue) Take(runnerID string, lease time.Duration, lane Lane) (job Job, 
 	})
 	if ok && job.Kind == KindFolder {
 		job.Spec.Folder = q.typedPath(job.ID)
+	}
+	if err == nil && ok && job.Kind == KindUpdate {
+		// Its merge base is read now, when it runs (update.go).
+		job, err = q.updateBaseNow(job)
 	}
 	return job, att, ok, cleanup, err
 }

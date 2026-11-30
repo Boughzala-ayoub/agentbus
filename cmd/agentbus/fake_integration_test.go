@@ -446,6 +446,60 @@ func fakeAgent() {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+	// With AGENTBUS_FAKE_STEPS, a JSON object of a list of steps for each
+	// turn prompt (the last argument), run in order: {"call": body} is one
+	// model call as Claude Code makes it, @PROMPT@ in it the prompt, made
+	// again every 100 ms until the file "until" names is there, when set (at
+	// most 20 s), as an agent's tool loop goes on;
+	// {"post": "<path> <JSON body>", "out": file} one POST to control's API
+	// with the turn's token, its "<status> <body>" written to out; {"write":
+	// "rel=content;..."} files written in the turn's folder; {"wait": file}
+	// a wait until that file is there, at most 30 s; {"files": file} the
+	// turn's folder's files and their content written to file, as JSON.
+	if v := os.Getenv("AGENTBUS_FAKE_STEPS"); v != "" {
+		var byPrompt map[string][]struct {
+			Call                                 json.RawMessage
+			Post, Out, Write, Wait, Files, Until string
+		}
+		json.Unmarshal([]byte(v), &byPrompt)
+		for _, st := range byPrompt[os.Args[len(os.Args)-1]] {
+			switch {
+			case st.Call != nil:
+				for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+					fakeClaudeCallAfter(fakePrompted(string(st.Call)))
+					if _, err := os.Stat(st.Until); st.Until == "" || err == nil || time.Now().After(deadline) {
+						break
+					}
+				}
+			case st.Post != "":
+				p, b, _ := strings.Cut(st.Post, " ")
+				fakePost(p, b, st.Out)
+			case st.Write != "":
+				for _, kv := range strings.Split(st.Write, ";") {
+					rel, c, _ := strings.Cut(kv, "=")
+					os.MkdirAll(filepath.Dir(filepath.FromSlash(rel)), 0o755)
+					os.WriteFile(filepath.FromSlash(rel), []byte(c), 0o644)
+				}
+			case st.Wait != "":
+				for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+					if _, err := os.Stat(st.Wait); err == nil {
+						break
+					}
+				}
+			case st.Files != "":
+				files := map[string]string{}
+				filepath.WalkDir(".", func(f string, d os.DirEntry, err error) error {
+					if err == nil && d.Type().IsRegular() && !strings.HasPrefix(f, ".git") {
+						b, _ := os.ReadFile(f)
+						files[filepath.ToSlash(f)] = string(b)
+					}
+					return nil
+				})
+				b, _ := json.Marshal(files)
+				os.WriteFile(st.Files, b, 0o600)
+			}
+		}
+	}
 	// With AGENTBUS_FAKE_CALL_AFTER, that one model call, as Claude Code
 	// makes it, after the wait: it writes the reply's status to
 	// AGENTBUS_FAKE_CALL_OUT, when set. AGENTBUS_FAKE_CODEX_AFTER and

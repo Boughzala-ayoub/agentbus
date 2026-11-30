@@ -92,6 +92,7 @@ func (s *Store) Applied(ws ids.WorkspaceID) (applied.State, error) {
 				f.Updated(applied.UpdateInForce{From: u.From, To: u.To, HeadTurn: u.HeadTurn,
 					TheirsCheckpoint: u.TheirsCheckpoint, MergedCheckpoint: u.MergedCheckpoint},
 					u.FoldedTurns, len(u.Unresolved) > 0)
+				f.LeftBy(u.Left)
 			}
 		}
 	}

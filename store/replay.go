@@ -332,7 +332,9 @@ func (s *Store) TurnNotes(session, turn string) ([]GivenNote, error) {
 			continue
 		}
 		for _, a := range e.Added {
-			if a.Kind == event.AddedNote && a.Note > 0 {
+			// A note of control's has an id above zero; one a runner gave
+			// the turn itself, such as an update's answer, below.
+			if a.Kind == event.AddedNote && a.Note != 0 {
 				out = append(out, GivenNote{Exchange: e.Exchange, Added: a})
 			}
 		}

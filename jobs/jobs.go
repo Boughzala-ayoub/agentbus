@@ -810,6 +810,10 @@ type AttemptBeat struct {
 	// (queue/notes.go). The runner gives each one once, at the turn's next
 	// main-thread model call.
 	Notes []queue.Note `json:"notes,omitempty"`
+	// Update is the asks the turn's agent made to take in the person's folder
+	// (queue/turnupdate.go), nil when it made none. The runner merges at the
+	// turn's next main-thread model call.
+	Update *queue.UpdateAsk `json:"update,omitempty"`
 	// Checkpoints are the checkpoints asked of the turn's copy not answered
 	// yet (queue/checkpoints.go). The runner records each now, and answers
 	// on its next heartbeat, which it sends at once.
@@ -841,7 +845,12 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, rn queue.Runn
 		s.queueError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, AttemptBeat{LeaseUntil: until, Cancel: c, Notes: notes, Checkpoints: asks})
+	update, err := s.cfg.Queue.AttemptUpdate(rn.ID, r.PathValue("id"), b.Number)
+	if err != nil {
+		s.queueError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, AttemptBeat{LeaseUntil: until, Cancel: c, Notes: notes, Checkpoints: asks, Update: update})
 }
 
 // Events is the body of an events batch: the attempt's number, the sequence

@@ -609,3 +609,55 @@ func TestSnapshotRouteRetired(t *testing.T) {
 		t.Fatalf("snapshot: %d, want no route", code)
 	}
 }
+
+// A turn's own update goes into the record with the paths its write left
+// as they were, so the applied state holds them for the next apply (review
+// t_684236f439a9624e P1).
+func TestTurnUpdateKeepsWhatItLeft(t *testing.T) {
+	e := newOutcomeEnv(t)
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+		t.Fatal(err)
+	}
+	j, base := e.take(t, queue.KindTurn)
+	left := []queue.LeftFile{{Path: "a.txt", Hash: "h"}, {Path: "cache"}}
+	res := queue.Result{Session: j.Session, Changeset: "blob1", Changes: &workspace.Changes{Kind: workspace.KindSnapshot, From: "cp1", To: j.Turn},
+		Updates: []queue.UpdateResult{{From: "blobT", To: "blobM", TheirsCheckpoint: "u.theirs", MergedCheckpoint: "u",
+			Unresolved: []string{"a.txt", "cache"}, Left: left}}}
+	// An earlier turn of the workspace, not applied: the update folds it.
+	for _, ev := range []event.Event{{ID: "evt_ts_earlier", Kind: event.TurnStarted, Session: j.Session, Turn: "t_earlier"},
+		{ID: "evt_tc_earlier", Kind: event.TurnChanged, Session: j.Session, Turn: "t_earlier", Changeset: "blob0", Checkpoint: "cp0"}} {
+		if _, err := e.st.AppendOnce(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, _ := json.Marshal(res)
+	if code := send(t, e.srv, e.tok, "POST", base+"/finish", FinishCall{Number: 1, Status: queue.Finished, Result: b}, nil); code != 200 {
+		t.Fatalf("finish: %d", code)
+	}
+	// The job ended (its first pass is TestTurnUpdateFoldEndsInOnePass).
+	if ended := waitEnded(t, e.q, j.ID); ended.State != queue.Finished {
+		t.Fatalf("the job is %q, want finished", ended.State)
+	}
+	st, err := e.st.Applied(queue.CopyKey(j.Spec.Workspace, j.Session))
+	if err != nil || !st.Markers || !reflect.DeepEqual(st.Left, left) || st.Update == nil || st.Update.From != "blobT" {
+		t.Fatalf("the applied state: markers %v left %+v update %+v (%v), want %+v", st.Markers, st.Left, st.Update, err, left)
+	}
+	if ev, ok, err := e.st.EventByID(j.Session, j.Turn, turnUpdateID(j, 0)); err != nil || !ok || len(ev.Updated.FoldedTurns) != 1 || ev.Updated.FoldedTurns[0] != "t_earlier" {
+		t.Fatalf("the update's event: %+v (%v %v), want t_earlier folded", ev.Updated, ok, err)
+	}
+}
+
+// waitEnded waits, up to five seconds, for the finisher to end job id, and
+// answers it as it then is.
+func waitEnded(t *testing.T, q *queue.Queue, id string) queue.Job {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		j, err := q.Get(queue.DefaultTeam, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Ended != nil || time.Now().After(deadline) {
+			return j
+		}
+	}
+}
