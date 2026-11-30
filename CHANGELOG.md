@@ -125,6 +125,14 @@ All notable changes to AgentBus. Full notes for each release are on the
   use up its tree. A delivery past a cap is not made; `delivery.refused` in its session says why.
 
 ### Fixed
+- **A finished turn always reaches the session that asked for it.** A session an agent's turn
+  opens with `POST /api/v0/sessions` now reports to that turn's session: each of its turns that
+  ends is delivered there, however it was started. Before, only `ask_agent`, `review_turn` and
+  `run_command` set that up. A turn started by hand with `POST /api/v0/turns`, or a review's result
+  delivered into a builder's session, ended and nobody heard. It is an on over the session, listed
+  by `GET /api/v0/ons`, and the opening turn may remove it. A session the person opens reports
+  nowhere new. Because the session now reports back, an on that delivers the opener's own replies
+  into it is a circle (409): remove the on it reports through first.
 - **A shortened session keeps its standing rules.** When the history budget summarised a Claude
   Code session's first turn, the summary also replaced the context Claude Code puts in that
   message: `~/.claude/CLAUDE.md`, the memory index and the repo's `AGENTS.md`. The session then ran

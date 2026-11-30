@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/run"
 )
@@ -173,6 +174,40 @@ func (a *API) registerOn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, onView(on))
+}
+
+// reportToOpener registers the on over a session a turn opened that delivers
+// each of its turns' ends to the opening turn's session: the one rule for who
+// hears a session's turns end (his call, 2026-11-30). It is a process's
+// parent, set at fork: whatever later starts a turn there (an ask, a follow-up
+// POST /api/v0/turns, a result AgentBus delivers into it), the opener hears
+// each end, once, and nothing else registers it. A session the main token
+// opens reports nowhere new: the person watches it. The on is the opening
+// turn's, as POST /api/v0/ons would make it: its maker is that turn, its
+// delivered turns are held to that turn's caps, and that turn may remove it.
+// Its key is the session's, so a retried POST /api/v0/sessions makes no second
+// on, and does not make again one the opener removed.
+//
+// Prior art (_references/): Temporal records a child's parent when the child
+// starts, and its close reports to that parent (service/history,
+// transfer_queue_active_task_executor.go, RecordChildExecutionCompleted).
+// Linux sets a process's parent at fork, and its exit sends SIGCHLD there for
+// wait (kernel/exit.c, do_notify_parent). Kubernetes' Job controller hears its
+// pods end through their ownerReferences, set when it makes them.
+func (a *API) reportToOpener(session string, c *caller, opener *event.Origin) error {
+	if opener == nil || a.cfg.Queue == nil {
+		return nil
+	}
+	lim := queueLimits(c.rules)
+	_, err := a.cfg.Queue.RegisterWatchOn(queue.DefaultTeam, queue.OnTurnCompleted, queue.OnFilter{Session: session}, opener.Session,
+		"session/"+session, queue.Maker{Session: opener.Session, Turn: opener.Turn}, &lim, a.cfg.Store.Last())
+	if errors.Is(err, queue.ErrCycle) {
+		// A new session has no ons, so this is a retry after ons that make
+		// the opener's results reach this session were registered: an on
+		// back would deliver in a circle, and the record keeps none.
+		return nil
+	}
+	return err
 }
 
 // GET /api/v0/ons: the ons still waiting to react, oldest first, the ones the

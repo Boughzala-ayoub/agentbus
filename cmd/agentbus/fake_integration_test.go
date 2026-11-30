@@ -258,6 +258,8 @@ func fakeAgent() {
 	// /api/v0/sessions; the turn token derives the workspace), register the on
 	// over it that delivers its turns' replies to this session (POST
 	// /api/v0/ons), then start the asked turn in it (POST /api/v0/turns).
+	// With AGENTBUS_FAKE_ASK_BARE=1 it registers no on: only the session and
+	// the turn, as an agent asks by hand through agentbus-api.
 	if b := os.Getenv("AGENTBUS_FAKE_ASK"); b != "" && len(os.Args) > 1 && os.Args[len(os.Args)-1] == "ask someone" {
 		url, tok := os.Getenv("AGENTBUS_URL"), os.Getenv("AGENTBUS_TOKEN")
 		sreq, _ := http.NewRequest("POST", url+"/api/v0/sessions", strings.NewReader("{}"))
@@ -271,11 +273,13 @@ func fakeAgent() {
 			sresp.Body.Close()
 			json.Unmarshal(sout, &sess)
 		}
-		on, _ := http.NewRequest("POST", url+"/api/v0/ons", strings.NewReader(`{"event":"turn.completed","filter":{"session":"`+sess.Session+`"}}`))
-		on.Header.Set("Content-Type", "application/json")
-		on.Header.Set("Authorization", "Bearer "+tok)
-		if r2, err := http.DefaultClient.Do(on); err == nil {
-			r2.Body.Close()
+		if os.Getenv("AGENTBUS_FAKE_ASK_BARE") != "1" {
+			on, _ := http.NewRequest("POST", url+"/api/v0/ons", strings.NewReader(`{"event":"turn.completed","filter":{"session":"`+sess.Session+`"}}`))
+			on.Header.Set("Content-Type", "application/json")
+			on.Header.Set("Authorization", "Bearer "+tok)
+			if r2, err := http.DefaultClient.Do(on); err == nil {
+				r2.Body.Close()
+			}
 		}
 		var ask map[string]any
 		json.Unmarshal([]byte(b), &ask)
@@ -293,6 +297,20 @@ func fakeAgent() {
 				os.WriteFile(p, []byte(fmt.Sprintf("%d %s", resp.StatusCode, out)), 0o600)
 			}
 		}
+	}
+	// A turn whose prompt is "follow up" starts a second turn, prompt "again",
+	// in the session an earlier ask opened (read from AGENTBUS_FAKE_ASKED),
+	// with its own token, as an agent follows up by hand through agentbus-api.
+	if p := os.Getenv("AGENTBUS_FAKE_ASKED"); p != "" && len(os.Args) > 1 && os.Args[len(os.Args)-1] == "follow up" {
+		var first struct {
+			Session string `json:"session"`
+		}
+		if b, err := os.ReadFile(p); err == nil {
+			if _, j, ok := strings.Cut(string(b), " "); ok {
+				json.Unmarshal([]byte(j), &first)
+			}
+		}
+		fakePost("/api/v0/turns", `{"session":"`+first.Session+`","agent":"claude","prompt":"again"}`, p+".followup")
 	}
 	// With AGENTBUS_FAKE_WRITE_FIRST, files the turn writes in its folder
 	// before its tool call (AGENTBUS_FAKE_MCP), in AGENTBUS_FAKE_WRITE's

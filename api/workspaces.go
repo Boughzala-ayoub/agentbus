@@ -892,6 +892,12 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request) {
 				a.internal(w)
 				return
 			}
+			// A retry runs this too, so a session recorded by a call that
+			// failed before its on was made gets it now.
+			if err := a.reportToOpener(sID, c, asker); err != nil {
+				a.internal(w)
+				return
+			}
 			writeJSON(w, http.StatusCreated, SessionCreated{Session: sID, Workspace: sWS, Title: sTitle})
 		})
 }
