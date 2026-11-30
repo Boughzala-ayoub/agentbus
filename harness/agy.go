@@ -203,10 +203,10 @@ func (agy) Refuse(t Turn) string {
 		return false
 	}
 	if hasShellRules(t.Forbid) {
-		return "forbid in permissions.toml is not enforced for agy yet; remove it, or use " + "claude or codex"
+		return "forbid in the Sandbox tab (Settings > Sandbox) is not enforced for agy yet; remove it, or use " + "claude or codex"
 	}
 	if hasShellRules(t.Ask) {
-		return "ask in permissions.toml is not enforced for agy yet; remove it, or use " + "claude or codex"
+		return "ask in the Sandbox tab (Settings > Sandbox) is not enforced for agy yet; remove it, or use " + "claude or codex"
 	}
 	return ""
 }

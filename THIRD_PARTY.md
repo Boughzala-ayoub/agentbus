@@ -112,6 +112,9 @@ bundle, in the tool's own folder.
 - Source: https://github.com/git/git (tag v2.56.1); the builds: https://github.com/desktop/dugite-native
 - License: GPL 2.0 only. A separate program that AgentBus runs; nothing of it is linked into
   AgentBus.
+- Corresponding source: each release publishes `git-2.56.1.tar.xz` (kernel.org's, unchanged) and
+  `dugite-native-v2.56.1-build-scripts.tar.gz` (the scripts that build the program; its git is
+  upstream's v2.56.1 commit, with no patch). See "Source of the GPL and LGPL tools" below.
 
 ### ripgrep 16.0.0 (Linux)
 
@@ -142,6 +145,38 @@ bundle, in the tool's own folder.
 - Source: http://www.dest-unreach.org/socat/ (socat-1.8.1.3.tar.gz)
 - License: GPL 2.0. Built in: musl 1.2.5, MIT, in `socat/musl.COPYRIGHT`. A separate program
   that AgentBus runs.
+- Corresponding source: each release publishes `socat-1.8.1.3.tar.gz` and our build script. See
+  below.
+
+### Source of the GPL and LGPL tools
+
+git (GPL 2.0), socat (GPL 2.0) and bubblewrap (LGPL 2.0 or later) are in the bundles as programs.
+For each release, the corresponding source is published as assets of that GitHub release, beside
+the archives, and covered by its `checksums.txt`:
+
+| Tool | Version | Licence | Asset |
+|---|---|---|---|
+| git | 2.56.1 | GPL 2.0 | `git-2.56.1.tar.xz`, and the build scripts `dugite-native-v2.56.1-build-scripts.tar.gz` |
+| socat | 1.8.1.3 | GPL 2.0 | `socat-1.8.1.3.tar.gz` |
+| bubblewrap | 0.11.0 | LGPL 2.0 or later | `bubblewrap-0.11.0.tar.xz` |
+
+None of the three carries a change of ours. The scripts that build the bundles are also an asset,
+`agentbus_<version>_tools-build.tar.gz`: `tools/pack-tools.sh`, `tools/linux-tools.sh` (the
+compile of socat and bubblewrap in the pinned Alpine image) and `wall/tools.lock`. Every source
+file is pinned by its sha256 in `wall/tools.lock`, and `tools/pack-tools.sh` refuses one that does
+not match. The same files are at the upstream addresses in the lock.
+
+Written offer: for three years after you received a release, we will send you the complete
+corresponding source of its GPL and LGPL tools, on request. Open an issue at
+https://github.com/staysup/agentbus/issues naming the release.
+
+Other code in the bundles: libcap 2.78 (BSD 3-Clause or GPL 2.0, used under BSD 3-Clause) and
+musl 1.2.5 (MIT) are linked into the static bwrap and socat; ripgrep (MIT or Unlicense), Node.js
+(MIT) and srt (Apache 2.0) are not copyleft. node-forge's BSD or GPL choice is taken as BSD.
+
+How others do it: Debian ships a source package for each binary package, the upstream tarball plus
+its own build files, and we publish the same pair; Homebrew's bottles carry no source, only a
+formula that names the upstream tarball and its sha256.
 
 To update a tool, change its pin (`packaging/srt/package.json` and `npm install
 --package-lock-only` there, with `wall.Version`; or the Node.js version and its `source` lines in

@@ -21,6 +21,14 @@
 # docker (an amd64 one on an arm64 machine runs emulated). Downloads are kept
 # in build/tools-cache (AGENTBUS_TOOLS_CACHE). It needs curl, tar, xz, go,
 # docker for Linux, and shasum or sha256sum.
+#
+# It also gathers the corresponding source of the GPL and LGPL tools in the
+# bundles, for the release to publish beside them (.goreleaser.yaml):
+# build/tools-source/upstream/ holds git's, dugite-native's build scripts,
+# bubblewrap's and socat's source, each checked by its sha256 in the lock, and
+# build/tools-source/agentbus-tools-build.tar.gz holds our own scripts that
+# build the bundles (this one, linux-tools.sh and the lock). None of the tools
+# carries a patch of ours.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -144,6 +152,22 @@ linux_tools() {
 	cp "$musl" "$2/socat/musl.COPYRIGHT"
 }
 
+# publish_source gathers the corresponding source of the bundles' GPL and LGPL
+# tools in build/tools-source, whatever platforms were asked for.
+publish_source() {
+	src="$root/build/tools-source"
+	rm -rf "$src"
+	mkdir -p "$src/upstream"
+	cp "$(fetch "git-$git_version.tar.xz" "https://mirrors.edge.kernel.org/pub/software/scm/git/git-$git_version.tar.xz")" "$src/upstream/"
+	cp "$(fetch "dugite-native-v$git_version-build-scripts.tar.gz" "https://github.com/desktop/dugite-native/archive/refs/tags/v$git_version.tar.gz")" "$src/upstream/"
+	bwrap=$(lockline bwrap)
+	socat=$(lockline socat)
+	cp "$(fetch "bubblewrap-$bwrap.tar.xz" "https://github.com/containers/bubblewrap/releases/download/v$bwrap/bubblewrap-$bwrap.tar.xz")" "$src/upstream/"
+	cp "$(fetch "socat-$socat.tar.gz" "http://www.dest-unreach.org/socat/download/socat-$socat.tar.gz")" "$src/upstream/"
+	tar -czf "$src/agentbus-tools-build.tar.gz" -C "$root" tools/pack-tools.sh tools/linux-tools.sh wall/tools.lock
+	echo "pack-tools: source of git, bubblewrap and socat, and our build scripts, in $src"
+}
+
 umask 022
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -166,6 +190,8 @@ cp "$root/packaging/srt/package.json" "$root/packaging/srt/package-lock.json" "$
 (cd "$tmp/srt" && PATH="$hostnode/bin:$PATH" "$hostnode/bin/node" "$hostnode/lib/node_modules/npm/bin/npm-cli.js" \
 	ci --no-audit --no-fund --no-update-notifier --ignore-scripts --no-bin-links --omit=dev --cache "$tmp/npm-cache" >/dev/null) ||
 	fail "npm ci in packaging/srt failed"
+
+publish_source
 
 copying=$(fetch "git-COPYING-v$git_version" "https://raw.githubusercontent.com/git/git/v$git_version/COPYING")
 

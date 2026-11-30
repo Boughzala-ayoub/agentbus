@@ -59,6 +59,20 @@ archives:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+  # The GPL source assets (release.extra_files below), so checksums.txt covers them.
+  extra_files:
+    - glob: build/tools-source/upstream/*
+    - glob: build/tools-source/agentbus-tools-build.tar.gz
+      name_template: "agentbus_{{ .Version }}_tools-build.tar.gz"
+
+# The corresponding source of the GPL and LGPL tools in the bundles (git,
+# socat, bubblewrap), and our scripts that build them, as assets beside the
+# archives. tools/pack-tools.sh gathers them; THIRD_PARTY.md says what each is.
+release:
+  extra_files:
+    - glob: build/tools-source/upstream/*
+    - glob: build/tools-source/agentbus-tools-build.tar.gz
+      name_template: "agentbus_{{ .Version }}_tools-build.tar.gz"
 
 changelog:
   sort: asc

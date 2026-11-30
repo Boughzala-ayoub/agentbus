@@ -52,3 +52,11 @@ darwin_arm64 95982023006a26fdfd77698957f23a51d28a5f9f82b7a0c1b13481d60c1d451b
 darwin_amd64 21328d796467972489781ac9df4b2c78f33f8bc5c897ef6644416d610fbd4e87
 linux_arm64 2865e70855696d33adc0437ece23c758dfaf736d72f7ad5982863c7d367f7fdf
 linux_amd64 25426c04e6635b9fb29d097ae595fe4027f4da0286b8ebf84f00b665cf050cb9
+
+# The corresponding source of git (GPL 2.0), and the scripts dugite-native
+# builds it with. The dugite-native tag's git submodule is upstream's v2.56.1
+# commit, with no patch. Published as assets of every release (THIRD_PARTY.md).
+# git-2.56.1.tar.xz is kernel.org's, by the sha256 in its sha256sums.asc. The
+# bubblewrap and socat sources above are published too.
+source git-2.56.1.tar.xz f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
+source dugite-native-v2.56.1-build-scripts.tar.gz 5d02183296b2e3b711c71d23f495739359245ead00c36f810620dba653f5c936
