@@ -293,8 +293,8 @@ func TestXProcWallClosesSocketsWhereANamespaceCanBeMade(t *testing.T) {
 			t.Fatal("timed out waiting for the wall report")
 		}
 	}
-	if w := wallOf(t, x, "closed"); w["no_sockets"] != true || w["problem"] != nil || fmt.Sprint(w["levels"]) != "[copy]" {
-		t.Fatalf("the runner reports %v, want the Copy level with no_sockets", w)
+	if w := wallOf(t, x, "closed"); w["no_sockets"] != true || w["problem"] != nil || fmt.Sprint(w["levels"]) != "[copy sandbox]" {
+		t.Fatalf("the runner reports %v, want the Copy and Sandbox levels with no_sockets", w)
 	}
 	if b, _ := os.ReadFile(filepath.Join(home, "logs", "service.log")); !strings.Contains(string(b), "runner.wall sockets=closed") {
 		t.Errorf("the runner did not say its walls close Unix sockets:\n%s", b)
