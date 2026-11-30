@@ -72,7 +72,7 @@ type FileChange struct {
 type CallsSummary struct {
 	Count        int          `json:"count" doc:"The turn's model.requested events."`
 	Usage        *event.Usage `json:"usage" doc:"Summed over the replies that carried usage. Null when none did."`
-	CostUSD      float64      `json:"cost_usd"`
+	CostUSD      *float64     `json:"cost_usd" doc:"Summed over the turn's replies. Null when it is unknown: cost_complete is false and none of its calls has a known cost. Never 0 for an unknown cost."`
 	CostComplete bool         `json:"cost_complete" doc:"False when a reply lacks a complete cost."`
 	Models       []ModelCount `json:"models" doc:"Calls per model, in the order each model was first asked for."`
 }

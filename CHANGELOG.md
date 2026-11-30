@@ -125,6 +125,12 @@ All notable changes to AgentBus. Full notes for each release are on the
   use up its tree. A delivery past a cap is not made; `delivery.refused` in its session says why.
 
 ### Fixed
+- **A cost no one knows reads unknown, never $0 (#94).** A call to a model the price table does
+  not hold, a reply with no usage, or a partial vendor cost of $0 used to record `cost_usd: 0`
+  beside `cost_complete: false`. Now the record leaves `cost_usd` out of that `model.responded`,
+  and a turn's, a session's and a turn summary's `cost_usd` is `null` when it is incomplete and
+  none of its calls has a known cost. A complete $0 still reads 0, and an incomplete cost above
+  $0 is still a lower bound.
 - **A finished turn always reaches the session that asked for it.** A session an agent's turn
   opens with `POST /api/v0/sessions` now reports to that turn's session: each of its turns that
   ends is delivered there, however it was started. Before, only `ask_agent`, `review_turn` and

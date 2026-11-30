@@ -439,9 +439,9 @@ type Event struct {
 	// an exchange starts no turn and has no turn id. A cockpit may hide it.
 	Probe bool `json:"probe,omitempty" doc:"The harness's own check, not a person's request. No turn. A cockpit may hide it."`
 	// CostUSD and CostComplete, only on model.responded. CostUSD is nil when
-	// the call had no usage. CostComplete false means CostUSD is a lower
-	// bound, or absent.
-	CostUSD      *float64 `json:"cost_usd,omitempty" doc:"On model.responded: the call's cost from the built-in price table. Absent without usage."`
+	// the cost is unknown (KnownCost): no usage, or nothing in the call had a
+	// price. CostComplete false means CostUSD is a lower bound, or absent.
+	CostUSD      *float64 `json:"cost_usd,omitempty" doc:"On model.responded: the call's cost from the built-in price table. Absent when it is unknown: the reply had no usage, or nothing in it has a price (a model the table does not hold). Never 0 for an unknown cost."`
 	CostComplete *bool    `json:"cost_complete,omitempty" doc:"On model.responded: false means cost_usd is a lower bound, or absent."`
 
 	ToolID     string          `json:"tool_id,omitempty" doc:"Match a tool.completed to its tool.requested by this, never by turn."`
@@ -985,4 +985,15 @@ type Wall struct {
 	Level    string `json:"level" doc:"The wall's level: copy, which refuses writes to the person's own folders and AgentBus's data folder (the turn's own copy, cache and home excepted), with the network open."`
 	Engine   string `json:"engine" doc:"What built it: srt (sandbox-runtime)."`
 	Settings string `json:"settings" doc:"The SHA-256, in hex, of the settings the engine was given."`
+}
+
+// KnownCost is a cost as the record and the API state it: nil, unknown, when
+// it is incomplete and nothing in it had a price. An incomplete $0 is not a
+// lower bound worth stating: it is a call or a sum whose price no one knows
+// (#94), so it reads unknown, never $0. A complete $0 is a real $0.
+func KnownCost(usd float64, complete bool) *float64 {
+	if !complete && usd == 0 {
+		return nil
+	}
+	return &usd
 }

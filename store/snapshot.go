@@ -48,9 +48,10 @@ type Session struct {
 	Usage *event.Usage `json:"usage" doc:"Sums the replies that carried usage. Null when none did: unknown, never zero."`
 	// CostUSD sums the cost_usd of every model.responded. CostComplete is
 	// false when any of them lacks a complete cost, or a drop names the
-	// session; CostUSD is then a lower bound.
-	CostUSD      float64 `json:"cost_usd" doc:"Sums cost_usd over the session's model.responded events."`
-	CostComplete bool    `json:"cost_complete" doc:"False when a reply lacks a complete cost, or a drop names the session."`
+	// session; CostUSD is then a lower bound, or nil when unknown
+	// (event.KnownCost).
+	CostUSD      *float64 `json:"cost_usd" doc:"Sums cost_usd over the session's model.responded events. Null when it is unknown: cost_complete is false and none of its calls has a known cost. Never 0 for an unknown cost."`
+	CostComplete bool     `json:"cost_complete" doc:"False when a reply lacks a complete cost, or a drop names the session."`
 	// Resumable: the session has a resume_id on a run.ended and is not
 	// open, so POST /api/v0/turns with this session can run its next turn.
 	Resumable bool `json:"resumable" doc:"POST /api/v0/turns accepts it as session."`

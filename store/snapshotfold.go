@@ -247,7 +247,7 @@ func (f *fold) snapshot(store string) Snapshot {
 			continue // named by an event without a session's activity row
 		}
 		x := Session{ID: id, Turns: y.turns, Client: y.client.v,
-			UsageMissing: y.usageMissing, OutputIncomplete: y.outputIncomplete, CostMissing: y.costMissing, CostUSD: y.cost}
+			UsageMissing: y.usageMissing, OutputIncomplete: y.outputIncomplete, CostMissing: y.costMissing}
 		first, last, lastSeq := y.firstAct, y.lastAct, y.lastActSeq
 		if !first.Valid {
 			first = y.firstAll
@@ -313,6 +313,7 @@ func (f *fold) snapshot(store string) Snapshot {
 		// output count and a model without a price: the cost step marks
 		// each of those incomplete.
 		x.CostComplete = x.CostMissing == 0 && x.UsageMissing == 0 && !x.OutputIncomplete && !x.EventsDropped
+		x.CostUSD = event.KnownCost(y.cost, x.CostComplete)
 		snap.Sessions = append(snap.Sessions, x)
 	}
 	// Newest activity first, by the time of the activity, not the seq it was

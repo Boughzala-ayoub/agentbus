@@ -2202,8 +2202,7 @@ wait:
 	}
 	if list, err := r.cfg.Store.Turns(store.TurnQuery{Session: turn.Session, Turn: turn.ID, Limit: 1}); err == nil && len(list.Turns) > 0 {
 		t := list.Turns[0]
-		cost := t.CostUSD
-		res.State, res.Error, res.ModelCalls, res.CostUSD = t.State, t.Error, t.ModelCalls, &cost
+		res.State, res.Error, res.ModelCalls, res.CostUSD = t.State, t.Error, t.ModelCalls, t.CostUSD
 	}
 	// A harness with no model: its result is its output's end, its exit code
 	// and how long it ran, as a command's was. A turn stopped by its time
