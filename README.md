@@ -11,7 +11,7 @@
 [![Latest release](https://img.shields.io/github/v/release/staysup/agentbus)](https://github.com/staysup/agentbus/releases)
 [![CI](https://github.com/StaysUp/agentbus/actions/workflows/ci.yml/badge.svg)](https://github.com/StaysUp/agentbus/actions/workflows/ci.yml)
 
-[Quickstart](#quickstart) &nbsp;&bull;&nbsp; [Demo](https://github.com/user-attachments/assets/06bb50b3-1b9a-4656-a2dd-fe836de0a87e) &nbsp;&bull;&nbsp; [Docs](#docs) &nbsp;&bull;&nbsp; [Releases](https://github.com/staysup/agentbus/releases)
+[Quickstart](#quickstart) &nbsp;&bull;&nbsp; [Demo](https://github.com/user-attachments/assets/06bb50b3-1b9a-4656-a2dd-fe836de0a87e) &nbsp;&bull;&nbsp; [Docs](#docs) &nbsp;&bull;&nbsp; [Cockpit](https://github.com/StaysUp/agentbus-cockpit) &nbsp;&bull;&nbsp; [Releases](https://github.com/staysup/agentbus/releases)
 
 </div>
 
@@ -222,11 +222,12 @@ turn's commands did outside the copy is shown in the turn view; it is not undone
 
 ## Settings
 
-Settings apply to every session, from the next turn. Change them on the cockpit's Settings page, or
+Settings apply from the next turn: the rules on the Sandbox tab to Sandbox sessions only, the rest to
+every session. Change them on the cockpit's Settings page, or
 through the API (`/api/v0/settings/permissions` and `/api/v0/settings/instructions`; the keys and
 their defaults are in `/docs`, under Settings).
 
-- **Permissions:** whether an agent may apply its own changes (off by default; you always may), then
+- **Sandbox** (the cockpit's tab; `permissions` in the API): whether an agent may apply its own changes (off by default; you always may), then
   rules by name, over **Commands** and **Tools**, which apply in Sandbox sessions only. **Allow** runs without asking, **Ask** holds the
   call, and **Forbid** never runs it. By default Allow holds `*` (every command) and `tool:*` (every
   tool) and Forbid holds `tool:subagent`, so everything runs except starting subagents; narrow the
