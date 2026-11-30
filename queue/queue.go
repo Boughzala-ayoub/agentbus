@@ -437,6 +437,11 @@ type Spec struct {
 	// what it held then. A file to write or remove that the copy still
 	// holds so is refused by the same check, never applied.
 	CheckLeft []LeftFile `json:"check_left,omitempty"`
+	// Against, for an apply job: what it was planned against (the update in
+	// force, the unresolved markers, the left paths), which a successful
+	// apply resolves and nothing more (applied.Against). CheckLeft is its
+	// Left, which the runner reads.
+	Against *applied.Against `json:"against,omitempty"`
 	// Typed and TypedMachine: a new session's folder as the request typed
 	// it, and the machine it named. They are never stored; they only keep
 	// the request's hash what was asked, so a retry with the same key gets

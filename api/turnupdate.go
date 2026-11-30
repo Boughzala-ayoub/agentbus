@@ -25,12 +25,10 @@ type UpdateAsked struct {
 const updateAskedText = "AgentBus takes the folder's changes into your files at your next step, while you wait for the model. " +
 	"A note there says which files came in and which have conflict markers to resolve. Read it before you edit those files."
 
-// updateLimits are the three accepted limits of an update, as the tool's
-// description states them: workspaces with several folders get no note,
-// nothing else of the turn changes files while it runs, and the one git
-// checkout and editors have with an open file.
-const updateLimits = "Workspaces with several folders get no note that a folder changed; call update_files yourself. " +
-	"This expects that no other process of yours changes files while it runs: a change made at that moment can be undone or left out of the note. " +
+// updateLimits are the two accepted limits of an update, as the tool's
+// description states them: nothing else of the turn changes files while it
+// runs, and the one git checkout and editors have with an open file.
+const updateLimits = "This expects that no other process of yours changes files while it runs: a change made at that moment can be undone or left out of the note. " +
 	"A process you started that still holds a file open can keep writing to the old file, and that write is lost: stop your background processes before you call this."
 
 const (
@@ -72,7 +70,8 @@ var updateRoutes = []route{
 		doc: "Ask for the person's folder, as it is now, to be taken into your running turn's files (the update_files tool). Only an agent's turn token may call it, for its own turn, in a sandbox copy. No body is read. " +
 			"The reply comes at once. Control never writes into a copy: at your turn's next model call, while your agent waits for the model, the runner saves your files as they stand, merges the folder's changes in (a line both changed gets conflict markers), and writes the result file by file. It never writes over a file changed since that save, such as by a command your agent left running: that file keeps its change, joined with the folder's where both are text, and what a file held when it was replaced at the last moment is saved outside the files, and the note gives that text (the next update's answer gives what is too long or not text). No file is written over in place: each is put in place by an atomic swap, with its mode. " +
 			"New files are staged outside the copy, so nothing of AgentBus's own is ever a file of it. " +
-			"Three limits. A workspace with several folders gets no note that a folder changed, so its agent calls update_files itself. The update expects that no other process of the turn changes files while it runs: a change made at that moment can be undone or left out of the note. And a process the agent started that still holds a file open keeps writing to the old file, and such a write is lost, as when an editor replaces a file. The agent should stop its background processes first. " +
+			"In a workspace with several folders, the note names the folder that changed, one note for each, and the update takes in every folder that moved. " +
+			"Two limits. The update expects that no other process of the turn changes files while it runs: a change made at that moment can be undone or left out of the note. And a process the agent started that still holds a file open keeps writing to the old file, and such a write is lost, as when an editor replaces a file. The agent should stop its background processes first. " +
 			"A note in that call says which files came in, which have conflict markers and which were not written over. An apply refuses a file that was not written over, or whose content was replaced and saved, until a turn changes it. An ask still open when the agent ends is done then. Your turn's own changes never include the folder's: they are your edits before and after the merge, and a conflict you resolve counts as your edit. " +
 			"Between turns, POST /api/v0/workspaces/{id}/update does the same for a workspace with no turn running.",
 		at: atBody,
@@ -88,7 +87,7 @@ var updateRoutes = []route{
 func updateFilesApp() toolreg.Tool {
 	return toolreg.Tool{
 		Name: "update_files",
-		Description: "Take the person's folder's latest changes into your files, when AgentBus has told you the folder changed. " +
+		Description: "Take the person's folders' latest changes into your files, when AgentBus has told you a folder changed. It takes in every folder of your workspace that moved. " +
 			"Your own edits are saved first and kept. At your next step a note says which files came in, and which have conflict markers (<<<<<<< and >>>>>>>) for you to resolve. " +
 			"If a note says a file's earlier content is too long or not text to show, call this again and the answer gives it. " +
 			updateLimits + " " +

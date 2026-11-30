@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -1397,4 +1398,142 @@ func TestUpdateAfterAFinishMergesFromWhatItRead(t *testing.T) {
 			wantFiles(t, s.Dir, map[string]string{"a.txt": "0\n", "b.txt": "b\n"})
 		})
 	}
+}
+
+// A running turn's update of a copy of several folders takes in every
+// folder that moved, each under its name, and keeps the turn's own edits
+// in both (his call, 2026-11-30: a person who added a second folder lost
+// the update during a turn).
+func TestUpdateInTurnTakesEveryFolder(t *testing.T) {
+	one, two := t.TempDir(), t.TempDir()
+	fixture(t, one, map[string]string{"a.txt": "line1\nline2\nline3\n"})
+	fixture(t, two, map[string]string{"b.txt": "b1\nb2\nb3\n"})
+	b, s := openPlacesT(t, []Place{{Name: "one", Folder: one, Ref: "fld_1"}, {Name: "two", Folder: two, Ref: "fld_2"}})
+	if !s.hasShadow() {
+		t.Skip("the copy made no shadow repo on this disk")
+	}
+	fixture(t, s.Dir, map[string]string{"one/a.txt": "OURS\nline2\nline3\n", "two/mine.txt": "mine\n"})
+	fixture(t, one, map[string]string{"a.txt": "line1\nline2\nTHEIRS\n"})
+	fixture(t, two, map[string]string{"b.txt": "b1\nb2\nTHEIRS\n", "new.txt": "new\n"})
+	folders := func(ref string) (string, bool) {
+		switch ref {
+		case "fld_1":
+			return one, true
+		case "fld_2":
+			return two, true
+		}
+		return "", false
+	}
+	res, err := b.UpdateInTurn(s, "", folders)
+	if err != nil || !res.Clean || len(res.Unresolved) != 0 {
+		t.Fatalf("update: %+v, %v", res, err)
+	}
+	wantFiles(t, s.Dir, map[string]string{
+		"one/a.txt":    "OURS\nline2\nTHEIRS\n",
+		"two/b.txt":    "b1\nb2\nTHEIRS\n",
+		"two/new.txt":  "new\n",
+		"two/mine.txt": "mine\n",
+	})
+}
+
+// The merge base is the folder as the newest merge recorded in the copy
+// read it, whatever a caller was told (review round 2026-11-30, P2): an
+// update whose write stopped is finished by a later call that then meets a
+// conflict and answers only that, so control still names the older base.
+// The folder then undoes the change the stopped update read; the next
+// update must take that undo in, not keep the old change as the session's.
+func TestUpdateBaseIsTheNewestMergeInTheCopy(t *testing.T) {
+	src := t.TempDir()
+	fixture(t, src, map[string]string{"a.txt": "0\n", "c.txt": "c\n"})
+	b, s := open(t, Copy, src)
+	if !s.hasShadow() {
+		t.Skip("the copy made no shadow repo on this disk")
+	}
+	fixture(t, s.Dir, map[string]string{"c.txt": "ours\n"})
+	if _, err := b.Checkpoint(s, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, src, map[string]string{"a.txt": "1\n"})
+	stopWrite(t, func(string) error { return errors.New("stopped") })
+	if _, err := b.UpdateInTurn(s, "", at(src)); err == nil {
+		t.Fatal("the stopped write answered no error")
+	}
+	testStopWrite = nil
+	// The next update finishes that one, then meets a conflict in c.txt and
+	// changes nothing more: its answer does not say what it finished.
+	fixture(t, src, map[string]string{"a.txt": "0\n", "c.txt": "theirs\n"})
+	if res, err := b.UpdateFrom(s, "", at(src), false); err != nil || res.Clean {
+		t.Fatalf("the conflicting update: %+v, %v", res, err)
+	}
+	wantFiles(t, s.Dir, map[string]string{"a.txt": "1\n", "c.txt": "ours\n"})
+	// The person settles c.txt; the folder still holds a.txt at 0.
+	fixture(t, src, map[string]string{"c.txt": "c\n"})
+	res, err := b.UpdateFrom(s, "", at(src), true)
+	if err != nil || !res.Clean {
+		t.Fatalf("update: %+v, %v", res, err)
+	}
+	wantFiles(t, s.Dir, map[string]string{"a.txt": "0\n", "c.txt": "ours\n"})
+}
+
+// An update after an apply of a merge starts from the merge, which the
+// folder holds since the apply (CodeRabbit and Fable, 2026-11-30: a base
+// equal to the newest merge was taken for an older one and replaced by what
+// the merge read, so the person's undo of a file the apply wrote was lost).
+func TestUpdateAfterAnApplyOfTheMergeStartsFromIt(t *testing.T) {
+	for _, inTurn := range []bool{false, true} {
+		name := "between turns"
+		if inTurn {
+			name = "in a turn"
+		}
+		t.Run(name, func(t *testing.T) {
+			src := t.TempDir()
+			fixture(t, src, map[string]string{"a.txt": "0\n"})
+			b, s := open(t, Copy, src)
+			if !s.hasShadow() {
+				t.Skip("the copy made no shadow repo on this disk")
+			}
+			fixture(t, s.Dir, map[string]string{"a.txt": "ours\n"})
+			if _, err := b.Checkpoint(s, "t1"); err != nil {
+				t.Fatal(err)
+			}
+			fixture(t, src, map[string]string{"b.txt": "b\n"})
+			res, err := b.UpdateFrom(s, "", at(src), true)
+			if err != nil || !res.Clean {
+				t.Fatalf("update: %+v, %v", res, err)
+			}
+			// The apply writes the merge into the folder; the person then
+			// sets a.txt back.
+			fixture(t, src, map[string]string{"a.txt": "ours\n"})
+			fixture(t, src, map[string]string{"a.txt": "0\n"})
+			if inTurn {
+				res, err = b.UpdateInTurn(s, res.Merged, at(src))
+			} else {
+				res, err = b.UpdateFrom(s, res.Merged, at(src), true)
+			}
+			if err != nil || !res.Clean {
+				t.Fatalf("the update after the apply: %+v, %v", res, err)
+			}
+			wantFiles(t, s.Dir, map[string]string{"a.txt": "0\n", "b.txt": "b\n"})
+		})
+	}
+}
+
+// A machine whose only git is the tools bundle's runs every in-turn update
+// with it (review round 2026-11-30, P2: two calls ran "git" from PATH, so
+// every update failed there and the agent was told to call again).
+func TestUpdateInTurnRunsOnlyTheNamedGit(t *testing.T) {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git on PATH")
+	}
+	b, s, src := inTurnCopy(t)
+	was := privateGitProgram.Load()
+	UsePrivateGit(real, nil)
+	t.Cleanup(func() { privateGitProgram.Store(was) })
+	t.Setenv("PATH", t.TempDir())
+	res, err := b.UpdateInTurn(s, "start", at(src))
+	if err != nil || !res.Clean {
+		t.Fatalf("update with no git on PATH: %+v, %v", res, err)
+	}
+	wantFiles(t, s.Dir, map[string]string{"a.txt": "OURS\nline2\nTHEIRS\n", "theirs.txt": "yours\n"})
 }

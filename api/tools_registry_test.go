@@ -345,15 +345,16 @@ func TestConcurrentToolChangesAllLand(t *testing.T) {
 	}
 }
 
-// update_files states its three accepted limits to the agent: workspaces
-// with several folders get no note (review t_70c9460fe2ee1884 P2), no other
+// update_files states its two accepted limits to the agent: no other
 // process of the turn changes files while it runs (review
 // t_b45feab93536ff97, findings 1 to 3), and a process that still holds a
 // file open keeps writing to the old file (review t_7b7c2e9633cc2ce5 P1).
 func TestUpdateFilesStatesItsLimits(t *testing.T) {
 	d := updateFilesApp().Description
+	if strings.Contains(d, "several folders get no note") {
+		t.Errorf("update_files' description still says several folders get no note:\n%s", d)
+	}
 	for _, want := range []string{
-		"Workspaces with several folders get no note that a folder changed; call update_files yourself.",
 		"This expects that no other process of yours changes files while it runs",
 		"A process you started that still holds a file open can keep writing to the old file",
 		"stop your background processes before you call this",

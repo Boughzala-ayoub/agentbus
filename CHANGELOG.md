@@ -37,8 +37,9 @@ All notable changes to AgentBus. Full notes for each release are on the
   failed and says so, rather than leave one out. The runner asks control for an
   `update_files` ask at every model call of a turn in a copy, and makes one still open when the
   agent ends, before the end checkpoint.
-  Three limits: workspaces with several folders get no note, so their agents call `update_files`
-  themselves; `update_files`
+  A workspace with several folders gets one note per folder that moved, naming the folder and its
+  files as its copy holds them, and `update_files` takes in every folder that moved.
+  Two limits: `update_files`
   expects no other process of the turn to change files while it runs, so a change made at the very
   moment of a swap can be undone or left out of the note; and, as with `git checkout` and editors,
   a process the agent started that still holds a file open keeps writing to the old file, and such
@@ -51,6 +52,15 @@ All notable changes to AgentBus. Full notes for each release are on the
   stops part way is finished forward at the next update, the turn's end or the next turn's start.
   Between turns, Update works as before, except that an Update queued behind a running turn now
   reads its merge base when it runs, so it merges from the folder as that turn last took it in.
+  Every update, in a turn or between turns, merges from the folder as the newest merge recorded in
+  the copy read it, so a merge whose answer was lost (a stopped write finished later, a conflict
+  that answered first) never brings back a change the person undid; after an Apply of a merge,
+  the next update starts from that merge. An Apply resolves only what it was planned against (the
+  update in force, its conflict markers, the paths updates left), and `workspace.applied` records
+  it as `against`: an update a running turn recorded meanwhile still stands, so its markers and
+  paths still block the next Apply. In-turn updates run AgentBus's own git, as the rest of the copy
+  does. A copy that can never take an update (an overlay, a git worktree) says so in plain words,
+  and no longer asks the agent to call again.
 - **Sandbox, the third way a session runs (it was named Locked).** A Sandbox session works in its
   own copy, inside the wall, as a Copy session does, and its turns run under your permission rules:
   Allow, Ask and Forbid for commands and tools. A Copy session has no rules. Make one with

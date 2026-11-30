@@ -734,6 +734,9 @@ type Applied struct {
 	Pruned    bool          `json:"pruned,omitempty" doc:"The checkpoints before the turn's end were removed."`
 	Conflicts []RefusedFile `json:"conflicts,omitempty" doc:"On a refusal: each file in the folder that is neither as it was at the turn's start nor as the turn left it, with why. Nothing was written."`
 	Error     string        `json:"error,omitempty" doc:"Why it was refused or failed."`
+	// Against is what the apply was planned against (applied.Against): a
+	// successful apply resolves these and nothing recorded after its plan.
+	Against *applied.Against `json:"against,omitempty" doc:"On workspace.applied: what the apply was planned against, the update in force, the updates with unresolved conflict markers and the paths updates left. A successful apply resolves these only; an update recorded after the plan, by a turn that ran meanwhile, still stands. Absent on an apply recorded before 0.6.10, which resolved all."`
 }
 
 // RefusedFile is one file that refused an apply.

@@ -612,3 +612,27 @@ func TestTurnUpdatesPastTheirShareEndTheTurnFailed(t *testing.T) {
 		t.Fatalf("the finish is %d bytes", len(b))
 	}
 }
+
+// A copy that can never take an update (no private git, an overlay, a git
+// worktree) answers the agent in plain words, as Update between turns does,
+// and never asks it to call again (review round 2026-11-30, P2: it was told
+// to call update_files again, which can never work there).
+func TestUpdateNeverPossibleSaysSo(t *testing.T) {
+	w := newUpdateWorld(t)
+	w.space.Shadow = false
+	t.Cleanup(func() { w.space.Shadow = true })
+	r := w.runner(t, &finishes{}, w.store)
+	at := w.attempt(r)
+	write(t, filepath.Join(w.folder, "theirs.txt"), "from the folder\n")
+	at.heardUpdate(&queue.UpdateAsk{Asks: 1})
+	at.updateIfAsked()
+	notes := at.takeNotes()
+	if len(notes) != 1 {
+		t.Fatalf("notes: %+v", notes)
+	}
+	text := notes[0].Text
+	if strings.Contains(text, "to try once more") || !strings.Contains(text, "cannot take in your folder's changes") ||
+		!strings.Contains(text, "will not change that") {
+		t.Fatalf("the agent was told %q", text)
+	}
+}

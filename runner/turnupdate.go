@@ -186,19 +186,11 @@ func (at *attempt) merge() string {
 		return r.folderPath("", ref, sp.Machine)
 	}
 	const again = "AgentBus could not take in your folder's changes just now. Your own edits are saved. Call update_files again to try once more."
-	// The folder's last state the copy holds: the latest merge since the
-	// turn's start, as the copy's git has it, else the one control named.
+	// The base control named. The copy's git knows of any merge newer than
+	// it, and the merge starts from that one (isolation's mergeBase).
 	at.mu.Lock()
 	base := at.updBase
 	at.mu.Unlock()
-	before, err := isolation.UpdatesBetween(s, at.start, "")
-	if err != nil {
-		r.cfg.Logf("job %s: the copy's updates could not be read: %s", at.job.ID, err)
-		return again
-	}
-	if n := len(before); n > 0 {
-		base = before[n-1].Theirs
-	}
 	res, err := b.UpdateInTurn(s, base, paths)
 	// An earlier update this call finished is told in full first, whatever
 	// this call's own merge came to.
@@ -209,6 +201,8 @@ func (at *attempt) merge() string {
 	switch {
 	case errors.Is(err, isolation.ErrNoFolder):
 		return earlier + "Your folder is not where it was, so nothing was taken in." + kept
+	case errors.Is(err, isolation.ErrNoUpdate):
+		return earlier + "This workspace's copy cannot take in your folder's changes, during a turn or between turns, so nothing was taken in. Calling update_files again will not change that." + kept
 	case errors.Is(err, isolation.ErrNoSwap):
 		return "AgentBus cannot swap files into your copy in one step on this disk, so it cannot take in your folder's changes safely while your turn runs." + kept + " They are taken in between turns."
 	case err != nil:

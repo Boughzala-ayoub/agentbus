@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/staysup/agentbus/applied"
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/store"
@@ -147,7 +148,9 @@ func TestTurnAppliedKept(t *testing.T) {
 	e := newOutcomeEnv(t)
 	by := &queue.By{Kind: event.ByAgent, Session: "s_asker", Turn: "t_asker"}
 	links := queue.Links{AppliesTurn: "t_2", AppliesJob: "job_x", AppliesTurns: []string{"t_1", "t_2"}, ApplyBy: by}
-	spec := queue.Spec{Session: "s_1", Machine: testConnector, FolderRef: "fld_0123456789abcdef", ApplyTo: "blob2"}
+	spec := queue.Spec{Session: "s_1", Machine: testConnector, FolderRef: "fld_0123456789abcdef", ApplyTo: "blob2",
+		CheckLeft: []queue.LeftFile{{Path: "b.txt", Hash: "h", Update: "u1"}},
+		Against:   &applied.Against{Update: "u1", Markers: []string{"u1"}, Left: []applied.LeftFile{{Path: "b.txt", Hash: "h", Update: "u1"}}}}
 	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindApply, "a1", spec, links); err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +168,9 @@ func TestTurnAppliedKept(t *testing.T) {
 	}
 	got, err := Applied(e.st, j)
 	// The changesets it went between (0.6.6): the record owns the applied state.
+	// What it was planned against: a successful apply resolves only that.
 	want := &event.Applied{Turns: []string{"t_1", "t_2"}, From: j.Spec.ApplyFrom, To: j.Spec.ApplyTo, By: &event.By{Kind: event.ByAgent, Session: "s_asker", Turn: "t_asker"},
-		Result: "refused", Error: "a file in your folder changed", Conflicts: []event.RefusedFile{{Path: "a.txt", Why: "changed since the turn started"}}}
+		Against: j.Spec.Against, Result: "refused", Error: "a file in your folder changed", Conflicts: []event.RefusedFile{{Path: "a.txt", Why: "changed since the turn started"}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("read back %+v, %v", got, err)
 	}
@@ -639,6 +643,8 @@ func TestTurnUpdateKeepsWhatItLeft(t *testing.T) {
 		t.Fatalf("the job is %q, want finished", ended.State)
 	}
 	st, err := e.st.Applied(queue.CopyKey(j.Spec.Workspace, j.Session))
+	// Each path the fold keeps names the update that left it.
+	left = []queue.LeftFile{{Path: "a.txt", Hash: "h", Update: "u"}, {Path: "cache", Update: "u"}}
 	if err != nil || !st.Markers || !reflect.DeepEqual(st.Left, left) || st.Update == nil || st.Update.From != "blobT" {
 		t.Fatalf("the applied state: markers %v left %+v update %+v (%v), want %+v", st.Markers, st.Left, st.Update, err, left)
 	}

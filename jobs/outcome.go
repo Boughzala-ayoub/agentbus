@@ -368,7 +368,7 @@ func endedAt(j queue.Job) time.Time {
 // AppliedOf is what apply job j did, from its state and its result res as
 // the runner sent it: the turn.applied it is recorded as.
 func AppliedOf(j queue.Job, res queue.Result) *event.Applied {
-	a := &event.Applied{Turns: j.Links.AppliesTurns, From: j.Spec.ApplyFrom, To: j.Spec.ApplyTo}
+	a := &event.Applied{Turns: j.Links.AppliesTurns, From: j.Spec.ApplyFrom, To: j.Spec.ApplyTo, Against: j.Spec.Against}
 	if b := j.Links.ApplyBy; b != nil {
 		a.By = &event.By{Kind: b.Kind, Session: b.Session, Turn: b.Turn}
 	}

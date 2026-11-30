@@ -54,23 +54,56 @@ func (s *Space) updateFromFolder(ctx context.Context, base string, folders Folde
 	defer unlock()
 	// A running turn's update left part way is finished first: no turn runs
 	// now, and this merge starts from the copy holding that one whole.
-	fin, err := s.finishUpdatesLocked(ctx)
-	if err != nil {
+	if _, err := s.finishUpdatesLocked(ctx); err != nil {
 		return UpdateResult{}, err
 	}
-	return s.mergeFolder(ctx, baseAfter(base, fin), folders, merge, "")
+	return s.mergeFolder(ctx, base, folders, merge, "")
 }
 
-// baseAfter is the merge base once the updates fin were finished: the
-// folder as the last of them read it, which the copy holds now. Control
-// never heard of a finished one (a turn reports its updates at its end, once
-// they are whole), so the base it named is older. Merging from that would
-// take a change the folder has undone since as the session's own work.
-func baseAfter(base string, fin []Update) string {
-	if n := len(fin); n > 0 {
-		return fin[n-1].Theirs
+// mergeBase is the base a merge starts from: the folder as the newest merge
+// recorded in the copy's private git read it (its theirs), unless base, the
+// checkpoint control named, came after that merge (an apply of a later turn,
+// say). The copy's git is the one place that holds every merge it made:
+// control hears of a running turn's merge only at the turn's end, and never
+// of one whose answer was lost (a stopped write finished later, a finish
+// that failed, a conflict that answered before the finish was told).
+// Merging from an older base would take a change the folder has undone
+// since as the session's own work. list is the copy's checkpoints.
+func (s *Space) mergeBase(ctx context.Context, base string, list []Checkpoint) (string, error) {
+	have := map[string]bool{}
+	for _, c := range list {
+		have[c.Name] = true
 	}
-	return base
+	merged := ""
+	for _, c := range list {
+		if strings.HasPrefix(c.Name, "update.") && have[c.Name+".theirs"] {
+			merged = c.Name // the list is oldest first: the last one is the newest
+		}
+	}
+	if merged == "" {
+		return base, nil
+	}
+	if _, known := findCheckpoint(list, base); base != "" && !known {
+		return base, nil // no checkpoint of the copy: the merge refuses it
+	}
+	if base == merged {
+		// An apply wrote that merge into the folder: the folder holds the
+		// merge, not what the merge read. git counts a commit its own
+		// ancestor, so the test below would take it for an older one.
+		return base, nil
+	}
+	if base != "" && base != merged+".theirs" {
+		// Control's base is the newer when it is not one of the merge's own
+		// ancestors.
+		_, _, code, err := s.runGit(ctx, "merge-base", "--is-ancestor", shadowRef(base), shadowRef(merged))
+		switch {
+		case code == 1:
+			return base, nil
+		case err != nil:
+			return "", gitErr(ctx)
+		}
+	}
+	return merged + ".theirs", nil
 }
 
 // mergeFolder is updateFromFolder's body, with lock(s) held. id, when not
@@ -79,13 +112,17 @@ func baseAfter(base string, fin []Update) string {
 // path, never over a change made since the copy was saved.
 func (s *Space) mergeFolder(ctx context.Context, base string, folders FolderPaths, merge bool, id string) (UpdateResult, error) {
 
-	baseName := base
-	if baseName == "" {
-		baseName = Base
-	}
 	list, err := s.shadowCheckpoints(ctx)
 	if err != nil {
 		return UpdateResult{}, err
+	}
+	base, err = s.mergeBase(ctx, base, list)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	baseName := base
+	if baseName == "" {
+		baseName = Base
 	}
 	if _, ok := findCheckpoint(list, baseName); !ok {
 		// The baseline must be an active checkpoint reachable from HEAD; a

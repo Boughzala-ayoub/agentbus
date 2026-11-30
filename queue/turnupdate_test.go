@@ -2,9 +2,11 @@ package queue
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/staysup/agentbus/ids"
+	"github.com/staysup/agentbus/workspace"
 )
 
 // copyTurn is a running turn in workspace ws's copy of folder ref, or on the
@@ -82,7 +84,81 @@ func TestFolderMovedNotesOtherCopies(t *testing.T) {
 			t.Errorf("turn %s of workspace %s got %+v", j.Turn, j.Spec.Workspace, got)
 		}
 	}
-	if got := folderMovedText([]string{"x.go"}, 1); got != "Your folder changed: 1 file (x.go). Call update_files when you are ready, to take the changes into your files." {
+	if got := folderMovedText(workspace.Place{Ref: "fld_1"}, folderMove{files: []string{"x.go"}, count: 1, exact: true}); got != "Your folder changed: 1 file (x.go). Call update_files when you are ready, to take the changes into your files." {
 		t.Errorf("one file: %q", got)
+	}
+}
+
+// severalTurn is a running turn in workspace ws's copy of several folders.
+func severalTurn(t *testing.T, q *Queue, r Runner, ws string, places ...workspace.Place) Job {
+	t.Helper()
+	j, _, err := q.Create(DefaultTeam, KindTurn, "k-"+ws, Spec{Harness: "claude", Folders: places,
+		Isolate: true, Workspace: ids.WorkspaceID(ws), Prompt: "hi"}, Links{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, a := take(t, q, r)
+	if _, _, err := q.Start(r.ID, a.ID, a.Number, lease); err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+// A workspace with several folders gets a note for each of its folders an
+// apply moved, naming the folder and its files as its own copy holds them,
+// whether the apply came from a workspace of one folder or of several (his
+// call, 2026-11-30: a person who added a second folder lost the note).
+func TestFolderMovedNotesEveryFolder(t *testing.T) {
+	q, _ := open(t)
+	r := runner(t, q, 8)
+	const ask = " Call update_files when you are ready, to take the changes into your files."
+	// w1 holds fld_1 and fld_2; w2 holds fld_2 as "api" and fld_1 as "web";
+	// w3 holds fld_1 alone.
+	severalTurn(t, q, r, "w1", workspace.Place{Name: "one", Ref: "fld_1"}, workspace.Place{Name: "two", Ref: "fld_2"})
+	other := severalTurn(t, q, r, "w2", workspace.Place{Name: "api", Ref: "fld_2"}, workspace.Place{Name: "web", Ref: "fld_1"})
+	single := copyTurn(t, q, r, "w3", "fld_1", true)
+
+	// An apply of w1 that wrote in both its folders.
+	apply := Job{Team: DefaultTeam, Kind: KindApply, Spec: Spec{Workspace: "w1"}}
+	if err := q.FolderMoved(apply, []string{"one/a.go", "two/b.go", "two/c.go"}, 3); err != nil {
+		t.Fatal(err)
+	}
+	notes := func(j Job) []string {
+		got, _ := q.PendingNotes(DefaultTeam, j.Session)
+		var out []string
+		for _, n := range got {
+			out = append(out, n.Text)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := []string{"Your folder api changed: 2 files (api/b.go, api/c.go)." + ask, "Your folder web changed: 1 file (web/a.go)." + ask}
+	if got := notes(other); !slices.Equal(got, want) {
+		t.Fatalf("the copy of several folders got %q, want %q", got, want)
+	}
+	if got := notes(single); !slices.Equal(got, []string{"Your folder changed: 1 file (a.go)." + ask}) {
+		t.Fatalf("the copy of one folder got %q", got)
+	}
+
+	// An apply of w3, one folder: w2 hears of its web folder only.
+	apply = Job{Team: DefaultTeam, Kind: KindApply, Spec: Spec{Workspace: "w3"}}
+	if err := q.FolderMoved(apply, []string{"d.go"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := notes(other); len(got) != 3 || got[2] != "Your folder web changed: 1 file (web/d.go)."+ask {
+		t.Fatalf("after w3's apply the copy of several folders got %q", got)
+	}
+
+	// A list cut short: no folder's count is known, and every folder of the
+	// apply is named, one past the cut too.
+	apply = Job{Team: DefaultTeam, Kind: KindApply, Spec: Spec{Workspace: "w1"}}
+	if err := q.FolderMoved(apply, []string{"one/e.go"}, 50); err != nil {
+		t.Fatal(err)
+	}
+	got := notes(other)
+	for _, w := range []string{"Your folder web changed: 1 or more files (web/e.go, ...)." + ask, "Your folder api may have changed." + ask} {
+		if !slices.Contains(got, w) {
+			t.Errorf("after a cut list, missing %q in %q", w, got)
+		}
 	}
 }

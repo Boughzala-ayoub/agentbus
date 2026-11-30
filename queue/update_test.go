@@ -3,6 +3,7 @@ package queue
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/staysup/agentbus/ids"
@@ -394,6 +395,12 @@ func TestApplyCarriesWhatATurnsUpdateLeft(t *testing.T) {
 		{From: hexOf('a'), To: hexOf('b'), TheirsCheckpoint: "turn.theirs", MergedCheckpoint: "turn.merged",
 			Unresolved: []string{"a.txt", "cache"}, Left: left}}})
 	aj, _, err := q.Apply(DefaultTeam, t1.Turn)
+	// Each path names the update that left it, and the apply carries what
+	// it was planned against.
+	left = []LeftFile{{Path: "a.txt", Hash: "h", Update: "turn.merged"}, {Path: "cache", Update: "turn.merged"}}
+	if a := aj.Spec.Against; a == nil || a.Update != "turn.merged" || !slices.Equal(a.Markers, []string{"turn.merged"}) || !slices.Equal(a.Left, left) {
+		t.Fatalf("the apply was planned against %+v", a)
+	}
 	if err != nil || !aj.Spec.CheckMarkers || len(aj.Spec.CheckLeft) != 2 || aj.Spec.CheckLeft[0] != left[0] || aj.Spec.CheckLeft[1] != left[1] {
 		t.Fatalf("the apply after the turn: check=%v left=%+v err=%v, want %+v", aj.Spec.CheckMarkers, aj.Spec.CheckLeft, err, left)
 	}

@@ -6,7 +6,9 @@ package queue
 //
 //   - An Apply into a folder tells every other workspace's turn running on
 //     it, by a note: "Your folder changed: N files (...). Call update_files
-//     when you are ready." (FolderMoved). Nothing is written into a copy.
+//     when you are ready." (FolderMoved). A workspace with several folders
+//     gets one note per folder that moved, naming it. Nothing is written
+//     into a copy.
 //   - The agent's update_files call records an ask here (AskUpdate), with
 //     the checkpoint the folder last matched, the merge base. The turn's
 //     runner hears it on its attempt's start and heartbeat answers
@@ -19,10 +21,13 @@ package queue
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/staysup/agentbus/workspace"
 )
 
 const updateAsksSchema = `
@@ -111,63 +116,122 @@ func (q *Queue) AttemptUpdate(runnerID, attemptID string, number int) (*UpdateAs
 	return out, err
 }
 
-// FolderMoved tells the turns running on the folder an apply job j wrote
-// into, in every other workspace with a copy, that it changed: a note naming
-// how many files and the first few. files are the files it wrote or removed,
-// count how many. Nothing is written into any copy.
+// FolderMoved tells the turns running on the folders an apply job j wrote
+// into, in every other workspace with a copy, that a folder changed: one
+// note per folder, naming it as the turn's workspace names it, with how many
+// of its files and the first few. files are the files the apply wrote or
+// removed, each under its folder's name in a workspace with several; count
+// is how many in all. Nothing is written into any copy.
 func (q *Queue) FolderMoved(j Job, files []string, count int) error {
 	if count == 0 {
 		return nil
 	}
-	// The folder is the workspace's, as its first turn names it: an apply
-	// job names only the workspace.
+	// The folders are the workspace's, as its first turn names them: an
+	// apply job names only the workspace.
 	ws := CopyKey(j.Spec.Workspace, j.Session)
 	first, err := q.firstSpec(j.Team, ws)
-	if err != nil || first.FolderRef == "" {
+	if err != nil {
 		return err
 	}
-	rows, err := q.db.Query(`SELECT turn FROM jobs WHERE team = ? AND kind = ? AND state = ? AND COALESCE(turn, '') != ''
-		AND json_extract(spec, '$.folder_ref') = ? AND COALESCE(json_extract(spec, '$.machine'), '') = ?
+	places := first.Places()
+	if len(places) == 0 {
+		return nil
+	}
+	// What moved in each folder. The list is the whole of it unless it was
+	// cut: then a workspace with several folders cannot say how many of
+	// each, or whether a folder past the cut moved, so each gets a note.
+	whole := count <= len(files)
+	moved := map[string]folderMove{}
+	for _, p := range places {
+		m := folderMove{exact: whole || len(places) == 1}
+		for _, f := range files {
+			if rest, ok := strings.CutPrefix(f, p.Prefix()); ok {
+				m.files = append(m.files, rest)
+			}
+		}
+		m.count = len(m.files)
+		if len(places) == 1 {
+			m.count = count
+		}
+		if m.count > 0 || !m.exact {
+			moved[p.Ref] = m
+		}
+	}
+	rows, err := q.db.Query(`SELECT turn, spec FROM jobs WHERE team = ? AND kind = ? AND state = ? AND COALESCE(turn, '') != ''
+		AND COALESCE(json_extract(spec, '$.machine'), '') = ?
 		AND COALESCE(json_extract(spec, '$.isolate'), 0) = 1 AND `+jobWorkspace+` != ?`,
-		j.Team, KindTurn, Running, first.FolderRef, first.Machine, string(ws))
+		j.Team, KindTurn, Running, first.Machine, string(ws))
 	if err != nil {
 		return fmt.Errorf("queue: read turns of a folder: %w", err)
 	}
-	var turns []string
+	type note struct{ turn, text string }
+	var notes []note
 	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
+		var t, raw string
+		if err := rows.Scan(&t, &raw); err != nil {
 			rows.Close()
 			return fmt.Errorf("queue: read turns of a folder: %w", err)
 		}
-		turns = append(turns, t)
+		var sp Spec
+		if json.Unmarshal([]byte(raw), &sp) != nil {
+			continue
+		}
+		for _, p := range sp.Places() {
+			if m, ok := moved[p.Ref]; ok {
+				notes = append(notes, note{t, folderMovedText(p, m)})
+			}
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("queue: read turns of a folder: %w", err)
 	}
-	text := folderMovedText(files, count)
-	for _, t := range turns {
-		if _, err := q.AddNote(j.Team, t, text); err != nil && !errors.Is(err, ErrNotesFull) {
+	for _, n := range notes {
+		if _, err := q.AddNote(j.Team, n.turn, n.text); err != nil && !errors.Is(err, ErrNotesFull) {
 			return err
 		}
 	}
 	return nil
 }
 
-// folderMovedText is the note an apply gives the other turns on its folder.
-func folderMovedText(files []string, count int) string {
-	n := strconv.Itoa(count) + " files"
-	if count == 1 {
+// folderMove is what an apply changed in one folder: its files, inside
+// the folder, and how many. exact is false when the apply's list was cut
+// and the count is only of the files listed.
+type folderMove struct {
+	files []string
+	count int
+	exact bool
+}
+
+// folderMovedText is the note an apply gives a turn on folder p of the
+// turn's workspace: p's files are named as the turn's copy holds them.
+func folderMovedText(p workspace.Place, m folderMove) string {
+	folder := "Your folder"
+	if p.Name != "" {
+		folder += " " + string(p.Name)
+	}
+	const ask = " Call update_files when you are ready, to take the changes into your files."
+	if m.count == 0 {
+		return folder + " may have changed." + ask
+	}
+	n := strconv.Itoa(m.count) + " files"
+	switch {
+	case !m.exact:
+		n = strconv.Itoa(m.count) + " or more files"
+	case m.count == 1:
 		n = "1 file"
 	}
-	shown := files
+	shown := m.files
 	if len(shown) > 3 {
 		shown = shown[:3]
 	}
-	list := strings.Join(shown, ", ")
-	if count > len(shown) {
+	named := make([]string, len(shown))
+	for i, f := range shown {
+		named[i] = p.Prefix() + f
+	}
+	list := strings.Join(named, ", ")
+	if m.count > len(shown) || !m.exact {
 		list += ", ..."
 	}
-	return "Your folder changed: " + n + " (" + list + "). Call update_files when you are ready, to take the changes into your files."
+	return folder + " changed: " + n + " (" + list + ")." + ask
 }

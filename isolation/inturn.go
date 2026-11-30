@@ -170,7 +170,7 @@ func (s *Space) updateInTurn(ctx context.Context, base string, folders FolderPat
 	// what that merge did by the call that finished it.
 	fin, err := s.finishUpdates(ctx)
 	if err != nil {
-		return UpdateResult{}, err
+		return UpdateResult{Finished: fin}, err
 	}
 	// The copy as it stands, under this attempt's own name: an earlier
 	// attempt's save is never taken for it.
@@ -180,7 +180,7 @@ func (s *Space) updateInTurn(ctx context.Context, base string, folders FolderPat
 	}
 	unlock := lock(s)
 	defer unlock()
-	res, err := s.mergeFolder(ctx, baseAfter(base, fin), folders, true, id)
+	res, err := s.mergeFolder(ctx, base, folders, true, id)
 	res.Finished = fin
 	if err != nil {
 		return UpdateResult{Finished: fin}, err
@@ -260,7 +260,7 @@ func (s *Space) saveUpdate(ctx context.Context, u Update) (string, error) {
 
 // writeBlob puts content in the private git as a blob and answers its id.
 func (s *Space) writeBlob(ctx context.Context, content []byte) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append(s.gitBaseArgs(), "hash-object", "-w", "--stdin")...)
+	cmd := privateGit(ctx, append(s.gitBaseArgs(), "hash-object", "-w", "--stdin")...)
 	cmd.Dir, cmd.Env, cmd.Stdin = s.Dir, sealedGitEnv(), bytes.NewReader(content)
 	out, err := cmd.Output()
 	if err != nil {
@@ -397,7 +397,7 @@ func (s *Space) finishUpdatesLocked(ctx context.Context) ([]Update, error) {
 			continue
 		}
 		if err := s.writeUpdate(ctx, &u); err != nil {
-			return nil, err
+			return done, err
 		}
 		done = append(done, u)
 	}
@@ -744,7 +744,7 @@ type blobReader struct {
 
 // openBlobs starts the private git's blob reader.
 func (s *Space) openBlobs(ctx context.Context) (*blobReader, error) {
-	cmd := exec.CommandContext(ctx, "git", append(s.gitBaseArgs(), "cat-file", "--batch")...)
+	cmd := privateGit(ctx, append(s.gitBaseArgs(), "cat-file", "--batch")...)
 	cmd.Dir, cmd.Env = s.Dir, sealedGitEnv()
 	in, err := cmd.StdinPipe()
 	if err != nil {

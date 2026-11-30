@@ -90,7 +90,7 @@ func recordOutcomes(t *testing.T, q *Queue, st *store.Store, ws ids.WorkspaceID)
 				res = "applied"
 			}
 			e = event.Event{ID: "evt_ta_" + j.ID, Kind: event.WorkspaceApplied, Time: now, Workspace: string(ws), Session: j.Session,
-				Turn: j.Links.AppliesTurn, Applied: &event.Applied{Turns: j.Links.AppliesTurns, From: j.Spec.ApplyFrom, To: j.Spec.ApplyTo, Result: res}}
+				Turn: j.Links.AppliesTurn, Applied: &event.Applied{Turns: j.Links.AppliesTurns, From: j.Spec.ApplyFrom, To: j.Spec.ApplyTo, Against: j.Spec.Against, Result: res}}
 		case KindDiscard:
 			if j.State != Finished {
 				continue
