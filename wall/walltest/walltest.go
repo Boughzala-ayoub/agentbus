@@ -1,6 +1,7 @@
 // Package walltest runs a real-srt test as a program beside a tools bundle,
 // so the wall finds the bundle as a real runner does: from the program's own
-// path, ../libexec/agentbus-tools (wall/tools.go), with no hook in between.
+// path, ../libexec/agentbus-tools/<bundle> (wall/tools.go), with no hook in
+// between.
 // A test binary of go test lies in a temp folder with nothing beside it, so
 // without this a real-srt test outside package wall never saw a bundle
 // (found 2026-11-30: run's TestCopyWallRealSrt said srt was not installed).
@@ -18,16 +19,19 @@ import (
 	"testing"
 )
 
-// BundleEnv names a tools bundle tools/pack-tools.sh built. Unset, a test
-// runs as before, with srt and node from PATH.
+// BundleEnv names the folder of tools bundles tools/pack-tools.sh built for
+// this platform, build/tools/<os>_<arch>/agentbus-tools, which holds the
+// bundle in a folder named by its number. Unset, a test runs as before, with
+// srt and node from PATH.
 const BundleEnv = "AGENTBUS_TOOLS_BUNDLE"
 
-// childEnv is set in the program Beside starts: the bundle's path beside it.
+// childEnv is set in the program Beside starts: the path beside it of the
+// folder of bundles.
 const childEnv = "AGENTBUS_WALLTEST_BUNDLE_BESIDE"
 
 // Beside says whether to run the test's body in this process. With
 // BundleEnv unset, or in the program Beside started, it is true. Otherwise
-// it copies this test binary to <temp>/bin and the bundle to
+// it copies this test binary to <temp>/bin and the folder of bundles to
 // <temp>/libexec/agentbus-tools, runs only this test there with no folder
 // on PATH that holds srt or node, reports what it said (a skip as a skip),
 // and is false.
@@ -76,9 +80,18 @@ func Beside(t *testing.T) bool {
 	return false
 }
 
-// Root is the bundle beside this program when Beside started it, else "".
-// A test checks that its wall is from there.
+// Root is the folder of bundles beside this program when Beside started it,
+// else "". A test checks that its wall's bundle is in there.
 func Root() string { return os.Getenv(childEnv) }
+
+// From says a wall's bundle root is as this test runs: "" with no bundle
+// beside it, else a bundle in Root.
+func From(root string) bool {
+	if Root() == "" {
+		return root == ""
+	}
+	return root != "" && filepath.Dir(root) == Root()
+}
 
 // withoutTools is env with each PATH folder that holds srt or node left out.
 func withoutTools(env []string) []string {

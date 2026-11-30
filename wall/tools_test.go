@@ -7,28 +7,38 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-// fakeBundle makes a tools bundle at a new root, with the wall's node and
-// srt's library and CLI in it, puts it where the wall looks beside the
-// binary, and locks this platform to it, until the test ends.
+// fakeBundle makes a tools bundle at a new root, with the wall's node,
+// srt's library and CLI, git and Linux's tools in it, puts it where the wall
+// looks beside the binary, and locks this platform to it, until the test
+// ends.
 func fakeBundle(t *testing.T) string {
 	t.Helper()
-	root := filepath.Join(realTemp(t), BundleDir)
+	root := filepath.Join(realTemp(t), BundleDir, Dir())
 	for f, mode := range map[string]os.FileMode{
 		bundleNode:                           0o755,
 		filepath.Join(bundleSrt, "index.js"): 0o644,
 		filepath.Join(bundleSrt, "cli.js"):   0o644,
 		filepath.Join("node", "LICENSE"):     0o644,
 		filepath.Join("srt", "package.json"): 0o644,
+		filepath.Join(bundleGit, "git"):      0o755,
+		bundleBwrap:                          0o755,
+		bundleSocat:                          0o755,
+		bundleRg:                             0o755,
 	} {
 		p := filepath.Join(root, f)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(f), mode); err != nil {
+		body := []byte(f)
+		if f == filepath.Join(bundleGit, "git") {
+			body = []byte(fakeGit)
+		}
+		if err := os.WriteFile(p, body, mode); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -36,13 +46,17 @@ func fakeBundle(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	was, wasBeside, wasTools := lock, beside, linuxTools
+	was, wasBeside, wasTools, wasLoads := lock, beside, linuxTools, loads
 	lock = Lock{Bundle: was.Bundle, Node: was.Node, Srt: was.Srt, Sums: map[string]string{Platform(): sum}}
 	beside = func() string { return root }
 	linuxTools = false
-	t.Cleanup(func() { lock, beside, linuxTools = was, wasBeside, wasTools })
+	loads = func(string) bool { return true }
+	t.Cleanup(func() { lock, beside, linuxTools, loads = was, wasBeside, wasTools, wasLoads })
 	return root
 }
+
+// fakeGit is the fake bundle's git: it runs, and says it is a git.
+const fakeGit = "#!/bin/sh\necho git version 0.0.0\n"
 
 // lookNothing finds nothing, as a PATH with neither srt nor node on it.
 func lookNothing(string) (string, error) { return "", exec.ErrNotFound }
@@ -62,9 +76,9 @@ func TestFindUsesTheBundleWithNothingOnPath(t *testing.T) {
 	}
 }
 
-// With a bundle there, PATH is not asked for srt or node, even where it has
-// both: the wall runs the tools it was tested with. On Linux srt's own tools
-// (bwrap, socat, ripgrep) are still found through look.
+// With a bundle there, PATH is not asked for srt, node or, on Linux, srt's
+// own tools (bwrap, socat, ripgrep), even where it has them all: the wall
+// runs the tools it was tested with, by their paths in the bundle.
 func TestFindAsksNoPathForSrtOrNodeWithABundle(t *testing.T) {
 	root := fakeBundle(t)
 	pathDir := realTemp(t)
@@ -89,8 +103,99 @@ func TestFindAsksNoPathForSrtOrNodeWithABundle(t *testing.T) {
 	if w, err = Find(look); err != nil || w.Node != filepath.Join(root, bundleNode) {
 		t.Fatalf("Find on Linux: %+v %v", w, err)
 	}
-	if slices.Contains(asked, Engine) || slices.Contains(asked, "node") {
+	want := Tools{Bwrap: filepath.Join(root, "bwrap", "bwrap"), Socat: filepath.Join(root, "socat", "socat"), Rg: filepath.Join(root, "rg", "rg")}
+	if w.Tools == nil || *w.Tools != want {
+		t.Fatalf("Find on Linux: tools %+v, want %+v", w.Tools, want)
+	}
+	if len(asked) != 0 {
 		t.Fatalf("Find on Linux asked PATH for %v", asked)
+	}
+}
+
+// Each build looks for its bundle in the folder of its own bundle number,
+// so an install of a build with another bundle, beside it, never changes or
+// takes away the tools a runner still running this build uses.
+func TestTheBundleIsLookedForUnderItsNumber(t *testing.T) {
+	got := beside()
+	if got == "" {
+		t.Skip("this test binary's path is not known")
+	}
+	want := filepath.Join("libexec", BundleDir, strconv.Itoa(lock.Bundle))
+	if !strings.HasSuffix(got, string(filepath.Separator)+want) {
+		t.Fatalf("beside() = %s, want it to end in %s", got, want)
+	}
+	// Another bundle beside this one is not this build's to check.
+	root := fakeBundle(t)
+	other := filepath.Join(filepath.Dir(root), strconv.Itoa(lock.Bundle+1))
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "anything"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Find(lookNothing); err != nil {
+		t.Fatalf("Find with another bundle beside: %v", err)
+	}
+}
+
+// A bundle git that loads but does not run here (a glibc older than its
+// build needs, a library missing) is not used: the git on PATH is, and that
+// is no error (found in review 2026-11-30, t_dfd9ef239a4ad586).
+func TestGitThatDoesNotRunIsNotUsed(t *testing.T) {
+	root := fakeBundle(t)
+	git := filepath.Join(root, bundleGit, "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\necho 'version GLIBC_2.34 not found' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := Sum(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.Sums[Platform()] = sum
+	if _, _, there, err := Git(); there || err != nil {
+		t.Fatalf("Git: there %v, %v; want the git on PATH", there, err)
+	}
+}
+
+// Where the bundle's programs cannot load (a musl Linux, with no glibc
+// loader), the wall says so in one plain line, and isolation's private git
+// is the one on PATH.
+func TestABundleThatCannotLoadSaysTheCLibrary(t *testing.T) {
+	fakeBundle(t)
+	loads = func(string) bool { return false }
+	if _, err := Find(lookNothing); err == nil || err.Error() != NoLibc {
+		t.Fatalf("Find: %v, want %q", err, NoLibc)
+	}
+	if r := Probe(context.Background(), lookNothing, nil); r.Problem != NoLibc || len(r.Levels) != 0 {
+		t.Fatalf("Probe: %+v, want %q", r, NoLibc)
+	}
+	if _, _, there, err := Git(); there || err != nil {
+		t.Fatalf("Git: there %v, %v; want the git on PATH", there, err)
+	}
+}
+
+// The bundle's git is the program in its exec path, run with that exec path
+// and no templates. No bundle: none, and the git on PATH is used. A bundle
+// that is not the locked one: Mismatch.
+func TestGitIsTheBundles(t *testing.T) {
+	root := fakeBundle(t)
+	program, env, there, err := Git()
+	core := filepath.Join(root, "git", "libexec", "git-core")
+	if err != nil || !there || program != filepath.Join(core, "git") {
+		t.Fatalf("Git: %s %v %v", program, there, err)
+	}
+	if want := []string{"GIT_EXEC_PATH=" + core, "GIT_TEMPLATE_DIR="}; !slices.Equal(env, want) {
+		t.Fatalf("Git env %v, want %v", env, want)
+	}
+	if err := os.WriteFile(filepath.Join(core, "git"), []byte("#!/bin/sh\necho git version 9\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, there, err := Git(); there || err == nil || err.Error() != Mismatch {
+		t.Fatalf("Git of a changed bundle: there %v, %v; want %q", there, err, Mismatch)
+	}
+	beside = func() string { return filepath.Join(realTemp(t), BundleDir, Dir()) }
+	if _, _, there, err := Git(); there || err != nil {
+		t.Fatalf("Git with no bundle: there %v, %v", there, err)
 	}
 }
 
@@ -151,7 +256,7 @@ func TestABundleNotLockedIsRefused(t *testing.T) {
 // No bundle there: srt and node are found on PATH, as before.
 func TestFindWithNoBundleLooksOnPath(t *testing.T) {
 	fakeBundle(t)
-	beside = func() string { return filepath.Join(realTemp(t), BundleDir) }
+	beside = func() string { return filepath.Join(realTemp(t), BundleDir, Dir()) }
 	pathDir := realTemp(t)
 	for _, f := range []string{"srt", "index.js", "node"} {
 		if err := os.WriteFile(filepath.Join(pathDir, f), nil, 0o755); err != nil {
@@ -167,8 +272,9 @@ func TestFindWithNoBundleLooksOnPath(t *testing.T) {
 	}
 }
 
-// No process in the wall writes to the bundle its node and srt are from:
-// what one turn wrote there would run outside the next turn's wall.
+// No process in the wall writes to the bundle its node and srt are from, or
+// to the folder of bundles: what one turn wrote there would run outside the
+// next turn's wall, or under another build's.
 func TestCommandDeniesTheBundle(t *testing.T) {
 	root := fakeBundle(t)
 	w, err := Find(lookNothing)
@@ -193,8 +299,8 @@ func TestCommandDeniesTheBundle(t *testing.T) {
 			DenyWrite []string `json:"denyWrite"`
 		} `json:"filesystem"`
 	}
-	if err := json.Unmarshal(b, &set); err != nil || !slices.Contains(set.Filesystem.DenyWrite, root) {
-		t.Fatalf("denyWrite %v %v, want %s in it", set.Filesystem.DenyWrite, err, root)
+	if err := json.Unmarshal(b, &set); err != nil || !slices.Contains(set.Filesystem.DenyWrite, filepath.Dir(root)) {
+		t.Fatalf("denyWrite %v %v, want %s in it", set.Filesystem.DenyWrite, err, filepath.Dir(root))
 	}
 }
 
@@ -210,7 +316,7 @@ func TestToolsLock(t *testing.T) {
 			t.Errorf("tools.lock has no sum for %s", p)
 		}
 	}
-	if l.Srt != Version || l.Bundle < 1 {
+	if l.Srt != Version || l.Bundle < 1 || l.Git == "" || l.Rg == "" || l.Bwrap == "" || l.Socat == "" || l.Builder == "" {
 		t.Errorf("tools.lock: %+v", l)
 	}
 	for _, bad := range []string{
@@ -218,6 +324,8 @@ func TestToolsLock(t *testing.T) {
 		"bundle 1\nnode 22.0.0\nsrt 0.0.83\ndarwin_arm64 abc",
 		"bundle 1\nnode 22.0.0\nsrt 0.0.83\nnpm 10.0.0",
 		"node 22.0.0\nsrt 0.0.83",
+		"bundle 1\nnode 22.0.0\nsrt 0.0.83\ngit two",
+		"bundle 1\nnode 22.0.0\nsrt 0.0.83\nbuilder alpine:3.22",
 	} {
 		if _, err := ParseLock(bad); err == nil {
 			t.Errorf("ParseLock(%q) passed", bad)

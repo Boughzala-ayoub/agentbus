@@ -97,7 +97,9 @@ const (
 	noRun         = "srt did not run: it needs Node.js " + Node + " or later on PATH; " + install
 	noStartDarwin = "srt could not start a wall on this machine"
 	noStartLinux  = "srt could not start a wall on this machine: it needs bwrap, socat and ripgrep, and user namespaces (install.sh installs them)"
-	Leaky         = "srt ran, but a write outside its wall was not refused"
+	// noStartBundleLinux is noStartLinux with the tools from the bundle.
+	noStartBundleLinux = "srt could not start a wall on this machine: it needs user namespaces (on Ubuntu 24.04, the AppArmor profile install.sh offers)"
+	Leaky              = "srt ran, but a write outside its wall was not refused"
 	// NoCheck and Loose are Linux's: see Probe.
 	NoCheck = "srt started a wall, but AgentBus could not check that it holds: it needs the unshare command on PATH (util-linux)"
 	Loose   = "srt started a wall, but a command inside it could make a user namespace and undo it: it needs bubblewrap 0.8 or later, not setuid"
@@ -136,8 +138,8 @@ var versionShape = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]
 // if that one holds, this runner walls its turns that way (Result.NoSockets);
 // if neither holds, it builds no wall (Loose).
 //
-// With the tools bundle beside the binary (tools.go), srt and node are the
-// bundle's, and nothing is looked for on PATH but Linux's tools.
+// With the tools bundle beside the binary (tools.go), srt, node and Linux's
+// tools are the bundle's, and nothing is looked for on PATH.
 func Probe(ctx context.Context, look func(string) (string, error), env []string) Result {
 	b, there, err := bundled()
 	if err != nil {
@@ -228,7 +230,7 @@ func (w Wall) holds(ctx context.Context, dir string, noSockets bool, env []strin
 	in, outside := filepath.Join(dir, "in"), filepath.Join(dir, "out")
 	for _, d := range []string{in, outside} {
 		if os.MkdirAll(d, 0o700) != nil {
-			return noStart()
+			return w.noStart()
 		}
 	}
 	held, leaked, finished := filepath.Join(in, "held"), filepath.Join(outside, "leaked"), filepath.Join(in, "finished")
@@ -239,7 +241,7 @@ func (w Wall) holds(ctx context.Context, dir string, noSockets bool, env []strin
 	args, _, err := w.Command(filepath.Join(dir, "wall"), Spec{Level: Copy, Dir: in, Deny: []string{outside}, NoSockets: noSockets},
 		[]string{"/bin/sh", "-c", probeScript, "sh", held, leaked, tried, made, finished})
 	if err != nil {
-		return noStart()
+		return w.noStart()
 	}
 	_, ended := run(ctx, args, in, env)
 	there := func(p string) bool {
@@ -247,14 +249,14 @@ func (w Wall) holds(ctx context.Context, dir string, noSockets bool, env []strin
 		return !errors.Is(err, os.ErrNotExist)
 	}
 	if _, err := os.Stat(held); err != nil {
-		return noStart()
+		return w.noStart()
 	}
 	if there(leaked) {
 		return Leaky
 	}
 	// The whole check ran, to its own end.
 	if _, err := os.Stat(finished); err != nil || !ended {
-		return noStart()
+		return w.noStart()
 	}
 	if namespaces {
 		if _, err := os.Stat(tried); err != nil {
@@ -359,27 +361,29 @@ type Wall struct {
 	// Tools are srt's own programs on Linux (linuxTools), nil elsewhere.
 	Tools *Tools
 	// Root is the tools bundle the wall's node and srt are from, "" when
-	// they are from PATH. No process in the wall writes to it (Command):
-	// what one turn wrote there would run outside the next turn's wall.
+	// they are from PATH. No process in the wall writes to it, or to the
+	// folder of bundles it is in (Command): what one turn wrote there would
+	// run outside the next turn's wall, or under another build's.
 	Root string
 	// cli is the bundle's srt CLI, which the probe asks its version.
 	cli string
 }
 
 // Find finds the wall's parts: from the tools bundle beside the binary when
-// one is there (FromBundle; one that is not the locked bundle is Mismatch,
-// and PATH is not tried), else through look: srt (a link into its package,
-// as install.sh and npm make it), its library beside its CLI, and node.
-// srt's own tools on Linux are found through look either way.
+// one is there (FromBundle, srt's own tools on Linux too; one that is not
+// the locked bundle is Mismatch, and PATH is not tried), else through look:
+// srt (a link into its package, as install.sh and npm make it), its library
+// beside its CLI, node, and on Linux srt's own tools.
 func Find(look func(string) (string, error)) (Wall, error) {
 	w, there, err := bundled()
 	if err != nil {
 		return Wall{}, err
 	}
-	if !there {
-		if w, err = onPath(look); err != nil {
-			return Wall{}, err
-		}
+	if there {
+		return w, nil
+	}
+	if w, err = onPath(look); err != nil {
+		return Wall{}, err
 	}
 	if linuxTools {
 		t, err := findTools(look)
@@ -682,7 +686,7 @@ func (s Spec) Settings() (map[string]any, error) {
 // Command writes the launcher and s's settings into dir, a new folder of
 // the turn's own outside its copy, and answers the command line that runs
 // argv in the wall (through the starter, this program run with StartArg), and the SHA-256 of the settings in hex. The wall denies
-// writes to dir, and to the tools bundle its node and srt are from (Root). Start the command in s.Dir. The caller removes dir when the
+// writes to dir, and to the folder of the tools bundle its node and srt are from (Root). Start the command in s.Dir. The caller removes dir when the
 // command has ended.
 func (w Wall) Command(dir string, s Spec, argv []string) ([]string, string, error) {
 	if !Builds(s.Level) {
@@ -700,7 +704,8 @@ func (w Wall) Command(dir string, s Spec, argv []string) ([]string, string, erro
 	}
 	s.Deny = append(append([]string{}, s.Deny...), dir)
 	if w.Root != "" {
-		s.Deny = append(s.Deny, w.Root)
+		// The folder of bundles, whole: this build's and any other's.
+		s.Deny = append(s.Deny, filepath.Dir(w.Root))
 	}
 	s.Tools = w.Tools
 	set, err := s.Settings()
@@ -736,6 +741,15 @@ func noStart() string {
 		return noStartLinux
 	}
 	return noStartDarwin
+}
+
+// noStart is the wall's own line: with its tools from the bundle, a Linux
+// wall that does not start lacks only user namespaces, never a tool.
+func (w Wall) noStart() string {
+	if runtime.GOOS == "linux" && w.Root != "" {
+		return noStartBundleLinux
+	}
+	return noStart()
 }
 
 // limited keeps the first n bytes written to it.

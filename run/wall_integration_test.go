@@ -318,8 +318,8 @@ func TestCopyWallRealSrt(t *testing.T) {
 		if err != nil {
 			return nil, "", err
 		}
-		if found.Root != walltest.Root() {
-			t.Errorf("the wall is from %q, want %q", found.Root, walltest.Root())
+		if !walltest.From(found.Root) {
+			t.Errorf("the wall is from %q, want a bundle in %q", found.Root, walltest.Root())
 		}
 		return found.Command(w.Dir, wall.Spec{Level: w.Level, Dir: w.Folder, Keep: w.Keep, Deny: w.Deny, Own: w.Own, Hide: w.Hide}, argv)
 	})

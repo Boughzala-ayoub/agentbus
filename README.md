@@ -179,9 +179,13 @@ refused at its start.
   written, so Copy does not protect your machine. Package and build caches go to the session's own
   folder by default, and closing the session removes them. Reads stay open. The network, Docker
   and ssh-agent work as normal. Copy has no permission rules, so nothing waits for you. A runner
-  needs srt for Copy. The release tarball and Homebrew bring srt and the Node.js it runs on, pinned,
-  in `libexec/agentbus-tools` beside `agentbus`, so you install neither. A source build or
-  `go install` still needs srt on PATH, on Node.js 22.12 or later, until it fetches them itself.
+  needs srt for Copy. The release tarball and Homebrew bring AgentBus's own tools, pinned, in
+  `libexec/agentbus-tools` beside `agentbus`: srt and the Node.js it runs on, the git a copy keeps
+  its checkpoints with, and on Linux bwrap, socat and ripgrep. You install none of them. On Linux
+  they need glibc; on musl (Alpine) Copy is refused. The shipped git needs glibc 2.34 or later;
+  on an older system (Debian 11, Ubuntu 20.04, RHEL 8) the runner uses the git on PATH. A source build or `go install` still needs
+  srt on PATH, on Node.js 22.12 or later (and on Linux bwrap, socat and ripgrep), until it fetches
+  the tools itself.
   Several sessions can work on the same code without stepping on each other.
 - **Sandbox.** Copy, with your permission rules on. It runs in the same srt wall as Copy, so it
   writes, reads and reaches the network as Copy does. Allow, Ask and Forbid in Settings decide every

@@ -27,14 +27,16 @@
 #
 # To take it away: sudo apparmor_parser -R /etc/apparmor.d/agentbus && sudo rm /etc/apparmor.d/agentbus
 #
-# The wall around a turn's processes is srt (sandbox-runtime). It runs on its
-# own Node.js: both come in the release tarball, pinned, and go beside the
-# binary as <install dir>/../libexec/agentbus-tools, where agentbus looks for
-# them. Nothing needs Node.js on the machine. On Linux the wall also needs
-# bwrap, socat and ripgrep: as root install.sh installs them; otherwise it
-# prints the command. A missing piece never stops the install: the runner
-# probes the wall and reports what is missing. AGENTBUS_WALL=no skips that
-# Linux step.
+# AgentBus brings its own tools: the wall around a turn's processes (srt and
+# the Node.js it runs on, and on Linux bwrap, socat and ripgrep) and the git
+# its copies keep their checkpoints with. They come in the release tarball,
+# pinned, and go beside the binary as
+# <install dir>/../libexec/agentbus-tools/<bundle>, where agentbus looks for
+# them. Nothing needs to be installed on the machine. A release without them
+# (an older AGENTBUS_VERSION) needs bwrap, socat and ripgrep on Linux: as root
+# install.sh installs them; otherwise it prints the command. A missing piece
+# never stops the install: the runner probes the wall and reports what is
+# missing. AGENTBUS_WALL=no skips that Linux step.
 #
 set -eu
 
@@ -144,14 +146,19 @@ linux_wall_tools() {
   fi
 }
 
-# install_tools puts the wall's tools bundle (Node.js and srt, pinned) from
-# the unpacked release in $tmp beside the binary's folder $1, as
-# $1/../libexec/agentbus-tools, where agentbus looks for it. It is copied in
-# under another name and then renamed, so a stopped install leaves the old
-# bundle whole. It says what failed and returns, never fails.
+# install_tools puts AgentBus's tools bundle (pinned) from the unpacked
+# release in $tmp beside the binary's folder $1, as
+# $1/../libexec/agentbus-tools/<bundle>, where agentbus looks for it. Each
+# bundle has a folder of its own, by its number, and no other bundle's folder
+# is touched: an agentbus still running keeps its own tools under its turns.
+# A bundle already there and the same is left as it is; one that differs is
+# copied in under another name and then renamed, so a stopped install leaves
+# the old bundle whole. It sets tools_installed, says what failed and
+# returns, never fails.
+tools_installed=
 install_tools() {
   if [ ! -d "$tmp/libexec/agentbus-tools" ]; then
-    say "agentbus $version carries no tools bundle; its wall looks for srt and Node.js on PATH."
+    say "agentbus $version carries no tools bundle; its wall looks for its tools on PATH."
     return 0
   fi
   # Absolute and links resolved, as agentbus finds its own folder.
@@ -161,18 +168,43 @@ install_tools() {
     say "Cannot write to $libexec; the wall's tools are not installed."
     return 0
   fi
-  rm -rf "$libexec/.agentbus-tools.new" "$libexec/.agentbus-tools.old"
-  if ! cp -R "$tmp/libexec/agentbus-tools" "$libexec/.agentbus-tools.new"; then
-    rm -rf "$libexec/.agentbus-tools.new"
-    say "Could not copy the wall's tools into $libexec; they are not installed."
+  tools="$libexec/agentbus-tools"
+  if ! mkdir -p "$tools" 2>/dev/null || [ ! -w "$tools" ]; then
+    say "Cannot write to $tools; the wall's tools are not installed."
     return 0
   fi
-  if [ -e "$libexec/agentbus-tools" ]; then
-    mv "$libexec/agentbus-tools" "$libexec/.agentbus-tools.old"
-  fi
-  mv "$libexec/.agentbus-tools.new" "$libexec/agentbus-tools"
-  rm -rf "$libexec/.agentbus-tools.old"
-  say "Installed the wall's tools (Node.js and srt) in $libexec/agentbus-tools"
+  for b in "$tmp/libexec/agentbus-tools"/*; do
+    [ -d "$b" ] || continue
+    n=$(basename "$b")
+    dest="$tools/$n"
+    if [ -d "$dest" ] && diff -r "$b" "$dest" >/dev/null 2>&1; then
+      tools_installed=yes
+      continue
+    fi
+    rm -rf "$tools/.$n.new" "$tools/.$n.old"
+    if ! cp -R "$b" "$tools/.$n.new"; then
+      rm -rf "$tools/.$n.new"
+      say "Could not copy AgentBus's tools into $tools; they are not installed."
+      return 0
+    fi
+    if [ -e "$dest" ]; then
+      mv "$dest" "$tools/.$n.old"
+    fi
+    mv "$tools/.$n.new" "$dest"
+    rm -rf "$tools/.$n.old"
+    tools_installed=yes
+  done
+  [ -n "${tools_installed:-}" ] && say "Installed AgentBus's tools in $tools"
+  return 0
+}
+
+# glibc says this Linux has the C library the tools are built for: glibc's
+# dynamic loader is there. A musl system (Alpine) has none.
+glibc() {
+  case $arch in
+    amd64) [ -e /lib64/ld-linux-x86-64.so.2 ] ;;
+    arm64) [ -e /lib/ld-linux-aarch64.so.1 ] ;;
+  esac
 }
 
 # apparmor_profile prints the profile for the binary at $1: the profile in
@@ -326,7 +358,11 @@ if [ "$os" = linux ] && needs_apparmor; then
   fi
   [ -z "$profiled" ] || other_binaries "$profiled"
 fi
-if [ "${AGENTBUS_WALL:-yes}" != no ]; then
+if [ "$os" = linux ] && ! glibc; then
+  say ""
+  say "This system's C library is not supported: AgentBus's tools need glibc (musl, as on Alpine, is not supported)."
+  say "agentbus runs, but Copy turns are refused here."
+elif [ "${AGENTBUS_WALL:-yes}" != no ] && [ -z "${tools_installed:-}" ]; then
   [ "$os" != linux ] || { say ""; linux_wall_tools; }
 fi
 case ":$PATH:" in

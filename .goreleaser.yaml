@@ -9,8 +9,9 @@ before:
     # cockpit tag of the same name, so cockpit and control always match.
     # Tag the cockpit first. COCKPIT_REPO may name a local checkout.
     - sh tools/pack-cockpit.sh {{ .Tag }}
-    # The wall's tools bundle per platform (Node.js and srt, pinned by
-    # wall/tools.lock), checked against the lock agentbus is built with.
+    # AgentBus's tools bundle per platform (Node.js and srt, git, and on
+    # Linux bwrap, socat and ripgrep, pinned by wall/tools.lock), checked
+    # against the lock agentbus is built with. The Linux bundles need docker.
     - sh tools/pack-tools.sh
 
 builds:
@@ -48,9 +49,11 @@ archives:
       # The AppArmor profile Ubuntu 24.04 needs for the session wall and
       # [network] contain; install.sh writes the same rules.
       - packaging/apparmor/agentbus
-      # The wall's tools bundle for this platform, beside the binary as
-      # agentbus looks for it (../libexec/agentbus-tools; wall/tools.go).
-      - src: "build/tools/{{ .Os }}_{{ .Arch }}/agentbus-tools/**/*"
+      # The tools bundle for this platform, beside the binary as agentbus
+      # looks for it (../libexec/agentbus-tools/<bundle>; wall/tools.go).
+      # goreleaser takes the files' longest common folder off their paths:
+      # the README beside the bundle keeps the bundle's number in them.
+      - src: "build/tools/{{ .Os }}_{{ .Arch }}/agentbus-tools/**"
         dst: libexec/agentbus-tools
 
 checksum:
@@ -74,7 +77,8 @@ brews:
     description: Cross-vendor middleware framework for coding agents
     license: FSL-1.1-ALv2
     # The tools bundle goes in the keg's libexec, beside bin, where the
-    # binary looks for it (../libexec/agentbus-tools from the Cellar's bin).
+    # binary looks for it (../libexec/agentbus-tools/<bundle> from the
+    # Cellar's bin).
     install: |
       bin.install "agentbus"
       libexec.install "libexec/agentbus-tools"

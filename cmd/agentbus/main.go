@@ -61,6 +61,7 @@ import (
 	"github.com/staysup/agentbus/gateway"
 	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/ids"
+	"github.com/staysup/agentbus/isolation"
 	"github.com/staysup/agentbus/jobs"
 	"github.com/staysup/agentbus/logfile"
 	"github.com/staysup/agentbus/models"
@@ -1374,6 +1375,7 @@ func (s *service) startRunner(c config, self, enrollToken string, svcLog *logfil
 		return err
 	}
 	workdir, oldWorkdirs := copyDirs(c.home)
+	useOwnGit(c.logf, svcLog.Printf)
 	var saidSocketsClosed atomic.Bool
 	cfg := runner.Config{Queue: self, EnrollToken: enrollToken, Name: name, Capacity: capacity,
 		Version: build(debug.ReadBuildInfo()).Version,
@@ -1600,6 +1602,23 @@ func (c config) cloudCodeOr() *url.URL {
 		return c.cloudCode
 	}
 	return mustParse(cloudCode)
+}
+
+// useOwnGit has isolation's private repo run the git of the tools bundle
+// beside agentbus, before the runner opens a copy. With no bundle there, or
+// one whose git does not run on this system (wall.Git runs it once), it runs
+// the git on PATH, as before. A bundle that is not the locked one is said once: the wall refuses
+// every Copy turn with the same line, so no copy runs on it.
+func useOwnGit(say func(string, ...any), logf func(string, ...any)) {
+	program, env, there, err := wall.Git()
+	switch {
+	case err != nil:
+		say("%s", err.Error())
+		logf("runner.tools git=refused")
+	case there:
+		isolation.UsePrivateGit(program, env)
+		logf("runner.tools git=bundle")
+	}
 }
 
 // probeWall and findWall are the wall's probe and finder. This package's
