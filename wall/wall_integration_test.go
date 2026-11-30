@@ -384,10 +384,10 @@ func TestRealSrtOutputArrivesWhole(t *testing.T) {
 	}
 }
 
-// Through the real wall, a command reads nothing of AgentBus's own folders
-// but its own and the API client's: the owner's token and the stored
-// sign-ins are refused, the client is read (found 2026-11-30: a Copy turn
-// read the owner's token).
+// Through the real wall, a command reads nothing of AgentBus's data folder:
+// the owner's token, the stored sign-ins, and a sign-in page made there after
+// the wall was built (open.html, after a restart of up), are refused, while
+// the API client beside the copies is read (found 2026-11-30, and in review).
 func TestRealSrtHidesTheDataFolder(t *testing.T) {
 	w, here := realWall(t)
 	if !here {
@@ -395,22 +395,28 @@ func TestRealSrtHidesTheDataFolder(t *testing.T) {
 	}
 	root := realTemp(t)
 	data, copies := filepath.Join(root, "agentbus"), filepath.Join(root, "agentbus-copies")
-	copyDir := filepath.Join(copies, "ws_a")
-	for _, d := range []string{filepath.Join(data, "bin"), filepath.Join(data, "subscriptions"), copyDir} {
+	copyDir, bin := filepath.Join(copies, "ws_a"), filepath.Join(copies, ".bin")
+	for _, d := range []string{filepath.Join(data, "subscriptions"), bin, copyDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for f, body := range map[string]string{"token": "owner-token", "subscriptions/claude.json": "sign-in", "bin/agentbus-api": "client"} {
-		if err := os.WriteFile(filepath.Join(data, f), []byte(body), 0o600); err != nil {
+	for f, body := range map[string]string{"agentbus/token": "owner-token", "agentbus/subscriptions/claude.json": "sign-in",
+		"agentbus-copies/.bin/agentbus-api": "client"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	script := `cat ` + data + `/token > token 2>/dev/null; cat ` + data + `/subscriptions/claude.json > signin 2>/dev/null; ` +
-		`cat ` + data + `/bin/agentbus-api > client; echo done > done`
-	args, _, err := w.Command(filepath.Join(root, "wall"), Spec{Level: Copy, Dir: copyDir, Own: []string{data, copies},
-		Read: []string{filepath.Join(data, "bin")}}, []string{"/bin/sh", "-c", script})
+	script := `for f in token subscriptions/claude.json open.html; do cat ` + data + `/$f; done > secrets 2>/dev/null; ` +
+		`cat ` + bin + `/agentbus-api > client; echo done > done`
+	// The wall's own files in the data folder, as a runner makes them.
+	args, _, err := w.Command(filepath.Join(data, "w1"), Spec{Level: Copy, Dir: copyDir, Own: []string{copies}, Data: data,
+		Read: []string{bin}}, []string{"/bin/sh", "-c", script})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Made after the wall's settings, as up writes it when it starts again.
+	if err := os.WriteFile(filepath.Join(data, "open.html"), []byte("sign-in-code"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(args[0], args[1:]...)
@@ -421,10 +427,8 @@ func TestRealSrtHidesTheDataFolder(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(copyDir, "done")); err != nil || string(b) != "done\n" {
 		t.Fatalf("the command did not run to its end: %v", err)
 	}
-	for _, f := range []string{"token", "signin"} {
-		if b, _ := os.ReadFile(filepath.Join(copyDir, f)); len(b) != 0 {
-			t.Errorf("the command in the wall read %s: %q", f, b)
-		}
+	if b, _ := os.ReadFile(filepath.Join(copyDir, "secrets")); len(b) != 0 {
+		t.Errorf("the command in the wall read the data folder: %q", b)
 	}
 	if b, _ := os.ReadFile(filepath.Join(copyDir, "client")); string(b) != "client" {
 		t.Errorf("the API client could not be read in the wall: %q", b)

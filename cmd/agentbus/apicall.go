@@ -9,8 +9,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,21 +46,24 @@ func self() string {
 	return p
 }
 
-// apiLink makes <home>/bin/agentbus-api a link to self, replacing an older
-// one in one rename, and answers the folder for run.Config.APIDir. "" when
-// self is "" or the link cannot be made: turns are then told to use curl.
-func apiLink(home, self string, l interface{ Printf(string, ...any) }) string {
+// apiLink makes <dir>/agentbus-api a link to self, replacing an older one in
+// one rename, and answers dir for run.Config.APIDir. "" when self is "" or
+// the link cannot be made: turns are then told to use curl.
+func apiLink(dir, self string, l interface{ Printf(string, ...any) }) string {
 	if self == "" {
 		return ""
 	}
-	dir := filepath.Join(home, "bin")
-	link := filepath.Join(dir, engine.APIClient)
-	tmp := link + ".new"
-	_ = os.Remove(tmp)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil || clearNotDir(dir) != nil {
 		l.Printf("api_client.link_failed step=mkdir")
 		return ""
 	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		l.Printf("api_client.link_failed step=mkdir")
+		return ""
+	}
+	link := filepath.Join(dir, engine.APIClient)
+	tmp := link + ".new"
+	_ = os.Remove(tmp)
 	if err := os.Symlink(self, tmp); err != nil {
 		l.Printf("api_client.link_failed step=symlink")
 		return ""

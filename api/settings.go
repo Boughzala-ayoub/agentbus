@@ -96,7 +96,7 @@ var settingsRoutes = []route{
 		doc: "The settings database's state: the settings version, when the settings last changed, " +
 			"and what the one-time import of the settings files read.\n\n" +
 			"Control keeps the settings in settings.db in its data folder, reached only through this API. The defaults are in the code; " +
-			"the database holds only what the person changed. On its first start, a 0.5 control copies its data folder beside it " +
+			"the database holds only what the person changed. On its first start, a 0.5 control copies its data folder into it " +
 			"(its name with the date and before-settings-db), then imports permissions.toml, instructions.md and agents.json once. " +
 			"It never reads those files again. When a build changes a default, its first start usually writes the old value into the person's policy, " +
 			"unless they set that key, so nothing changes for them; to take the new default, change that key. " +

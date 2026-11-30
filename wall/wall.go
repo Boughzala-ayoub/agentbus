@@ -461,10 +461,15 @@ type Spec struct {
 	// the person's own folders, and names in Own that need not exist yet. A
 	// Dir or Keep inside one stays denied: its writes are refused.
 	Deny []string
-	// Own are AgentBus's own folders (its data folder): denied but for the
-	// way to Dir and the folders of Keep in them (Denied), and hidden but for
-	// the way to those and to the folders of Read (Hidden).
+	// Own are AgentBus's own folders a turn works in (the copies folder):
+	// denied but for the way to Dir and the folders of Keep in them (Denied),
+	// and hidden but for the way to those and to the folders of Read (Hidden).
 	Own []string
+	// Data is AgentBus's data folder: denied and hidden whole, never carved,
+	// so what is made in it later is hidden too (found 2026-11-30: the owner
+	// token and open.html's sign-in code were readable). No Dir, Keep or Read
+	// may be in it.
+	Data string
 	// Read are folders in Own the turn reads but never writes: the folder of
 	// AgentBus's API client on its PATH.
 	Read []string
@@ -487,6 +492,10 @@ var errFiles = errors.New("wall: the wall's own files could not be written")
 // errWay is why a wall is not built: a folder of AgentBus's own on the way to
 // a folder the turn writes could not be read, or is a link. Fixed wording.
 var errWay = errors.New("wall: a folder on the way to the turn's own folders could not be checked")
+
+// ErrInData is why a wall is not built: a folder the turn uses is in
+// AgentBus's data folder, which the wall hides whole. Fixed wording.
+var ErrInData = errors.New("wall: a folder the turn uses is in AgentBus's data folder, which the wall hides whole")
 
 // Denied is what the wall refuses writes to: each of Deny, whole, and each
 // folder of Own denied around the way to Dir and the folders of Keep in it.
@@ -514,6 +523,12 @@ func (s Spec) Denied() ([]string, error) {
 	for _, d := range s.Deny {
 		add(resolved(d))
 	}
+	if err := s.outsideData(); err != nil {
+		return nil, err
+	}
+	if s.Data != "" {
+		add(resolved(s.Data))
+	}
 	carved, err := s.carveOwn(append([]string{s.Dir}, s.Keep...))
 	if err != nil {
 		return nil, err
@@ -524,10 +539,9 @@ func (s Spec) Denied() ([]string, error) {
 	return out, nil
 }
 
-// Hidden is what no process in the wall reads: each of Hide, and each folder
-// of Own carved around Dir, Keep and Read as Denied carves it. Own holds the
-// owner token and sign-ins (found 2026-11-30: readable from a Copy turn). A
-// new entry made later on the way is readable, the same limit as for writes.
+// Hidden is what no process in the wall reads: each of Hide, Data whole, and
+// each folder of Own carved around Dir, Keep and Read as Denied carves it. In
+// Own, a new entry made later on the way is readable, as it is writable.
 func (s Spec) Hidden() ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
@@ -540,6 +554,12 @@ func (s Spec) Hidden() ([]string, error) {
 	for _, h := range s.Hide {
 		add(resolved(h))
 	}
+	if err := s.outsideData(); err != nil {
+		return nil, err
+	}
+	if s.Data != "" {
+		add(resolved(s.Data))
+	}
 	carved, err := s.carveOwn(append(append([]string{s.Dir}, s.Keep...), s.Read...))
 	if err != nil {
 		return nil, err
@@ -548,6 +568,21 @@ func (s Spec) Hidden() ([]string, error) {
 		add(p)
 	}
 	return out, nil
+}
+
+// outsideData is ErrInData when Dir, a folder of Keep or of Read is Data or
+// in it, by the path given or its real one.
+func (s Spec) outsideData() error {
+	if s.Data == "" {
+		return nil
+	}
+	data := []string{abs(s.Data), resolved(s.Data)}
+	for _, k := range append(append([]string{s.Dir}, s.Keep...), s.Read...) {
+		if under(abs(k), data) || under(resolved(k), data) {
+			return ErrInData
+		}
+	}
+	return nil
 }
 
 // carveOwn is each folder of Own carved around the way to the folders of
@@ -762,7 +797,7 @@ func (w Wall) Command(dir string, s Spec, argv []string) ([]string, string, erro
 		return nil, "", errFiles
 	}
 	// The one check of the result, on the bytes srt is handed (Check).
-	if err := Check(b, s.Deny, s.Own, append([]string{s.Dir}, s.Keep...), s.Read); err != nil {
+	if err := Check(b, s.Deny, s.Own, s.Data, append([]string{s.Dir}, s.Keep...), s.Read); err != nil {
 		return nil, "", err
 	}
 	// And of the two shapes, the one this wall was asked for: a runner whose

@@ -81,23 +81,41 @@ func TestAPICall(t *testing.T) {
 	}
 }
 
-// apiLink makes <home>/bin/agentbus-api point at the program, and a later
-// start replaces it.
+// apiLink makes agentbus-api in the copies folder point at the program, and
+// a later start replaces it. It is beside the copies, never in the data
+// folder, which a Copy turn's wall hides whole.
 func TestAPILink(t *testing.T) {
 	home := t.TempDir()
 	quiet := log.New(io.Discard, "", 0)
-	dir := apiLink(home, "/opt/one/agentbus", quiet)
-	if dir != filepath.Join(home, "bin") {
+	dir := apiLink(apiDirOf(home), "/opt/one/agentbus", quiet)
+	if dir != filepath.Join(home+copiesSuffix, ".bin") {
 		t.Fatalf("dir %q", dir)
 	}
 	if got, err := os.Readlink(filepath.Join(dir, "agentbus-api")); err != nil || got != "/opt/one/agentbus" {
 		t.Fatalf("link: %q %v", got, err)
 	}
-	apiLink(home, "/opt/two/agentbus", quiet)
+	apiLink(dir, "/opt/two/agentbus", quiet)
 	if got, _ := os.Readlink(filepath.Join(dir, "agentbus-api")); got != "/opt/two/agentbus" {
 		t.Fatalf("replaced link: %q", got)
 	}
-	if apiLink(home, "", quiet) != "" {
+	if apiLink(dir, "", quiet) != "" {
 		t.Error("no program, yet a folder")
+	}
+	// A link in the folder's place is replaced, never written through.
+	theirs := t.TempDir()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(theirs, dir); err != nil {
+		t.Fatal(err)
+	}
+	if apiLink(dir, "/opt/one/agentbus", quiet) != dir {
+		t.Fatal("no folder")
+	}
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		t.Fatalf("the link was not replaced by a folder: %v", err)
+	}
+	if entries, _ := os.ReadDir(theirs); len(entries) != 0 {
+		t.Fatalf("the client was linked through the link: %v", entries)
 	}
 }

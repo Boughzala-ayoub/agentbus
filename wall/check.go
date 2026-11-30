@@ -24,7 +24,7 @@ var ErrUnprotected = errors.New("wall: under its settings a protected folder cou
 //     deny covers each, whole. Never carved: a folder the turn writes inside
 //     one does not open it.
 //
-//   - ours, AgentBus's own folders (the data folder, the copies folder):
+//   - ours, AgentBus's own folders a turn works in (the copies folder):
 //     a deny covers it, or a folder the turn writes (turn) lies strictly
 //     inside it, and then everything in it on disk but the turn's own
 //     folders is not writable, the same way, down the tree. A new entry made
@@ -46,9 +46,12 @@ var ErrUnprotected = errors.New("wall: under its settings a protected folder cou
 //   - Reads the same way, around the turn's folders and read (found
 //     2026-11-30: the owner's token was readable from a Copy turn).
 //
+//   - data, AgentBus's data folder, is denied and hidden whole, so what is
+//     made in it later is covered too (found in review 2026-11-30).
+//
 // turn are the turn's copy, first, and the folders it keeps; read are the
 // folders in ours it reads but never writes (Spec.Read).
-func Check(settings []byte, whole, ours, turn, read []string) error {
+func Check(settings []byte, whole, ours []string, data string, turn, read []string) error {
 	// The settings are the exact shape the builder makes, and nothing else
 	// (exact): allowWrite is "/", so denyWrite alone tells what is writable,
 	// and allowRead is empty, so denyRead alone tells what is readable.
@@ -57,6 +60,9 @@ func Check(settings []byte, whole, ours, turn, read []string) error {
 		return err
 	}
 	outside := append([]string{}, ours...)
+	if data != "" {
+		outside = append(outside, data)
+	}
 	if len(turn) > 0 {
 		outside = append(outside, turn[0])
 	}
@@ -74,8 +80,18 @@ func Check(settings []byte, whole, ours, turn, read []string) error {
 		}
 	}
 	writable := func(p string) bool { return !under(p, denied) }
+	readable := func(p string) bool { return !under(p, hidden) }
 	for _, p := range whole {
 		if writable(resolved(p)) {
+			return ErrUnprotected
+		}
+	}
+	if data != "" {
+		rd := resolved(data)
+		if err := plain(rd); err != nil {
+			return err
+		}
+		if writable(rd) || readable(rd) {
 			return ErrUnprotected
 		}
 	}
@@ -90,7 +106,6 @@ func Check(settings []byte, whole, ours, turn, read []string) error {
 	if err := closed(ours, writable, ownReal); err != nil {
 		return err
 	}
-	readable := func(p string) bool { return !under(p, hidden) }
 	return closed(ours, readable, append(ownReal, readReal...))
 }
 

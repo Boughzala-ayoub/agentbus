@@ -285,7 +285,8 @@ with `agentbus runner -capacity N`.
 - **Copy does not hide your secrets.** Reads across your disk stay open, so `~/.aws`, `~/.ssh` and
   git credentials work as in your terminal, and a `.env` in a folder you read is visible. Only the
   agents' own login files and AgentBus's data folder are hidden, so Connect's sign-in is used and
-  an agent cannot act as you with AgentBus's own token. Sandbox reads what Copy reads.
+  nothing in the wall reads AgentBus's own token. Docker runs outside the wall, so a container can
+  read it, as it can write your folder. Sandbox reads what Copy reads.
 - **Copy can write outside the copy.** The wall keeps your project folders and AgentBus's data
   folder from being written, and srt keeps `.git/hooks`, `.git/config` and shell rc files in the
   copy from being written. Your home, your cache folders and `/tmp` can be written, and a program
@@ -293,16 +294,15 @@ with `agentbus runner -capacity N`.
   then build every later wall. The ones in `libexec/agentbus-tools` cannot be written from inside
   the wall. Sandbox's wall is the same as Copy's. A command an agent hands to AgentBus (`run_command`) runs in a copy
   made from the session's, inside the same kind of wall.
-- **Some turns can still add files to the data folder.** New copies go to a folder beside it
-  (`~/.local/share/agentbus-copies`), so the wall refuses every write to the data folder. Two kinds
-  of turn still write inside it: one in a copy opened before 0.6.9, which stays where it is until it
-  is closed, and one in a session home of its own (on a runner that holds no secrets). Such a turn
-  can make new files next to the folders it writes. Existing files stay protected.
+- **A copy made by AgentBus 0.6.7 or earlier takes no more Copy turns.** Copies, session homes and
+  the API client live beside the data folder (`~/.local/share/agentbus-copies`), so the wall hides
+  and denies the data folder whole. An older copy is inside it, so its next turn is refused: close
+  that session and start a new one.
 - **A folder you add is protected from the next turn on.** A Copy turn already running keeps the
   list of folders it started with, so it can still write a folder added after it started.
-- **Another session's copy made while a turn runs is not protected from that turn.** A Copy turn
-  keeps the list of copies it started with. A copy's changes still reach your folder only through
-  that session's review and Apply. Sandbox's wall is the same as Copy's.
+- **Another session's copy or home made while a turn runs is not protected from that turn.** A Copy
+  turn keeps the list of copies and homes it started with. A copy's changes still reach your folder
+  only through that session's review and Apply. Sandbox's wall is the same as Copy's.
 - **A folder whose path holds `*`, `?`, `[` or `]` stops Copy turns on that machine.** srt reads
   such a path as a pattern, which would not cover the folder, so the wall refuses to start while
   the folder is registered.
