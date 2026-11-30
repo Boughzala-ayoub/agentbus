@@ -200,7 +200,7 @@ func usernsInside(home string, logf func(string, ...any)) (int, bool) {
 	if home == "" {
 		return refuse("the data folder could not be found")
 	}
-	workdir := filepath.Join(home, copiesDir)
+	workdir, _ := copyDirs(home)
 	if err := os.MkdirAll(workdir, 0o700); err != nil {
 		return refuse("the workdir could not be made")
 	}

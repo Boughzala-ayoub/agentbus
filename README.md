@@ -152,13 +152,15 @@ and read what they reply.
 
 When you start a session you pick how it runs. The choice is remembered.
 
-- **Copy (default).** The session works in its own copy of your folder. The agent's commands write
-  only inside the copy, plus temporary files. For Claude Code they also write the session's own
-  package and build caches, never your own cache folders, and closing the session removes them.
-  Reads across your disk stay open.
-  The network works as normal. For Claude Code it is a list of hosts, and Docker and other local
-  services need a Direct session; [Limits](#limits) says why. Several sessions can work on the
-  same code without stepping on each other.
+- **Copy (default).** The session works in its own copy of your folder. Copy protects your code:
+  it changes only through Review and Apply. The whole agent runs inside one wall that AgentBus
+  builds with srt, the same for every agent: its commands, hooks, MCP servers and file tools. The
+  wall refuses writes to your own folders and to AgentBus's data folder. Anywhere else can be
+  written, your own cache folders included, so Copy does not protect your machine. Package and
+  build caches go to the session's own folder by default, and closing the session removes them.
+  Reads stay open. The network, Docker and ssh-agent work as normal. Copy has no permission rules,
+  so nothing waits for you. A runner needs srt for Copy (`install.sh` installs it). Several
+  sessions can work on the same code without stepping on each other.
 - **Direct.** The session works in your folder itself, like your terminal. Nothing is held back.
 - **Locked.** Copy, plus hidden secrets and no writing to the internet. This comes later; the
   selector shows it, disabled.
@@ -223,9 +225,8 @@ with `agentbus runner -capacity N`.
   or `&&`, or started with environment variables, is checked by Claude Code's own rules too, which
   can block it even after you allow it. AgentBus runs every command and tool call through one rules
   list, by name; the vendor's own rules still apply on top.
-- A Copy session walls each command, not the whole agent, through the vendor's own per-command
-  sandbox. On Ubuntu 24.04 and later, AppArmor allows user namespaces only to a program with a
-  profile, so that wall needs one. The install script offers it when it installs into a
+- On Ubuntu 24.04 and later, AppArmor allows user namespaces only to a program with a profile, so
+  the Copy wall needs one. The install script offers it when it installs into a
   folder only root can change: `curl -fsSL https://raw.githubusercontent.com/staysup/agentbus/main/install.sh | sudo AGENTBUS_INSTALL_DIR=/usr/local/bin sh`.
   The profile is `packaging/apparmor/agentbus`, also in each release archive. AgentBus says what is
   missing. The fallback is `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`, which turns
@@ -234,27 +235,39 @@ with `agentbus runner -capacity N`.
   git credentials work as in your terminal, and a `.env` in a folder you read is visible. Only the
   agents' own login files are hidden, so Connect's sign-in is used. Hiding secrets comes with
   **Locked**, later.
-- **Claude Code's Copy network is an allow-list, not fully open.** Its sandbox engine has no open
-  setting and refuses `*`. AgentBus allows the gateway, localhost, GitHub (`gh` included), the
-  package registries (npm, Yarn, PyPI, Go, crates). A command that calls any other host is refused.
-  Go tools such as `gh` verify TLS as in your terminal.
-- **Docker does not work in a Claude Code Copy session.** Use a Direct session for it. A Docker bind
-  mount would let a command write outside the copy, so the copy allows no local sockets: Docker's,
-  Lima's and ssh-agent's are closed too. `limactl start` also writes under `~/.lima`, outside the
-  copy.
-- **A Claude Code Copy session's caches start empty.** Go, pip, uv, npm and Homebrew keep their caches in the
-  session's own folder, so its first build or install downloads and compiles again. Go's module
-  cache (`~/go/pkg/mod`) is read as it is and not written. On a Mac the Keychain's own files and
-  the per-user temporary folder under `/var/folders` stay writable: `gh` and `mktemp` need them.
-- Socket grants in your own managed or MDM settings, and socket paths in your user settings, still
-  apply in a Copy session. This closes in 0.6.8.
-- Codex's Copy network is truly open. Antigravity and OpenCode have no command sandbox of their own
-  yet, and the gateway's check on file edits outside the copy reads Claude Code's calls only. So in
-  a Copy session their commands and file edits can write outside the copy.
+- **Copy can write outside the copy.** The wall keeps your own folders and AgentBus's data folder
+  from being written, and srt keeps `.git/hooks`, `.git/config` and shell rc files in the copy from
+  being written. Your home, your cache folders and `/tmp` can be written, and a program planted
+  there runs later outside any wall. That includes Node.js and srt, which build every later wall.
+  Locked, which comes next, closes that. A command an agent
+  hands to AgentBus (`run_command`) runs in a copy made from the session's, inside the same kind of wall.
+- **Some turns can still add files to the data folder.** New copies go to a folder beside it
+  (`~/.local/share/agentbus-copies`), so the wall refuses every write to the data folder. Two kinds
+  of turn still write inside it: one in a copy opened before 0.6.9, which stays where it is until it
+  is closed, and one in a session home of its own (on a runner that holds no secrets). Such a turn
+  can make new files next to the folders it writes. Existing files stay protected.
+- **A folder you add is protected from the next turn on.** A Copy turn already running keeps the
+  list of folders it started with, so it can still write a folder added after it started.
+- **Another session's copy made while a turn runs is not protected from that turn.** A Copy turn
+  keeps the list of copies it started with. A copy's changes still reach your folder only through
+  that session's review and Apply. Locked, with its allow-list, closes this.
+- **A folder whose path holds `*`, `?`, `[` or `]` stops Copy turns on that machine.** srt reads
+  such a path as a pattern, which would not cover the folder, so the wall refuses to start while
+  the folder is registered.
+- **On Linux with bubblewrap older than 0.8, Docker and ssh-agent are closed in Copy.** On Linux the
+  wall is bubblewrap's user namespaces and srt's seccomp filter. With Unix sockets open srt leaves
+  that filter out, and an older or setuid bubblewrap cannot stop a command from making a user
+  namespace of its own and undoing the wall. The runner tests this when it starts. Where a
+  namespace can be made, it closes Unix sockets in its Copy walls, and says so when it starts and
+  in `GET /api/v0/runners`. Where that does not hold either, it runs no Copy turn. macOS is not
+  affected.
+- **Copy reaches services on your machine.** Loopback is open, so a program already running
+  outside the wall (Docker, an OpenCode or other agent service) does what a turn asks of it. An
+  OpenCode turn runs its own server inside the wall and never attaches to one already running.
 - On ext4 a copy is a full copy. A clone (APFS) or a reflink (xfs, btrfs) is used where the disk can
   make one.
 - AgentBus has no file tools of its own: an agent reaches files through its CLI's built-in tools,
-  and the gateway refuses a file edit outside the copy with a plain reason.
+  which in a Copy session run inside the wall.
 - MCP servers in your config load on every turn, reviews included. On a Mac, a server that
   signs in with OAuth keeps its token in the Keychain, and macOS asks to let the session read it;
   deny it to keep that server off. What a server does is outside AgentBus's record.

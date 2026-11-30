@@ -11,9 +11,7 @@ All notable changes to AgentBus. Full notes for each release are on the
   checks that a write next to it was refused. `GET /api/v0/runners` shows each runner's `wall`:
   the srt version, or why it cannot build a wall. `install.sh` installs srt next to agentbus,
   locked by `packaging/srt/package-lock.json`. srt needs Node.js 22.12 or later, and on Linux
-  bwrap, socat and ripgrep. Nothing runs inside the wall yet. A turn that must run in a wall goes
-  only to a runner that can build it. Any other runner refuses it and says why, and the turn ends
-  failed with that reason.
+  bwrap, socat and ripgrep.
 
 ### Changed
 - **run_command runs on a copy of your files as they are when you call.** The tool, its inputs
@@ -26,6 +24,64 @@ All notable changes to AgentBus. Full notes for each release are on the
   gets more than that turn may do, and your command rules decide its line.
   `POST /api/v0/workspaces` takes `from` with no checkpoint, from a turn token, to record that
   turn's copy as it is now, inside the call. `POST /api/v0/turns` takes `timeout_minutes`.
+- **Every Copy turn runs inside one wall, for every harness.** AgentBus builds it with srt and puts
+  it around the whole agent: its shell commands, hooks, MCP servers and file tools are all inside.
+  Claude Code, Codex, agy and OpenCode get the same wall. Before, agy and OpenCode had none. Copy
+  protects your code. Processes in the wall can write anywhere except your own folders and
+  AgentBus's data folder. The turn's own copy, cache and home are the exception. srt's own rules
+  still apply in the copy: no writes to `.git/hooks`, `.git/config` or shell rc files. The network
+  is open, and so are Docker and ssh-agent. Your setup is there as usual. Writing to your own cache
+  folders is the accepted trade-off. Locked, which comes next, protects them. Each tool's cache
+  still goes to the session's own cache by default, so Close removes it.
+- **Copy has no permission rules.** Inside the wall, nothing waits for a person. Allow, ask and
+  forbid apply to Direct turns. The agent API rules (`agent_api`) still apply.
+- **The vendor sandboxes are off in Copy.** Claude Code gets `sandbox.enabled: false` and Codex gets
+  `--sandbox danger-full-access`, since one sandbox cannot run inside another. The Claude Code
+  sandbox block, its network allow-list and the gateway's copy guard are gone. Direct turns are
+  unchanged.
+- **A Copy turn needs a runner with the wall.** Control sends it only to a runner that reports
+  `copy` in its `wall.levels`. A runner without srt refuses it, and the turn ends failed with the
+  reason. Each turn's `turn.started` records its `wall`: the level, srt, and the SHA-256 of its
+  settings. A Copy job queued by an older build needs the wall too.
+- **run_command from a Copy turn runs in the wall.** Its shell turn runs in a copy made from yours,
+  so it is a Copy turn itself, inside the same kind of wall.
+- **The wall checks its own settings before it starts.** It reads the settings it is about to hand
+  srt, and refuses to start unless your folders and AgentBus's are not writable under them, by
+  their real paths. A home that is the data folder (`AGENTBUS_HOME=$HOME`) is refused that way.
+  It accepts only the exact settings AgentBus builds: any other field or value refuses the wall,
+  and so does a path holding `*`, `?`, `[` or `]`, which srt reads as a pattern.
+  A start-up message of the wall itself, which can name paths, is replaced by one fixed line, and
+  srt's own output (its `SRT_DEBUG` lines too) goes nowhere.
+  Your registered folders are always refused whole. A folder that is not there yet is refused by
+  its real path, however many of its parents are missing. A registered folder is never left out by
+  its name: a copy made by 0.2 that is still registered outside this machine's copy folders counts
+  as a project. A command that cannot be started inside the wall is one fixed line too:
+  inside the wall `agentbus` itself starts it, by a plain execve, so a file that is not a program
+  is never handed to a shell.
+  On Linux a runner now tests, in the wall as built, that a command cannot make a user namespace
+  (with one it could undo the wall). Where it can (bubblewrap older than 0.8, or setuid), the
+  runner closes Unix sockets in its Copy walls, so Docker and ssh-agent do not work in Copy on
+  that machine; it says so when it starts, and `GET /api/v0/runners` lists `wall.no_sockets`.
+  Where that does not hold either, it runs no Copy turn. The probe needs `unshare` (util-linux).
+  The agent's output goes straight to the runner and never through the wall's launcher, so none
+  of it is lost when it is read slowly, and nothing the wall prints as it starts can reach the
+  record. A runner's probe passes only when its check ran to its end, and each Copy turn's wall
+  is built in the shape the probe named when the runner took the turn. Node.js starts the wall
+  with a short fixed list of variables (the agent still gets its whole environment), and the
+  probe works in a temp folder with a space in its path. On Linux the runner hands srt bwrap, socat
+  and ripgrep by absolute paths found outside every copy, so a relative entry in its `PATH` never
+  runs a program a turn wrote into its copy; a runner that cannot find them that way runs no Copy
+  turn. A continuation of a Copy workspace runs in the wall whatever build queued it. A registered folder is left out of the wall's list only
+  when its real path is inside a copy folder.
+- **Inside the wall the agents ask nothing.** Claude Code runs with
+  `--permission-mode bypassPermissions`, agy with `--dangerously-skip-permissions`, and OpenCode
+  allows every tool. The wall still refuses writes to your folders.
+- **New copies go beside the data folder.** A runner makes new copies and their caches in
+  `<data folder>-copies` (`~/.local/share/agentbus-copies`), so a Copy turn's wall refuses every
+  write to the data folder. A copy opened before stays where it is until it is closed.
+- **Codex runs in the Copy wall on macOS.** The wall lets processes reach
+  `com.apple.trustd.agent`, which macOS uses to check TLS certificates. Codex, gh and Go programs
+  need it.
 - **`POST /api/v0/commands` is removed.** It, `GET /api/v0/commands/{id}` and
   `POST /api/v0/commands/{id}/stop` answer 410 with one line saying what to use: the `run_command`
   tool, or a turn of the agent `shell`, read and stopped as a turn. A command queued before the

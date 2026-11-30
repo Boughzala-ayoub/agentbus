@@ -369,7 +369,9 @@ func TestRunReadOnlyRetired(t *testing.T) {
 		for _, readOnly := range []any{nil, true, false} {
 			report := filepath.Join(t.TempDir(), "report")
 			t.Setenv("AGENTBUS_FAKE_OUT", report)
-			body := map[string]any{"agent": tc.agent, "folder": t.TempDir(), "prompt": "hi"}
+			// Direct: the person's rules reach the harness, which a Copy
+			// session has none of.
+			body := map[string]any{"agent": tc.agent, "folder": t.TempDir(), "isolate": false, "prompt": "hi"}
 			if readOnly != nil {
 				body["read_only"] = readOnly
 			}
@@ -798,7 +800,7 @@ func TestCodexOwnInstructionsLeaveOutTheHint(t *testing.T) {
 // though the workspace's queue row is written only when a turn finishes: the
 // runner reads the prepared kind, not that row. Without that, the first and most
 // important turn would run unsandboxed (agy review evt_3daaa8a056a9d8ec, P1.1).
-func TestFirstCopyTurnIsSandboxed(t *testing.T) {
+func TestFirstCopyTurnIsWalled(t *testing.T) {
 	home := t.TempDir()
 	oldToolDefaults(t, home)
 	svc := runService(t, home, nil, 0)
@@ -806,17 +808,18 @@ func TestFirstCopyTurnIsSandboxed(t *testing.T) {
 	report := filepath.Join(t.TempDir(), "report")
 	t.Setenv("AGENTBUS_FAKE_OUT", report)
 	t.Setenv("AGENTBUS_FAKE_EXIT", "0")
-	// No isolate: it defaults true, so this first turn runs in a sandbox copy.
+	// No isolate: it defaults true, so this first turn runs in a copy, inside
+	// AgentBus's wall, with Claude Code's own sandbox off.
 	code, out, raw := postRun(t, svc, tok, map[string]any{"agent": "claude", "folder": t.TempDir(), "prompt": "one"})
 	if code != http.StatusAccepted {
 		t.Fatalf("run: %d %s", code, raw)
 	}
 	waitClosed(t, svc.store, out["session"].(string))
 	s := settingsArg(readReport(t, report).Args)
-	if !strings.Contains(s, `"sandbox":`) || !strings.Contains(s, `"allowUnsandboxedCommands":false`) {
-		t.Fatalf("the first Copy turn is not sandboxed: --settings %q", s)
+	if !strings.Contains(s, `"sandbox":{"enabled":false}`) {
+		t.Fatalf("the first Copy turn keeps Claude Code's own sandbox: --settings %q", s)
 	}
-	// A Direct turn (isolate false) is not sandboxed: no sandbox block.
+	// A Direct turn (isolate false) has no wall and no sandbox block.
 	direct := filepath.Join(t.TempDir(), "direct")
 	t.Setenv("AGENTBUS_FAKE_OUT", direct)
 	code, out, raw = postRun(t, svc, tok, map[string]any{"agent": "claude", "folder": t.TempDir(), "isolate": false, "prompt": "one"})

@@ -721,3 +721,19 @@ func checkCommand(c string) error {
 }
 
 func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
+
+// CopyRules are p as a Copy turn runs under it, and their version: Copy has
+// no permission rules (his call, 2026-11-28). Its one promise, the person's
+// code changed only through review and Apply, is the wall's to keep, so
+// nothing in the copy waits for a person's yes. Every command ("*", which agy
+// and OpenCode read for their own shell) and every tool (tool:*: edits,
+// subagents, the tool server) is allowed. The agent's API rules, the limits
+// and the rest stay. Control pins these on a Copy turn's attempt and the
+// runner starts the turn with them, so the gateway and control's tool gate
+// decide by the same rules (found in review 2026-11-28: the gate read the
+// person's rules while the runner had dropped them).
+func CopyRules(p Policy) (Policy, Version) {
+	// Empty, not nil: a nil list reads back as the default one.
+	p.Allow, p.Ask, p.Forbid = []string{"*", "tool:*"}, []string{}, []string{}
+	return p, policyVersion(p)
+}

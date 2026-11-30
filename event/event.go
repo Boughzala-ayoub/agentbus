@@ -621,11 +621,14 @@ type Event struct {
 	Unkept []string `json:"unkept,omitempty" doc:"On a run's turn.started: the settings this turn's agent has no way to keep, so it ran without them, each in one plain sentence, such as agy's subagents. Show it as a quiet warning. Absent when it kept them all."`
 	// CommandsRun and CommandLimit, only on a run's turn.started: whether a
 	// command AgentBus runs for this turn (POST /api/v0/commands) may run, and
-	// why not (harness.CommandLimit), decided at launch from the turn's
+	// why not (run's commandLimit), decided at launch from the turn's
 	// effective limits. A turn.started without CommandsRun (an older runner's)
 	// takes no command.
 	CommandsRun  bool   `json:"commands_run,omitempty" doc:"On a run's turn.started: a command this turn hands to AgentBus (the run_command tool, a turn of the agent shell) may run, since it would get no more than the turn itself may do. Absent: it is refused, with command_limit saying why."`
 	CommandLimit string `json:"command_limit,omitempty" doc:"On a run's turn.started without commands_run: why a command this turn hands to AgentBus would get more than the turn itself may do, such as edits forbidden or the harness's own sandbox."`
+	// Wall, only on a run's turn.started: the wall the turn's processes ran
+	// in, as the runner built it. Nil for a turn with no wall (Direct).
+	Wall *Wall `json:"wall,omitempty" doc:"On a run's turn.started: the wall every process of this turn ran in (a Copy turn's), as its runner built it. Absent for a turn with no wall, such as one in a Direct folder."`
 	// IdempotencyKey and RequestHash, only on the turn.started of a turn
 	// started by POST /api/v0/turns with idempotency_key: the client's key,
 	// and the SHA-256 of the request's fields, so a retry with the same key
@@ -966,4 +969,14 @@ func (m *Memory) Events() []Event {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]Event(nil), m.events...)
+}
+
+// Wall is the wall a turn's processes ran in (package wall on the runner).
+// It names no path: the record reaches control, which knows a person's
+// folder by its reference only. The paths are in the settings the runner
+// wrote, which Settings hashes.
+type Wall struct {
+	Level    string `json:"level" doc:"The wall's level: copy, which refuses writes to the person's own folders and AgentBus's data folder (the turn's own copy, cache and home excepted), with the network open."`
+	Engine   string `json:"engine" doc:"What built it: srt (sandbox-runtime)."`
+	Settings string `json:"settings" doc:"The SHA-256, in hex, of the settings the engine was given."`
 }

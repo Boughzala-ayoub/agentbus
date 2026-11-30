@@ -122,6 +122,10 @@ func (a *API) shellTurn(w http.ResponseWriter, c *caller, body *TurnRequest) (in
 	}
 	// The turn's own command rules decide the line, as the gateway decides its
 	// shell commands; one held for a person is refused, since no one is there.
+	// A Copy turn started with no command rules (run: the wall keeps it), so
+	// none refuse its line here either. It reaches only workspaces that are
+	// copies (tokens.go, workspaces.go), so its shell turn is a Copy turn:
+	// control marks it for the wall, and a runner without one refuses it.
 	rules := gateway.Rules{Allow: c.rules.Allow, Ask: c.rules.Ask, Forbid: c.rules.Forbid, Unlisted: gateway.Ask}
 	if c.limits.gated() {
 		switch dec, rule := gateway.DecideCommand(rules, body.Prompt); dec {

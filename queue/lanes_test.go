@@ -290,11 +290,11 @@ func TestLaneOrderKeepsSessionsAndBarriers(t *testing.T) {
 func TestWaitingPerRunner(t *testing.T) {
 	q, _ := open(t)
 	q.ReadDelegatedWith(func() int { return 1 })
-	a, err := q.RegisterRunner(DefaultTeam, "a", nil, 64, HashToken(NewID("tok_")), &Capabilities{Connector: conA})
+	a, err := q.RegisterRunner(DefaultTeam, "a", nil, 64, HashToken(NewID("tok_")), &Capabilities{Wall: testWall(), Connector: conA})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := q.RegisterRunner(DefaultTeam, "b", nil, 64, HashToken(NewID("tok_")), &Capabilities{Connector: conB})
+	b, err := q.RegisterRunner(DefaultTeam, "b", nil, 64, HashToken(NewID("tok_")), &Capabilities{Wall: testWall(), Connector: conB})
 	if err != nil {
 		t.Fatal(err)
 	}

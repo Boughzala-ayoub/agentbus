@@ -449,7 +449,7 @@ func (s *Server) settingsNow() (settings.RunnerSettings, error) {
 // never from the settings as they are now, and the turn's calls to the API are
 // decided by the same rules as its commands and tools (O2.4). A setting that
 // cannot be used is the *settings.Error the turn is refused with.
-func (s *Server) turnRules(runnerID string, a queue.Attempt) (*settings.RunnerSettings, error) {
+func (s *Server) turnRules(runnerID string, j queue.Job, a queue.Attempt) (*settings.RunnerSettings, error) {
 	rules, snap, err := s.cfg.Queue.Pinned(runnerID, a.ID, a.Number)
 	if err != nil {
 		return nil, err
@@ -458,6 +458,11 @@ func (s *Server) turnRules(runnerID string, a queue.Attempt) (*settings.RunnerSe
 		now, err := s.settingsNow()
 		if err != nil {
 			return nil, err
+		}
+		// A Copy turn runs under the Copy rules, kept and pinned as its own
+		// version, so its token is decided by what the turn runs under.
+		if queue.CopyTurn(j.Kind, j.Spec) {
+			now.Permissions, now.PermissionsVersion = settings.CopyRules(now.Permissions)
 		}
 		if s.cfg.Settings != nil {
 			if err := settings.Keep(s.cfg.Settings, now.Permissions, now.PermissionsVersion); err != nil {
@@ -745,7 +750,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, rn queue.Runner) 
 	if j, err := s.cfg.Queue.Current(rn.ID, a.ID, a.Number); err == nil {
 		st.Signin = s.signin(j)
 		if j.Kind == queue.KindTurn {
-			rules, err := s.turnRules(rn.ID, a)
+			rules, err := s.turnRules(rn.ID, j, a)
 			var se *settings.Error
 			switch {
 			case errors.As(err, &se):

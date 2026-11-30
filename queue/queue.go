@@ -443,11 +443,10 @@ type Spec struct {
 	// settings. Carried on the job so control's record is the only source.
 	AllowOnce []string `json:"allow_once,omitempty"`
 	// Wall is the level of the wall the turn's processes run under (package
-	// wall on the runner), filled by control from the record, never by a
-	// caller. A job with one goes only to a runner that reports it can build
-	// that level (wallTake), and any other runner refuses it. Empty runs the
-	// turn as before. No route sets it yet: step 1 of
-	// plans/DESIGN_one_wall.md only reports the wall.
+	// wall on the runner), filled by control, never by a caller: WallCopy for
+	// every turn job of a Copy workspace (CreateTurnLinked). A job with one
+	// goes only to a runner that reports it can build that level (wallTake),
+	// and any other runner refuses it. It is not part of the request's hash.
 	Wall string `json:"wall,omitempty"`
 	// Fork, on a job of a workspace made from another workspace's copy: the
 	// source and the checkpoint its copy is made from. Filled by control from
@@ -542,7 +541,7 @@ func (spec Spec) asked() Spec {
 	if a.AgentID != "" {
 		a.Harness = a.AgentID
 	}
-	a.AgentID, a.Access, a.KeyEnv, a.AgentModel = "", "", "", ""
+	a.AgentID, a.Access, a.KeyEnv, a.AgentModel, a.Wall = "", "", "", "", ""
 	// Workspace is derived from the session by the control plane, so it is not
 	// part of what the caller asked: a retry matches whatever the workspace is.
 	a.Workspace = ""
@@ -623,6 +622,17 @@ type Job struct {
 	// Workspace, for a job of a known session: where its runner keeps it.
 	Workspace *Workspace `json:"workspace,omitempty"`
 }
+
+// CopyTurn says a job of kind with spec is a turn of a Copy workspace (an
+// isolated copy, or a worktree): it runs in the Copy wall, under the Copy
+// rules (settings.CopyRules). wallOf is the same rule in SQL.
+func CopyTurn(kind string, spec Spec) bool {
+	return kind == KindTurn && (spec.Isolate || spec.Repo != "" || spec.RepoRef != "")
+}
+
+// WallCopy is the wall every turn of a Copy workspace runs in (Spec.Wall):
+// the runner's package wall names it the same.
+const WallCopy = "copy"
 
 // Workspace kinds.
 const (
@@ -1261,6 +1271,13 @@ func (q *Queue) create(team, kind, key string, spec Spec, links Links, budget *L
 
 // createAt is create for a job no runner takes before notBefore (nil: at once).
 func (q *Queue) createAt(team, kind, key string, spec Spec, links Links, budget *Limits, session string, deliver *Delivery, notBefore *time.Time) (job Job, created bool, err error) {
+	// Every turn of a Copy workspace (an isolated copy, or a worktree) runs in
+	// the Copy wall, on a runner that can build it; control decides it, never
+	// a caller.
+	spec.Wall = ""
+	if CopyTurn(kind, spec) {
+		spec.Wall = WallCopy
+	}
 	specBytes, err := spec.asked().hashBytes()
 	if err != nil {
 		return job, false, err
@@ -1434,6 +1451,13 @@ func scanJob(s scanner) (Job, error) {
 		return j, err
 	}
 	_ = json.Unmarshal([]byte(spec), &j.Spec)
+	// The wall is the job's, by its workspace (CopyTurn), on every job read,
+	// so every runner is handed it: one queued before control stamped it
+	// (a build before 0.6.9) too, and an older runner then refuses it rather
+	// than run the turn without the wall (found in review 2026-11-28).
+	if CopyTurn(j.Kind, j.Spec) {
+		j.Spec.Wall = WallCopy
+	}
 	_ = json.Unmarshal([]byte(links), &j.Links)
 	if c := j.Links.Chain; c != nil && c.By != "" {
 		c.BySession = bySession // the asking turn's own job's session

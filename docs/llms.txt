@@ -115,11 +115,10 @@ workspace, in the folder itself), on the runner that holds it, under your comman
 writes stays in that copy. Stop it with `POST /api/v0/turns/{id}/stop`, the id it answered. A command your rules would hold for a person is refused, since no one is there to
 answer. When it ends, **its result comes back to your session as a later turn**: the command, how
 it ended, its exit code and the end of its output. While it runs, the person can still talk to
-your session. It does not get your turn's token. It never gets more than your turn may do:
-AgentBus has no wall of its own for a command yet, so it is refused, saying why, when your turn
-is limited in a way the command would escape (your turn may not edit, or your harness runs your
-commands in its own sandbox: Claude Code in a sandbox copy, codex always). Run it in your own
-shell there.
+your session. It does not get your turn's token. In a Copy session it runs in the same kind of
+wall as your turn. It never gets more than your turn may do, so it is refused, saying why, when
+your turn is limited in a way the command would escape (your turn may not edit, or your harness
+runs your commands in its own sandbox: codex in a Direct folder). Run it in your own shell there.
 
 ## Refusals
 

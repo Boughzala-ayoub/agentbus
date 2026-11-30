@@ -153,7 +153,24 @@ func (opencode) TurnEnv(t Turn, env []string) []string {
 //     OpenCode's write, edit and apply_patch tools. Outside its folder
 //     OpenCode asks (external_directory), which opencode run refuses.
 //   - task: deny when subagents are off.
-func opencodePermission(t Turn) map[string]any {
+//   - In the wall (Turn.Walled): every action allow, and task as above.
+func opencodePermission(t Turn) orderedRules {
+	// Copy has no permission rules (his call, 2026-11-28): in the wall the
+	// whole map is allow, so no tool asks, which opencode run would refuse
+	// (a read of a .env file, a folder outside the copy, a rule of the
+	// person's own config for another tool). "*" as a key is every action,
+	// as the string form "allow" is (config/normalize.ts, migratePermissions:
+	// both become the rule action "*", resource "*"), and an agent's rules
+	// come last, where the last match wins. Read in opencode's source at
+	// 54b4698 (2026-11-17), for opencode 2.1.1, 2026-11-28: re-check live.
+	// Subagents stay off where the turn has them off: "task" comes after.
+	if t.Walled {
+		p := orderedRules{"*": "allow"}
+		if t.NoSubagents {
+			p["task"] = "deny"
+		}
+		return p
+	}
 	bash := map[string]any{"*": "deny"}
 	for _, c := range t.Allow {
 		c = strings.TrimSpace(c)
@@ -170,7 +187,7 @@ func opencodePermission(t Turn) map[string]any {
 	if len(t.Writes.Edit) > 0 {
 		edit = "allow"
 	}
-	p := map[string]any{"bash": orderedRules(bash), "edit": edit}
+	p := orderedRules{"bash": orderedRules(bash), "edit": edit}
 	if t.NoSubagents {
 		p["task"] = "deny"
 	}
@@ -218,12 +235,6 @@ func (r orderedRules) MarshalJSON() ([]byte, error) {
 // forbid and ask could only be OpenCode's own rules, which a command in
 // another shape passes, and opencode run has no person to ask. Tool and API
 // rules are checked elsewhere (control and tool gate).
-// ShellWall: OpenCode has no per-command sandbox of its own (Info.CopySandbox is
-// false), and the runner's whole-process wall is retired (0.6.4), so its
-// shell runs unwalled in a copy and in a direct folder alike, held by the
-// gateway's command rules only.
-func (opencode) ShellWall(Turn) string { return "" }
-
 func (opencode) Refuse(t Turn) string {
 	hasShellRules := func(list []string) bool {
 		for _, r := range list {

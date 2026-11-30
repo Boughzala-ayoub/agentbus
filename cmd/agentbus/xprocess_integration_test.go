@@ -82,6 +82,23 @@ func agentbusBinary(t *testing.T) string {
 // 2026-11-28).
 func fakeAgentDir(t *testing.T, harnesses ...string) string {
 	t.Helper()
+	dir := fakeAgentOnlyDir(t, harnesses...)
+	// The wall's stand-in (wall_standin_test.go), so the runner's probe
+	// passes and its Copy turns run.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStandIn(dir, self); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// fakeAgentOnlyDir is fakeAgentDir without the wall's stand-in: a runner
+// with it on PATH finds no srt.
+func fakeAgentOnlyDir(t *testing.T, harnesses ...string) string {
+	t.Helper()
 	if len(harnesses) == 0 {
 		harnesses = []string{"claude", "codex", "opencode"}
 	}

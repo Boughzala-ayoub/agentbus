@@ -192,12 +192,6 @@ func (agy) ResumeID(line []byte, current string) string {
 // Refuse: the gateway's guard does not read the Gemini format, so forbid
 // could only be agy's own prefix rule, which a command in another shape
 // passes. Tool and API rules are checked elsewhere (control and tool gate).
-// ShellWall: agy has no per-command sandbox of its own (Info.CopySandbox is
-// false), and the runner's whole-process wall is retired (0.6.4), so its
-// shell runs unwalled in a copy and in a direct folder alike, held by the
-// gateway's command rules only.
-func (agy) ShellWall(Turn) string { return "" }
-
 func (agy) Refuse(t Turn) string {
 	hasShellRules := func(list []string) bool {
 		for _, r := range list {
@@ -234,6 +228,12 @@ func (agy) Unkept(t Turn) []string {
 
 func (agy) Args(t Turn) []string {
 	a := []string{"--output-format", "json", "--settings", agySettings(t)}
+	// Copy has no permission rules (his call, 2026-11-28): in the wall every
+	// tool call is approved, outside the copy too (--dangerously-skip-
+	// permissions, listed in agy --help, 1.5.18, 2026-11-28: re-check live).
+	if t.Walled {
+		a = append(a, "--dangerously-skip-permissions")
+	}
 	if t.ResumeID != "" {
 		a = append(a, "--conversation", t.ResumeID)
 	}
@@ -290,7 +290,9 @@ func agySettings(t Turn) string {
 	if len(deny) > 0 {
 		perm["deny"] = deny
 	}
-	v := map[string]any{"allowNonWorkspaceAccess": false, "permissions": perm}
+	// In the wall agy reads and writes outside its folder too, as the wall
+	// allows (Copy has no permission rules).
+	v := map[string]any{"allowNonWorkspaceAccess": t.Walled, "permissions": perm}
 	if t.Access == API {
 		// The Gemini API, with the key in GEMINI_API_KEY (WireAPI):
 		// "Set modelProvider: \"gemini\" in settings.json, export

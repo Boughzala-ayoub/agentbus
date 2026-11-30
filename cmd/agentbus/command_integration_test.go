@@ -394,12 +394,14 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	// try runs a turn of agent that hands line to AgentBus, over HTTP (as
 	// agentbus-api: a turn of the agent shell in a new session of its
 	// workspace) or over MCP (the run_command tool), and returns the answer.
+	// sandbox makes its workspace a Copy one.
+	sandbox := false
 	try := func(agent string, mcp bool) string {
 		t.Helper()
 		out := filepath.Join(t.TempDir(), "out")
 		t.Setenv("AGENTBUS_FAKE_MCP", "")
 		t.Setenv("AGENTBUS_FAKE_POST", "")
-		ws := newWorkspaceOf(t, e.server, e.tok, map[string]any{"folder_ref": e.ref, "machine": e.machine, "sandbox": false})
+		ws := newWorkspaceOf(t, e.server, e.tok, map[string]any{"folder_ref": e.ref, "machine": e.machine, "sandbox": sandbox})
 		inWS := func() string {
 			t.Helper()
 			b, _ := json.Marshal(map[string]any{"workspace": ws})
@@ -463,6 +465,55 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	// A turn its own shell runs unwalled for, which may edit, may hand one over.
 	if got := try("claude", false); !strings.HasPrefix(got, "202 ") {
 		t.Fatalf("claude in a direct folder that may edit: %s, want 202", got)
+	}
+	// A Copy turn runs in the wall, with the vendor's own sandbox off and no
+	// command rules. Its run_command is a shell turn in a copy, walled too, so
+	// codex's is taken, and a forbid rule on its line does not refuse it. A
+	// Direct turn's line is still decided by the rule.
+	p, _, err := e.server.sdb.Policy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Forbid = append(p.Forbid, "echo")
+	if _, _, err := e.server.sdb.SetPolicy(p, settings.Any); err != nil {
+		t.Fatal(err)
+	}
+	refused("claude direct, a forbidden line", try("claude", true), "refused by the rule")
+	// The shell turns so far (the Direct turn's, over HTTP) are not walled;
+	// only those the Copy turns make below are counted.
+	direct := map[string]bool{}
+	if before, err := e.server.queue.List(queue.DefaultTeam, queue.Filter{Kind: queue.KindTurn}, 100); err == nil {
+		for _, j := range before {
+			direct[j.ID] = true
+		}
+	} else {
+		t.Fatal(err)
+	}
+	sandbox = true
+	for _, agent := range []string{"codex", "claude"} {
+		if got := try(agent, true); strings.Contains(got, `"isError":true`) || !strings.Contains(got, `\"state\":\"queued\"`) {
+			t.Errorf("%s in a copy, run_command: %s, want its shell turn queued", agent, got)
+		}
+	}
+	// Each shell turn those calls made ran in the wall: its start records it.
+	shells, err := e.server.queue.List(queue.DefaultTeam, queue.Filter{Kind: queue.KindTurn}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walled := 0
+	for _, j := range shells {
+		if j.Spec.Harness != "shell" || direct[j.ID] {
+			continue
+		}
+		waitJob(t, e.server, e.tok, j.ID)
+		level, err := e.server.store.TurnWall(j.Session, j.Turn)
+		if err != nil || level != "copy" || j.Spec.Wall != queue.WallCopy {
+			t.Errorf("the shell turn %s of a Copy turn: wall %q (%v), job wall %q, want copy", j.Turn, level, err, j.Spec.Wall)
+		}
+		walled++
+	}
+	if walled != 2 {
+		t.Errorf("%d shell turns ran for the two Copy turns' commands, want 2", walled)
 	}
 }
 
