@@ -1518,6 +1518,115 @@ func TestUpdateAfterAnApplyOfTheMergeStartsFromIt(t *testing.T) {
 	}
 }
 
+// An update after an apply of a turn older than the newest merge starts from
+// that turn (Fable's review, 2026-11-30, P2): the apply wrote the turn into the
+// folder after the merge read it, so what the merge read no longer stands.
+// Merging from it, the person's undo of a file the apply wrote was lost.
+func TestUpdateAfterAnApplyOfAnOlderTurnStartsFromIt(t *testing.T) {
+	for _, inTurn := range []bool{false, true} {
+		name := "between turns"
+		if inTurn {
+			name = "in a turn"
+		}
+		t.Run(name, func(t *testing.T) {
+			src := t.TempDir()
+			fixture(t, src, map[string]string{"a.txt": "0\n"})
+			b, s := open(t, Copy, src)
+			if !s.hasShadow() {
+				t.Skip("the copy made no shadow repo on this disk")
+			}
+			fixture(t, s.Dir, map[string]string{"a.txt": "ours\n"})
+			if _, err := b.Checkpoint(s, "t1"); err != nil {
+				t.Fatal(err)
+			}
+			fixture(t, s.Dir, map[string]string{"d.txt": "later\n"})
+			if _, err := b.Checkpoint(s, "t2"); err != nil {
+				t.Fatal(err)
+			}
+			fixture(t, src, map[string]string{"b.txt": "b\n"})
+			if res, err := b.UpdateFrom(s, "", at(src), true); err != nil || !res.Clean {
+				t.Fatalf("update: %+v, %v", res, err)
+			}
+			// The apply of t1 writes a.txt into the folder after the merge
+			// read it; the person then sets a.txt back.
+			fixture(t, src, map[string]string{"a.txt": "ours\n"})
+			fixture(t, src, map[string]string{"a.txt": "0\n"})
+			var res UpdateResult
+			var err error
+			if inTurn {
+				res, err = b.UpdateInTurn(s, "t1", at(src))
+			} else {
+				res, err = b.UpdateFrom(s, "t1", at(src), true)
+			}
+			if err != nil || !res.Clean {
+				t.Fatalf("the update after the apply: %+v, %v", res, err)
+			}
+			wantFiles(t, s.Dir, map[string]string{"a.txt": "0\n", "b.txt": "b\n", "d.txt": "later\n"})
+		})
+	}
+}
+
+// A newest merge made before merges kept their base, which control may never
+// have heard of, still stands for the folder as it read it (CodeRabbit,
+// 2026-11-30): taking control's older base kept the merge's a.txt as the
+// session's own work after the folder set it back.
+func TestUpdateAfterAnOlderMergeWithNoBaseStartsFromIt(t *testing.T) {
+	src := t.TempDir()
+	fixture(t, src, map[string]string{"a.txt": "0\n"})
+	b, s := open(t, Copy, src)
+	if !s.hasShadow() {
+		t.Skip("the copy made no shadow repo on this disk")
+	}
+	fixture(t, s.Dir, map[string]string{"c.txt": "ours\n"})
+	if _, err := b.Checkpoint(s, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, src, map[string]string{"a.txt": "1\n"})
+	res, err := b.UpdateFrom(s, "", at(src), true)
+	if err != nil || !res.Clean {
+		t.Fatalf("update: %+v, %v", res, err)
+	}
+	// Make its theirs as an older build did: the message keeps no base.
+	ctx := context.Background()
+	tree, err := s.shadowGit(ctx, "rev-parse", shadowRef(res.Theirs)+"^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := s.shadowGit(ctx, "rev-parse", shadowRef(res.Theirs)+"^")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.commitTree(ctx, strings.TrimSpace(string(tree)), "checkpoint theirs", strings.TrimSpace(string(parent)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The merge as its parent, so it stays a checkpoint reachable from HEAD.
+	mtree, err := s.shadowGit(ctx, "rev-parse", shadowRef(res.Merged)+"^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, err := s.shadowGit(ctx, "rev-parse", shadowRef(res.Merged)+"^1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merge, err := s.commitTree(ctx, strings.TrimSpace(string(mtree)), "checkpoint "+res.Merged, strings.TrimSpace(string(ours)), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin := "update refs/heads/main " + merge + "\n" + "update " + shadowRef(res.Merged) + " " + merge + "\n" +
+		"update " + shadowRef(res.Theirs) + " " + old + "\n"
+	if err := s.shadowGitStdin(ctx, stdin, "update-ref", "--stdin"); err != nil {
+		t.Fatal(err)
+	}
+	// Control never heard of that merge and still names the copy's base.
+	fixture(t, src, map[string]string{"a.txt": "0\n"})
+	res, err = b.UpdateFrom(s, "", at(src), true)
+	if err != nil || !res.Clean {
+		t.Fatalf("the next update: %+v, %v", res, err)
+	}
+	wantFiles(t, s.Dir, map[string]string{"a.txt": "0\n", "c.txt": "ours\n"})
+}
+
 // A machine whose only git is the tools bundle's runs every in-turn update
 // with it (review round 2026-11-30, P2: two calls ran "git" from PATH, so
 // every update failed there and the agent was told to call again).

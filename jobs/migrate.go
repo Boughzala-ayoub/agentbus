@@ -213,7 +213,7 @@ func replay(jobs []queue.Job) applied.State {
 			if j.State == queue.Finished && res.Update.Clean() {
 				f.Updated(applied.UpdateInForce{From: res.Update.From, To: res.Update.To, HeadTurn: j.Links.AppliesTurn,
 					TheirsCheckpoint: res.Update.TheirsCheckpoint, MergedCheckpoint: res.Update.MergedCheckpoint},
-					j.Links.AppliesTurns, len(res.Update.Unresolved) > 0, nil)
+					j.Links.AppliesTurns, len(res.Update.Unresolved) > 0, res.Update.Left)
 			}
 		}
 	}

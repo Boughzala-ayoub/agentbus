@@ -60,15 +60,21 @@ func (s *Space) updateFromFolder(ctx context.Context, base string, folders Folde
 	return s.mergeFolder(ctx, base, folders, merge, "")
 }
 
-// mergeBase is the base a merge starts from: the folder as the newest merge
-// recorded in the copy's private git read it (its theirs), unless base, the
-// checkpoint control named, came after that merge (an apply of a later turn,
-// say). The copy's git is the one place that holds every merge it made:
-// control hears of a running turn's merge only at the turn's end, and never
-// of one whose answer was lost (a stopped write finished later, a finish
-// that failed, a conflict that answered before the finish was told).
-// Merging from an older base would take a change the folder has undone
-// since as the session's own work. list is the copy's checkpoints.
+// mergeBase is the base a merge starts from, by one rule: control's base,
+// unless control has heard of nothing since the copy's newest merge, which
+// then stands for the folder as it read it (its theirs). Each merge keeps
+// the base control gave it (theirsBaseLine), and control's base moves with
+// everything it records about the folder: an apply of any turn, older ones
+// too, and the merge itself once the turn that made it ends. So a base that
+// differs from the one the newest merge was given is the newer, whatever its
+// place in the copy's history (Fable's review, 2026-11-30: an apply of a turn
+// older than the merge, written after the merge read the folder, was taken
+// for older than the merge). A base still equal to it means control never
+// heard of the merge: a running turn's merge is told at the turn's end, and
+// one whose answer was lost (a stopped write finished later, a finish that
+// failed, a conflict that answered before the finish was told) is never
+// told. Merging from that older base would take a change the folder has
+// undone since as the session's own work. list is the copy's checkpoints.
 func (s *Space) mergeBase(ctx context.Context, base string, list []Checkpoint) (string, error) {
 	have := map[string]bool{}
 	for _, c := range list {
@@ -83,18 +89,35 @@ func (s *Space) mergeBase(ctx context.Context, base string, list []Checkpoint) (
 	if merged == "" {
 		return base, nil
 	}
+	out, err := s.shadowGit(ctx, "log", "-1", "--format=%B", shadowRef(merged+".theirs"))
+	if err != nil {
+		return "", err
+	}
+	given, ok := theirsBase(string(out))
+	if !ok {
+		return olderMergeBase(ctx, s, base, merged, list)
+	}
+	if given != base {
+		return base, nil // control moved since
+	}
+	return merged + ".theirs", nil
+}
+
+// olderMergeBase is mergeBase for a newest merge made before merges kept
+// their base: its theirs, unless control's base came after the merge (not
+// one of its ancestors), or is the merge itself, which an apply wrote into
+// the folder. Such a merge may never have been told to control, so its
+// theirs stands unless control's base is plainly newer.
+func olderMergeBase(ctx context.Context, s *Space, base, merged string, list []Checkpoint) (string, error) {
 	if _, known := findCheckpoint(list, base); base != "" && !known {
 		return base, nil // no checkpoint of the copy: the merge refuses it
 	}
 	if base == merged {
-		// An apply wrote that merge into the folder: the folder holds the
-		// merge, not what the merge read. git counts a commit its own
-		// ancestor, so the test below would take it for an older one.
+		// git counts a commit its own ancestor, so the test below would
+		// take it for an older one.
 		return base, nil
 	}
 	if base != "" && base != merged+".theirs" {
-		// Control's base is the newer when it is not one of the merge's own
-		// ancestors.
 		_, _, code, err := s.runGit(ctx, "merge-base", "--is-ancestor", shadowRef(base), shadowRef(merged))
 		switch {
 		case code == 1:
@@ -104,6 +127,30 @@ func (s *Space) mergeBase(ctx context.Context, base string, list []Checkpoint) (
 		}
 	}
 	return merged + ".theirs", nil
+}
+
+// theirsBaseLine starts the line of a theirs checkpoint's message that keeps
+// the base control gave its merge ("" for the copy's base).
+const theirsBaseLine = "base: "
+
+// theirsMessage is the message of a theirs checkpoint whose merge control
+// gave base.
+func theirsMessage(base string) string {
+	return "checkpoint theirs\n\n" + theirsBaseLine + base
+}
+
+// theirsBase is the base a theirs checkpoint's message kept; ok is false on
+// one made before merges kept it.
+func theirsBase(message string) (base string, ok bool) {
+	for _, l := range strings.Split(message, "\n") {
+		if b, found := strings.CutPrefix(l, theirsBaseLine); found {
+			return strings.TrimSpace(b), true
+		}
+		if l == strings.TrimSpace(theirsBaseLine) {
+			return "", true
+		}
+	}
+	return "", false
 }
 
 // mergeFolder is updateFromFolder's body, with lock(s) held. id, when not
@@ -116,6 +163,7 @@ func (s *Space) mergeFolder(ctx context.Context, base string, folders FolderPath
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	given := base
 	base, err = s.mergeBase(ctx, base, list)
 	if err != nil {
 		return UpdateResult{}, err
@@ -152,7 +200,7 @@ func (s *Space) mergeFolder(ctx context.Context, base string, folders FolderPath
 
 	// theirs: a snapshot of the folder (or folders) as it is now, parented on
 	// base.
-	theirsCommit, theirsModes, err := s.commitTheirs(ctx, folders, baseCommit, baseName, tmp)
+	theirsCommit, theirsModes, err := s.commitTheirs(ctx, folders, baseCommit, baseName, theirsMessage(given), tmp)
 	if err != nil {
 		return UpdateResult{}, err
 	}
@@ -463,7 +511,7 @@ func gitErr(ctx context.Context) error {
 // folder is written and the folder's own .git is never seen (GIT_DIR is the
 // private repo). The built-in ignores (info/exclude) and the folder's own
 // .gitignore are respected, the same as a checkpoint.
-func (s *Space) commitFolder(ctx context.Context, folder, parent, tmp string) (commit string, modes map[string]string, err error) {
+func (s *Space) commitFolder(ctx context.Context, folder, parent, message, tmp string) (commit string, modes map[string]string, err error) {
 	idx := filepath.Join(tmp, "theirs.idx")
 	// Seed the index from the merge base's tree first, so a file the base tracked
 	// that now matches a .gitignore rule but is still present in the folder stays
@@ -498,7 +546,7 @@ func (s *Space) commitFolder(ctx context.Context, folder, parent, tmp string) (c
 	if err != nil {
 		return "", nil, err
 	}
-	commit, err = s.commitTree(ctx, tree, "checkpoint theirs", parent)
+	commit, err = s.commitTree(ctx, tree, message, parent)
 	if err != nil {
 		return "", nil, err
 	}
@@ -511,7 +559,7 @@ func (s *Space) commitFolder(ctx context.Context, folder, parent, tmp string) (c
 // holds it). A folder that is not where it was (moved, removed, or not a
 // folder) refuses the update with ErrNoFolder: its files are not gone, only
 // out of reach, and must not be merged in as removed.
-func (s *Space) commitTheirs(ctx context.Context, folders FolderPaths, parent, baseName, tmp string) (string, map[string]string, error) {
+func (s *Space) commitTheirs(ctx context.Context, folders FolderPaths, parent, baseName, message, tmp string) (string, map[string]string, error) {
 	at := func(ref string) (string, error) {
 		p, ok := folders(ref)
 		if !ok {
@@ -527,7 +575,7 @@ func (s *Space) commitTheirs(ctx context.Context, folders FolderPaths, parent, b
 		if err != nil {
 			return "", nil, err
 		}
-		return s.commitFolder(ctx, src, parent, tmp)
+		return s.commitFolder(ctx, src, parent, message, tmp)
 	}
 	idx := filepath.Join(tmp, "theirs.idx")
 	if _, err := s.shadowGitIn(ctx, s.Dir, idx, "read-tree", parent); err != nil {
@@ -588,7 +636,7 @@ func (s *Space) commitTheirs(ctx context.Context, folders FolderPaths, parent, b
 	if err != nil {
 		return "", nil, err
 	}
-	commit, err := s.commitTree(ctx, strings.TrimSpace(string(treeOut)), "checkpoint theirs", parent)
+	commit, err := s.commitTree(ctx, strings.TrimSpace(string(treeOut)), message, parent)
 	if err != nil {
 		return "", nil, err
 	}
