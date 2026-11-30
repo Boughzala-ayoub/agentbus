@@ -1649,7 +1649,7 @@ func copyWall(look func(string) (string, error)) func(engine.Wall, []string) ([]
 		if err != nil {
 			return nil, "", err
 		}
-		args, sum, err := found.Command(w.Dir, wall.Spec{Level: w.Level, Dir: w.Folder, Keep: w.Keep, Deny: w.Deny, Own: w.Own, Hide: w.Hide, NoSockets: w.NoSockets}, argv)
+		args, sum, err := found.Command(w.Dir, wall.Spec{Level: w.Level, Dir: w.Folder, Keep: w.Keep, Deny: w.Deny, Own: w.Own, Read: w.Read, Hide: w.Hide, NoSockets: w.NoSockets}, argv)
 		if err != nil {
 			return nil, "", errors.New("its settings could not be written")
 		}

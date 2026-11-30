@@ -236,6 +236,44 @@ func TestCopyTurnHasNoRules(t *testing.T) {
 	}
 }
 
+// A Copy turn's wall reads, of AgentBus's own folders, only its own and the
+// folder of the API client on its PATH (Config.APIDir): Read names that one
+// folder, so everything else in the data folder is hidden (wall.Spec.Hidden;
+// found 2026-11-30: the owner's token was readable).
+func TestCopyWallReadsTheAPIClientOnly(t *testing.T) {
+	t.Setenv("HOME", realDir(t))
+	path := filepath.Join(t.TempDir(), settings.PolicyFile)
+	writePerm(t, path, "")
+	data := realDir(t)
+	api := filepath.Join(data, "bin")
+	st, err := store.Open(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Wall
+	e, err := New(Config{Store: st, BaseURL: "http://127.0.0.1:1", Settings: settings.NewFiles(filepath.Dir(path)), APIDir: api,
+		Wire: func(string, string, Access) (Launch, error) {
+			return Launch{Path: "/bin/sh", Args: []string{"-c", "true"}}, nil
+		},
+		WallDeny: func() ([]string, []string, error) { return nil, []string{data}, nil }, WallFiles: filepath.Join(data, "walls"),
+		Wall: func(w Wall, argv []string) ([]string, string, error) {
+			got = w
+			return argv, "s", os.Mkdir(w.Dir, 0o700)
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.StopAll(); st.Close() })
+	turn, err := e.Start(Request{Harness: "claude", Folder: realDir(t), Copy: true, Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	<-turn.Done()
+	if !slices.Equal(got.Read, []string{api}) || !slices.Equal(got.Own, []string{data}) {
+		t.Fatalf("wall read %q own %q, want only the API client's folder %s read in %s", got.Read, got.Own, api, data)
+	}
+}
+
 // A runner whose engine cannot build a wall refuses a Copy turn, before
 // anything starts: none set, or the wall's own refusal.
 func TestCopyTurnWithoutWallRefused(t *testing.T) {
@@ -321,7 +359,7 @@ func TestCopyWallRealSrt(t *testing.T) {
 		if !walltest.From(found.Root) {
 			t.Errorf("the wall is from %q, want a bundle in %q", found.Root, walltest.Root())
 		}
-		return found.Command(w.Dir, wall.Spec{Level: w.Level, Dir: w.Folder, Keep: w.Keep, Deny: w.Deny, Own: w.Own, Hide: w.Hide}, argv)
+		return found.Command(w.Dir, wall.Spec{Level: w.Level, Dir: w.Folder, Keep: w.Keep, Deny: w.Deny, Own: w.Own, Read: w.Read, Hide: w.Hide}, argv)
 	})
 	turn, err := e.Start(Request{Harness: "opencode", Folder: folder, Copy: true, Prompt: "hi"})
 	if err != nil {

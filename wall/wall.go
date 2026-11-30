@@ -462,8 +462,12 @@ type Spec struct {
 	// Dir or Keep inside one stays denied: its writes are refused.
 	Deny []string
 	// Own are AgentBus's own folders (its data folder): denied but for the
-	// way to Dir and the folders of Keep in them (Denied).
+	// way to Dir and the folders of Keep in them (Denied), and hidden but for
+	// the way to those and to the folders of Read (Hidden).
 	Own []string
+	// Read are folders in Own the turn reads but never writes: the folder of
+	// AgentBus's API client on its PATH.
+	Read []string
 	// Hide are files no process in the wall reads: the harness's own sign-in
 	// files, so the agent reaches its model through Connect's stand-in.
 	Hide []string
@@ -510,25 +514,63 @@ func (s Spec) Denied() ([]string, error) {
 	for _, d := range s.Deny {
 		add(resolved(d))
 	}
+	carved, err := s.carveOwn(append([]string{s.Dir}, s.Keep...))
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range carved {
+		add(p)
+	}
+	return out, nil
+}
+
+// Hidden is what no process in the wall reads: each of Hide, and each folder
+// of Own carved around Dir, Keep and Read as Denied carves it. Own holds the
+// owner token and sign-ins (found 2026-11-30: readable from a Copy turn). A
+// new entry made later on the way is readable, the same limit as for writes.
+func (s Spec) Hidden() ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, h := range s.Hide {
+		add(resolved(h))
+	}
+	carved, err := s.carveOwn(append(append([]string{s.Dir}, s.Keep...), s.Read...))
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range carved {
+		add(p)
+	}
+	return out, nil
+}
+
+// carveOwn is each folder of Own carved around the way to the folders of
+// keep in it (way, carve).
+func (s Spec) carveOwn(keep []string) ([]string, error) {
+	var out []string
 	for _, o := range s.Own {
 		root := resolved(o)
-		var keep []string
-		for _, k := range append([]string{s.Dir}, s.Keep...) {
+		var ways []string
+		for _, k := range keep {
 			at, in, err := way(o, root, k)
 			if err != nil {
 				return nil, err
 			}
 			if in {
-				keep = append(keep, at)
+				ways = append(ways, at)
 			}
 		}
-		carved, err := carve(root, keep)
+		carved, err := carve(root, ways)
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range carved {
-			add(p)
-		}
+		out = append(out, carved...)
 	}
 	return out, nil
 }
@@ -632,7 +674,7 @@ func resolved(p string) string {
 
 // Settings are the srt settings of s, for srt's library (not its CLI, which
 // requires the domain lists). Copy: writes anywhere but Denied, reads
-// anywhere but Hide, no network filter (no allowedDomains, so srt sets no
+// anywhere but Hidden, no network filter (no allowedDomains, so srt sets no
 // network rule and starts no proxy for the command), every Unix socket open.
 // With NoSockets the one key allowAllUnixSockets is left out, and nothing
 // else changes: on Linux srt then starts the command through its seccomp
@@ -645,9 +687,12 @@ func (s Spec) Settings() (map[string]any, error) {
 	if deny == nil {
 		deny = []string{}
 	}
-	hide := []string{}
-	for _, h := range s.Hide {
-		hide = append(hide, resolved(h))
+	hide, err := s.Hidden()
+	if err != nil {
+		return nil, err
+	}
+	if hide == nil {
+		hide = []string{}
 	}
 	network := map[string]any{
 		// srt reads deniedDomains on every config; no allowedDomains is
@@ -717,7 +762,7 @@ func (w Wall) Command(dir string, s Spec, argv []string) ([]string, string, erro
 		return nil, "", errFiles
 	}
 	// The one check of the result, on the bytes srt is handed (Check).
-	if err := Check(b, s.Deny, s.Own, append([]string{s.Dir}, s.Keep...)); err != nil {
+	if err := Check(b, s.Deny, s.Own, append([]string{s.Dir}, s.Keep...), s.Read); err != nil {
 		return nil, "", err
 	}
 	// And of the two shapes, the one this wall was asked for: a runner whose

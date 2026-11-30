@@ -384,6 +384,53 @@ func TestRealSrtOutputArrivesWhole(t *testing.T) {
 	}
 }
 
+// Through the real wall, a command reads nothing of AgentBus's own folders
+// but its own and the API client's: the owner's token and the stored
+// sign-ins are refused, the client is read (found 2026-11-30: a Copy turn
+// read the owner's token).
+func TestRealSrtHidesTheDataFolder(t *testing.T) {
+	w, here := realWall(t)
+	if !here {
+		return
+	}
+	root := realTemp(t)
+	data, copies := filepath.Join(root, "agentbus"), filepath.Join(root, "agentbus-copies")
+	copyDir := filepath.Join(copies, "ws_a")
+	for _, d := range []string{filepath.Join(data, "bin"), filepath.Join(data, "subscriptions"), copyDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for f, body := range map[string]string{"token": "owner-token", "subscriptions/claude.json": "sign-in", "bin/agentbus-api": "client"} {
+		if err := os.WriteFile(filepath.Join(data, f), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `cat ` + data + `/token > token 2>/dev/null; cat ` + data + `/subscriptions/claude.json > signin 2>/dev/null; ` +
+		`cat ` + data + `/bin/agentbus-api > client; echo done > done`
+	args, _, err := w.Command(filepath.Join(root, "wall"), Spec{Level: Copy, Dir: copyDir, Own: []string{data, copies},
+		Read: []string{filepath.Join(data, "bin")}}, []string{"/bin/sh", "-c", script})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir, cmd.Env = copyDir, Environ(os.Environ())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the wall: %v %s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(copyDir, "done")); err != nil || string(b) != "done\n" {
+		t.Fatalf("the command did not run to its end: %v", err)
+	}
+	for _, f := range []string{"token", "signin"} {
+		if b, _ := os.ReadFile(filepath.Join(copyDir, f)); len(b) != 0 {
+			t.Errorf("the command in the wall read %s: %q", f, b)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(copyDir, "client")); string(b) != "client" {
+		t.Errorf("the API client could not be read in the wall: %q", b)
+	}
+}
+
 // Through the real wall, what the wall itself prints as it starts never
 // reaches the runner, on stdout or on stderr. srt runs its command with
 // bash, which reads a start-up file (BASH_ENV) first: the file prints on

@@ -180,7 +180,8 @@ refused at its start.
   builds with srt, the same for every agent: its commands, hooks, MCP servers and file tools. The
   wall refuses writes to your project folders and to AgentBus's data folder. Anywhere else can be
   written, so Copy does not protect your machine. Package and build caches go to the session's own
-  folder by default, and closing the session removes them. Reads stay open. The network, Docker
+  folder by default, and closing the session removes them. Reads stay open, but for AgentBus's data
+  folder: its token, sign-ins and record are hidden. The network, Docker
   and ssh-agent work as normal. Copy has no permission rules, so nothing waits for you. A runner
   needs srt for Copy. The release tarball and Homebrew bring AgentBus's own tools, pinned, in
   `libexec/agentbus-tools` beside `agentbus`: srt and the Node.js it runs on, the git a copy keeps
@@ -283,7 +284,8 @@ with `agentbus runner -capacity N`.
   program, so the profile is the better choice.
 - **Copy does not hide your secrets.** Reads across your disk stay open, so `~/.aws`, `~/.ssh` and
   git credentials work as in your terminal, and a `.env` in a folder you read is visible. Only the
-  agents' own login files are hidden, so Connect's sign-in is used. Sandbox reads what Copy reads.
+  agents' own login files and AgentBus's data folder are hidden, so Connect's sign-in is used and
+  an agent cannot act as you with AgentBus's own token. Sandbox reads what Copy reads.
 - **Copy can write outside the copy.** The wall keeps your project folders and AgentBus's data
   folder from being written, and srt keeps `.git/hooks`, `.git/config` and shell rc files in the
   copy from being written. Your home, your cache folders and `/tmp` can be written, and a program

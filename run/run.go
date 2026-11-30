@@ -1086,7 +1086,13 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		if t.sandbox {
 			level = WallSandbox
 		}
-		walled = &Wall{Level: level, Folder: t.folder, Keep: keep, Deny: deny, Own: own, Hide: hide, NoSockets: t.wallNoSockets}
+		// The turn runs AgentBus's API client from its folder (APIDir, on its
+		// PATH): the one part of AgentBus's own folders it reads but its own.
+		var read []string
+		if e.cfg.APIDir != "" {
+			read = []string{e.cfg.APIDir}
+		}
+		walled = &Wall{Level: level, Folder: t.folder, Keep: keep, Deny: deny, Own: own, Read: read, Hide: hide, NoSockets: t.wallNoSockets}
 		// Two facts: the harness's own sandbox is off in any wall; its own
 		// permission checks are off in Copy only, which has no rules.
 		spec.InWall = true
@@ -1492,13 +1498,14 @@ func turnSpec(hint, resumeID, model string, w Writes, perm settings.Policy, prom
 // folder of the turn's own for its settings, which the wall denies writes to;
 // Folder is the copy, where the command starts; Keep the turn's own folders
 // besides it (its cache, its home); Deny the folders no process writes; Own
-// AgentBus's folders no process writes but for Folder and Keep in them; Hide
+// AgentBus's folders no process writes but for Folder and Keep in them, and
+// no process reads but for those and Read (the API client's folder); Hide
 // the files no process reads; NoSockets the shape, as the runner's probe
 // found it must be when it allowed the turn (Request.WallNoSockets).
 type Wall struct {
-	Level, Dir, Folder    string
-	Keep, Deny, Own, Hide []string
-	NoSockets             bool
+	Level, Dir, Folder          string
+	Keep, Deny, Own, Read, Hide []string
+	NoSockets                   bool
 }
 
 // WallCopy is the level of every Copy turn's wall, WallSandbox of every

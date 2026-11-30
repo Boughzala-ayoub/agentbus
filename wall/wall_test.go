@@ -118,6 +118,75 @@ func TestDataFolderDeniedWholeForANewCopy(t *testing.T) {
 	}
 }
 
+// The settings srt gets hide AgentBus's data folder from reads, not only the
+// harness's sign-in files: the owner's token in it was readable from a Copy
+// turn, whose network is open (found 2026-11-30).
+func TestCopySettingsHideTheDataFolder(t *testing.T) {
+	root := realTemp(t)
+	data := filepath.Join(root, "agentbus")
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "token"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := Spec{Level: Copy, Dir: filepath.Join(root, "agentbus-copies", "ws_a"), Own: []string{data}}.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden := set["filesystem"].(map[string]any)["denyRead"].([]string); !slices.Contains(hidden, data) {
+		t.Fatalf("denyRead %q: the data folder, and its token, can be read", hidden)
+	}
+}
+
+// AgentBus's own folders are hidden from a turn's reads, carved like its
+// writes: the token, the stored sign-ins, the record and the other sessions'
+// homes and copies are unreadable, while the turn's own copy, cache and home
+// and the API client's folder (Read) are not. Read opens reads only: the API
+// client's folder stays denied to writes (found 2026-11-30: a Copy turn read
+// the owner's token, and with it could Apply past Review).
+func TestHiddenCarvesAroundTheTurnsOwn(t *testing.T) {
+	root := realTemp(t)
+	data, copies := filepath.Join(root, "agentbus"), filepath.Join(root, "agentbus-copies")
+	for _, p := range []string{"agentbus/subscriptions", "agentbus/bin", "agentbus/homes/s_a", "agentbus/homes/s_b", "agentbus/walls",
+		"agentbus-copies/ws_a", "agentbus-copies/.caches/ws_a", "agentbus-copies/.isolation/ws_a", "agentbus-copies/ws_b"} {
+		if err := os.MkdirAll(filepath.Join(root, p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"token", "turns_token", "events.db", "subscriptions/claude.json", "bin/agentbus-api"} {
+		if err := os.WriteFile(filepath.Join(data, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	login := filepath.Join(realTemp(t), ".credentials.json")
+	s := Spec{Dir: filepath.Join(copies, "ws_a"), Keep: []string{filepath.Join(copies, ".caches/ws_a"), filepath.Join(data, "homes/s_a")},
+		Own: []string{data, copies}, Read: []string{filepath.Join(data, "bin")}, Hide: []string{login}}
+	got, err := s.Hidden()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{login, filepath.Join(data, "token"), filepath.Join(data, "turns_token"), filepath.Join(data, "events.db"),
+		filepath.Join(data, "subscriptions"), filepath.Join(data, "homes/s_b"), filepath.Join(data, "walls"),
+		filepath.Join(copies, ".isolation"), filepath.Join(copies, "ws_b")}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("hidden:\n%q\nwant\n%q", got, want)
+	}
+	denied, err := s.Denied()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(denied, filepath.Join(data, "bin")) {
+		t.Fatalf("the API client's folder is writable: denied %q", denied)
+	}
+	// With no Own, only Hide is hidden: a wall of no AgentBus folder.
+	if got, err := (Spec{Dir: filepath.Join(copies, "ws_a"), Hide: []string{login}}).Hidden(); err != nil || !slices.Equal(got, []string{login}) {
+		t.Fatalf("hidden with no own folder: %q %v", got, err)
+	}
+}
+
 // A person's folder is denied whole, whatever it holds: a kept folder inside
 // it (the person's home, registered as a folder) stays denied, so the turn's
 // writes there are refused rather than the folder opened (found in review
