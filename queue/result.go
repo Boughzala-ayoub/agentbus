@@ -19,7 +19,7 @@ type Result struct {
 	Unsettled  bool     `json:"unsettled,omitempty"`
 	Error      string   `json:"error,omitempty"`
 	ModelCalls int      `json:"model_calls,omitempty"`
-	CostUSD    *float64 `json:"cost_usd,omitempty"`
+	CostUSD    *float64 `json:"cost_usd,omitempty" doc:"The turn's cost, as the turn in the record states it. Absent when it is unknown, never 0 for an unknown cost."`
 	// Output, OutputBytes, TimedOut and DurationMS, for an exec job: the end
 	// of what the command wrote to stdout and stderr together (at most
 	// MaxCommandOutput bytes, the end kept), all the bytes it wrote, whether
