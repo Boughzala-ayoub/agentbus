@@ -144,8 +144,13 @@ const (
 // folders, and the runner runs every job it takes; control counts each lane's
 // places (queue/lanes.go), so the person's own turns never wait for delegated
 // work. A runner of protocol 5 runs a fixed number of takes at once, which
-// would put back the limit it no longer knows, so it is refused.
-const ProtocolVersion = 6
+// would put back the limit it no longer knows, so it is refused. 7: a job's
+// workspace says whether its copy was closed since it was last used
+// (copy_closed); a runner never makes a copy again under an id whose copy the
+// record holds open, and fails the turn instead (#197). A runner of protocol 6
+// would remake a missing copy, and one of 7 under a control of 6 would refuse
+// every turn after a close, so each is refused.
+const ProtocolVersion = 7
 
 // Config is what the server needs.
 type Config struct {

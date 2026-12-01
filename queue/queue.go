@@ -712,6 +712,12 @@ type Workspace struct {
 	// since, from a turn whose runner was lost or whose finish was refused,
 	// shows in that diff, as an apply would write it.
 	DiffFrom string `json:"diff_from,omitempty"`
+	// CopyClosed: a close or put-away removed the copy after the last turn,
+	// discard or update that touched it, so the next turn makes a fresh copy
+	// from the folder. While it is false, the copy this row names must be on
+	// its runner: a turn whose copy is gone ends failed, and no copy is made
+	// in its place (#197).
+	CopyClosed bool `json:"copy_closed,omitempty"`
 }
 
 // Attempt is one execution of a job.
@@ -1659,21 +1665,26 @@ func (w *Workspace) setWhere(v string) {
 	}
 }
 
-// workspaceHeadSQL reads the checkpoint a workspace's copy is at (see
-// workspaceOf), from its jobs: each part one read of jobs_workspace. Its
-// arguments are the team and the workspace, three times.
-const workspaceHeadSQL = `SELECT checkpoint FROM (
-		SELECT ended, rowid, COALESCE(json_extract(result, '$.checkpoint'), json_extract(result, '$.changes.to'), '') AS checkpoint
+// workspaceHeadSQL reads the checkpoint a workspace's copy is at, and
+// whether its copy was closed since (see workspaceOf), from its jobs: each
+// part one read of jobs_workspace. Its arguments are the team and the
+// workspace, four times.
+const workspaceHeadSQL = `SELECT checkpoint, closed FROM (
+		SELECT ended, rowid, COALESCE(json_extract(result, '$.checkpoint'), json_extract(result, '$.changes.to'), '') AS checkpoint, 0 AS closed
 			FROM jobs WHERE team = ? AND kind = 'turn' AND ` + jobWorkspace + ` = ?
 			AND ended IS NOT NULL AND attempt IS NOT NULL AND COALESCE(json_extract(result, '$.changeset'), '') != ''
 		UNION ALL
-		SELECT ended, rowid, COALESCE(json_extract(spec, '$.restore'), '') AS checkpoint
+		SELECT ended, rowid, COALESCE(json_extract(spec, '$.restore'), '') AS checkpoint, 0 AS closed
 			FROM jobs WHERE team = ? AND kind = 'discard' AND ` + jobWorkspace + ` = ?
 			AND ended IS NOT NULL AND state = 'finished'
 		UNION ALL
-		SELECT ended, rowid, json_extract(result, '$.update.merged_checkpoint') AS checkpoint
+		SELECT ended, rowid, json_extract(result, '$.update.merged_checkpoint') AS checkpoint, 0 AS closed
 			FROM jobs WHERE team = ? AND kind = 'update' AND ` + jobWorkspace + ` = ?
-			AND ended IS NOT NULL AND state = 'finished' AND COALESCE(json_extract(result, '$.update.merged_checkpoint'), '') != '')
+			AND ended IS NOT NULL AND state = 'finished' AND COALESCE(json_extract(result, '$.update.merged_checkpoint'), '') != ''
+		UNION ALL
+		SELECT ended, rowid, '' AS checkpoint, 1 AS closed
+			FROM jobs WHERE team = ? AND kind IN ('close', 'put_away') AND ` + jobWorkspace + ` = ?
+			AND ended IS NOT NULL AND state = 'finished' AND COALESCE(json_extract(result, '$.kept'), '') = '')
 		ORDER BY ended DESC, rowid DESC LIMIT 1`
 
 // workspaceOf is the workspace of the job's session: the one it continues,
@@ -1702,8 +1713,11 @@ func workspaceOf(db querier, j Job) (*Workspace, error) {
 	// discard after the latest turn moves the copy back, so the dropped turns are
 	// not diffed from again; an update after the latest turn moves it forward to
 	// the merge, so the next turn's diff does not include the folder's own changes
-	// that the update merged in as if the turn had made them.
-	err = db.QueryRow(workspaceHeadSQL, j.Team, key, j.Team, key, j.Team, key).Scan(&w.DiffFrom)
+	// that the update merged in as if the turn had made them. A finished close
+	// or put-away after all of them removed the copy: the next turn makes a
+	// fresh one and diffs from its base. A put-away that kept the copy changed
+	// nothing.
+	err = db.QueryRow(workspaceHeadSQL, j.Team, key, j.Team, key, j.Team, key, j.Team, key).Scan(&w.DiffFrom, &w.CopyClosed)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("queue: read workspace head: %w", err)
 	}
