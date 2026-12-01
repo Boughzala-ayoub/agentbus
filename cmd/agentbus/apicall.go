@@ -73,6 +73,13 @@ func apiLink(dir, self string, l interface{ Printf(string, ...any) }) string {
 		l.Printf("api_client.link_failed step=rename")
 		return ""
 	}
+	// The folder goes first on every turn's PATH, so it is used only while
+	// it holds the link alone: anything else there was put by a turn
+	// (found in review 2026-11-30).
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		l.Printf("api_client.link_failed step=foreign_files")
+		return ""
+	}
 	return dir
 }
 

@@ -29,68 +29,150 @@ func TestCopyDirsBesideTheDataFolder(t *testing.T) {
 	}
 }
 
-// Sessions' homes an earlier build kept in the data folder move beside the
-// copies once, with what is in them: the wall hides the data folder whole, so
-// a home left there could not be used (found in review 2026-11-30). A start
-// with nothing to move, or with homes there already, moves nothing.
-func TestMoveHomes(t *testing.T) {
-	home := t.TempDir()
+// The folders a turn uses beside the copies, its home and the API client's
+// folder, are made at start, and the homes an earlier build kept in the data
+// folder move in: the wall hides the data folder whole (found in review
+// 2026-11-30). A turn of an earlier build could have made either: on this
+// build's first start whatever is at either name is set aside, whatever its
+// modes. A later start, or one after a first one that stopped, never sets
+// aside a home, nor the client's folder a running turn's wall denies.
+func TestTurnFolders(t *testing.T) {
 	quiet := func(string, ...any) {}
-	// Made at start, before any turn could make it, or a link in its place.
-	if got := moveHomes(home, quiet); got != filepath.Join(home+copiesSuffix, ".homes") {
-		t.Fatalf("homes %q, want beside the copies", got)
-	} else if fi, err := os.Lstat(got); err != nil || !fi.IsDir() {
-		t.Fatalf("the homes folder was not made at start: %v", err)
+	mk := func(p string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Remove(filepath.Join(home+copiesSuffix, ".homes")); err != nil {
-		t.Fatal(err)
+	put := func(p string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("kept"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	old := filepath.Join(home, "homes", "s_a")
-	if err := os.MkdirAll(old, 0o700); err != nil {
-		t.Fatal(err)
+	kept := func(p string) bool { _, err := os.Lstat(p); return err == nil }
+	names := func(dir string) []string {
+		var out []string
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			out = append(out, e.Name())
+		}
+		return out
 	}
-	if err := os.WriteFile(filepath.Join(old, ".gitconfig"), []byte("kept"), 0o600); err != nil {
-		t.Fatal(err)
+	newHome := func() string {
+		home := filepath.Join(t.TempDir(), "agentbus")
+		put(filepath.Join(home, "token"))
+		return home
 	}
-	homes := moveHomes(home, quiet)
-	if b, err := os.ReadFile(filepath.Join(homes, "s_a", ".gitconfig")); err != nil || string(b) != "kept" {
-		t.Fatalf("the session's home did not move: %q %v", b, err)
-	}
-	if _, err := os.Lstat(filepath.Join(home, "homes")); !os.IsNotExist(err) {
-		t.Fatalf("the old homes are still in the data folder: %v", err)
-	}
-	// A link where the homes go, as a turn of an earlier build could make, is
-	// replaced by a folder; what it points to is left as it was.
-	if err := os.RemoveAll(homes); err != nil {
-		t.Fatal(err)
-	}
+
+	// A first start: what a turn of an earlier build planted at both names
+	// is set aside and removed, read-only or unreadable as it may be, and
+	// the old homes move in.
+	home := newHome()
+	homes, bin := homesOf(home), apiDirOf(home)
+	put(filepath.Join(home, "homes", "s_a", ".gitconfig"))
+	put(filepath.Join(bin, "git"))
+	mk(filepath.Join(bin, "agentbus-api"), 0o700)
+	mk(bin, 0o300)
 	theirs := t.TempDir()
-	if err := os.Symlink(theirs, homes); err != nil {
+	put(filepath.Join(homes, "s_b", ".bashrc"))
+	if err := os.Symlink(theirs, filepath.Join(homes, "s_b", ".claude")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(old, 0o700); err != nil {
+	put(filepath.Join(homes, "s_b.grants"))
+	put(filepath.Join(homes, "s_a", ".gitconfig"))
+	put(filepath.Join(homes, "locked", "f"))
+	mk(filepath.Join(homes, "locked"), 0o500)
+	mk(homes, 0o300)
+	if got, err := turnFolders(home, quiet); err != nil || got != homes {
+		t.Fatalf("first start: %q %v", got, err)
+	}
+	if n := names(bin); len(n) != 0 {
+		t.Fatalf("the client's folder holds %v, want nothing planted", n)
+	}
+	if n := names(homes); len(n) != 1 || n[0] != "s_a" || kept(filepath.Join(home, "homes")) {
+		t.Fatalf("the homes folder holds %v, want the moved home s_a alone", n)
+	}
+	if n := names(home + copiesSuffix); len(n) != 2 {
+		t.Fatalf("the copies folder holds %v, want what was set aside removed", n)
+	}
+	if n := names(theirs); len(n) != 0 {
+		t.Fatalf("something was written through a planted link: %v", n)
+	}
+
+	// A later start keeps both folders as they are (apiLink refuses a
+	// client's folder that holds anything but the link).
+	put(filepath.Join(bin, "git"))
+	if _, err := turnFolders(home, quiet); err != nil || !kept(filepath.Join(homes, "s_a", ".gitconfig")) || !kept(filepath.Join(bin, "git")) {
+		t.Fatalf("a later start: %v, homes %v, client's folder %v", err, names(homes), names(bin))
+	}
+
+	// A link in the homes' place is set aside, never followed.
+	home = newHome()
+	if err := os.MkdirAll(home+copiesSuffix, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(old, ".gitconfig"), []byte("kept"), 0o600); err != nil {
+	if err := os.Symlink(theirs, homesOf(home)); err != nil {
 		t.Fatal(err)
 	}
-	moveHomes(home, quiet)
-	if fi, err := os.Lstat(homes); err != nil || !fi.IsDir() {
-		t.Fatalf("the link where the homes go was not replaced by a folder: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(homes, "s_a")); err != nil {
-		t.Fatalf("the old homes were not moved past the link: %v", err)
-	}
-	if entries, _ := os.ReadDir(theirs); len(entries) != 0 {
-		t.Fatalf("homes were written through the link: %v", entries)
-	}
-	// Homes in both places: the ones beside the copies are never replaced.
-	if err := os.MkdirAll(old, 0o700); err != nil {
+	if _, err := turnFolders(home, quiet); err != nil {
 		t.Fatal(err)
 	}
-	moveHomes(home, quiet)
-	if _, err := os.Stat(filepath.Join(homes, "s_a", ".gitconfig")); err != nil {
-		t.Fatalf("the homes beside the copies were replaced: %v", err)
+	for _, dir := range []string{homesOf(home), apiDirOf(home)} {
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			t.Fatalf("%s is not a folder of its own: %v", dir, err)
+		}
+	}
+	if n := names(theirs); len(n) != 0 {
+		t.Fatalf("something was written through the link: %v", n)
+	}
+
+	// Old homes beside homes already there (a later build run again after
+	// an earlier one) move in; a home in both places is never replaced.
+	put(filepath.Join(home, "homes", "s_c", ".gitconfig"))
+	if _, err := turnFolders(home, quiet); err != nil || !kept(filepath.Join(homesOf(home), "s_c", ".gitconfig")) {
+		t.Fatalf("old homes did not move in beside the others: %v", err)
+	}
+	put(filepath.Join(home, "homes", "s_c", ".gitconfig"))
+	if _, err := turnFolders(home, quiet); err == nil || !strings.Contains(err.Error(), filepath.Join(home, "homes")) {
+		t.Fatalf("a home in both places: %v, want an error naming the old homes", err)
+	}
+
+	// Homes that cannot move stop a first start, and no new homes are made.
+	// Moved by hand, as the error says, the next start keeps them.
+	home = newHome()
+	put(filepath.Join(home, "homes", "s_a", "transcript.jsonl"))
+	if err := os.Chmod(filepath.Join(home, "homes"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_, err := turnFolders(home, quiet)
+	os.Chmod(filepath.Join(home, "homes"), 0o700)
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(home, "homes")) || kept(homesOf(home)) {
+		t.Fatalf("homes that cannot move: %v, want an error naming them and no new homes", err)
+	}
+	if err := os.Rename(filepath.Join(home, "homes"), homesOf(home)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turnFolders(home, quiet); err != nil || !kept(filepath.Join(homesOf(home), "s_a", "transcript.jsonl")) {
+		t.Fatalf("homes moved by hand were lost on the next start: %v", err)
+	}
+
+	// A marker that cannot be written stops the start before a home moves.
+	home = newHome()
+	put(filepath.Join(home, "homes", "s_a", "transcript.jsonl"))
+	if err := os.Chmod(home, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_, err = turnFolders(home, quiet)
+	os.Chmod(home, 0o700)
+	if err == nil || !strings.Contains(err.Error(), "turn-folders") || !kept(filepath.Join(home, "homes", "s_a", "transcript.jsonl")) || kept(homesOf(home)) {
+		t.Fatalf("a marker that cannot be written: %v, want the start stopped with the homes where they were", err)
 	}
 }
 
@@ -98,8 +180,8 @@ func TestMoveHomes(t *testing.T) {
 // folder, whole or .partial, is moved into it: it holds the token, and a Copy
 // turn's wall hides the data folder whole, never what is beside it (found in
 // review 2026-11-30). Other folders beside it stay. A turn can write beside
-// it: a folder it plants read-only is moved all the same, and a link is left,
-// so neither stops the start. A name taken inside stops it, naming both.
+// it: a folder it plants read-only, or under a name taken inside, is moved
+// all the same, and a link is left, so none of them stops the start.
 func TestMoveCopiesIn(t *testing.T) {
 	parent := t.TempDir()
 	home := filepath.Join(parent, "agentbus")
@@ -144,10 +226,24 @@ func TestMoveCopiesIn(t *testing.T) {
 	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("the link was moved: %v", err)
 	}
-	again := filepath.Join(parent, moved[0])
-	put(filepath.Join(again, "token"))
-	if err := moveCopiesIn(home); err == nil || !strings.Contains(err.Error(), again) {
-		t.Fatalf("a copy whose name is taken inside: %v, want an error naming %s", err, again)
+	// A parent that cannot be listed stops the start: a copy in it could not
+	// be ruled out.
+	if err := os.Chmod(parent, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	err := moveCopiesIn(home)
+	os.Chmod(parent, 0o700)
+	if err == nil || !strings.Contains(err.Error(), parent) {
+		t.Fatalf("a parent that cannot be listed: %v, want an error naming it", err)
+	}
+	// A name taken inside, as a turn can plant one again beside it, moves to a
+	// free name and never stops the start.
+	put(filepath.Join(parent, moved[0], "token"))
+	if err := moveCopiesIn(home); err != nil {
+		t.Fatalf("a copy whose name is taken inside stopped the start: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, moved[0]+".2", "token")); err != nil {
+		t.Fatalf("it was not moved in under a free name: %v", err)
 	}
 }
 

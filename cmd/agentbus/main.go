@@ -889,7 +889,14 @@ func start(c config) (*service, error) {
 		// wall (a legacy toggle), a harness whose relay writes a home file, or a
 		// continuation of a session that already has a clean home — still uses
 		// it (run/run.go decides per turn).
-		homes := moveHomes(c.home, svcLog.Printf)
+		homes, err := turnFolders(c.home, svcLog.Printf)
+		if err != nil {
+			ln.Close()
+			svcLog.Close()
+			st.Close()
+			closeQ()
+			return nil, err
+		}
 		// Every Copy turn runs in a wall (package wall) that writes none of the
 		// person's own folders and hides this data folder whole. What a turn
 		// uses (its copy, cache, home, the API client) is in the copies
@@ -1700,55 +1707,131 @@ func apiDirOf(home string) string {
 	return filepath.Join(workdir, apiDir)
 }
 
-// moveHomes moves the homes an earlier build kept in the data folder, which
-// the wall hides whole, beside the copies, and answers where they are. It
-// makes that folder before any turn runs: made by a turn, it could be a link
-// the next session's home is written through (found in review 2026-11-30).
-func moveHomes(home string, logf func(string, ...any)) string {
-	homes, old := homesOf(home), filepath.Join(home, oldHomesDir)
-	if err := os.MkdirAll(filepath.Dir(homes), 0o700); err != nil || clearNotDir(homes) != nil {
-		logf("homes.not_made")
-		return homes
+// turnFolders makes the folders beside the copies that a turn uses, the
+// sessions' homes and the API client's folder, before any turn runs, moves
+// in the homes an earlier build kept in the data folder (which the wall
+// hides whole), and answers where the homes are. A turn of an earlier build
+// could make names there: a program on every turn's PATH, a home a Direct
+// turn would run in, a link a home is written through. Only this build makes
+// them, so its first start sets aside whatever is at either name, with a
+// marker in the data folder written before any home moves, so a later start
+// never sets aside a home; from then on both are there before any turn runs,
+// and every turn's wall denies them (found in review 2026-11-30). Homes that
+// cannot move stop the start: their sessions would go on in new, empty homes.
+func turnFolders(home string, logf func(string, ...any)) (string, error) {
+	homes, bin := homesOf(home), apiDirOf(home)
+	old, marker := filepath.Join(home, oldHomesDir), filepath.Join(home, turnFoldersMade)
+	if err := os.MkdirAll(filepath.Dir(homes), 0o700); err != nil {
+		return "", fmt.Errorf("the copies folder %s could not be made", filepath.Dir(homes))
 	}
-	if _, err := os.Lstat(old); err == nil {
-		if _, err := os.Lstat(homes); err == nil {
-			logf("homes.not_moved reason=both_there")
-		} else if err := os.Rename(old, homes); err != nil {
-			logf("homes.not_moved reason=rename")
-		} else {
-			logf("homes.moved")
+	if _, err := os.Lstat(marker); err != nil {
+		for _, dir := range []string{bin, homes} {
+			if err := setAside(dir); err != nil {
+				return "", fmt.Errorf("%s could not be moved aside: move it away, then start again", dir)
+			}
+		}
+		if os.WriteFile(marker, nil, 0o600) != nil {
+			return "", fmt.Errorf("%s could not be written", marker)
 		}
 	}
-	if err := os.Mkdir(homes, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		logf("homes.not_made")
+	if clearNotDir(homes) != nil {
+		return "", fmt.Errorf("%s could not be made", homes)
 	}
-	return homes
+	if _, err := os.Lstat(old); err == nil {
+		if err := moveInto(old, homes); err != nil {
+			return "", fmt.Errorf("the sessions' homes in %s could not be moved to %s: move them there, then start again", old, homes)
+		}
+		logf("homes.moved")
+	}
+	for _, dir := range []string{homes, bin} {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", fmt.Errorf("%s could not be made", dir)
+		}
+	}
+	return homes, nil
+}
+
+// turnFoldersMade is the marker, in the data folder, that this build set
+// aside what was at both names on its first start.
+const turnFoldersMade = "turn-folders"
+
+// setAside moves what is at dir, if anything, to a free name beside it that
+// nothing uses, then removes it if it can: a rename takes any tree, and a
+// turn can make one too deep to remove.
+func setAside(dir string) error {
+	if _, err := os.Lstat(dir); err != nil {
+		return nil
+	}
+	to := dir + ".old"
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(to); err != nil {
+			break
+		}
+		to = fmt.Sprintf("%s.old%d", dir, n)
+	}
+	if err := os.Rename(dir, to); err != nil {
+		return err
+	}
+	_ = filepath.WalkDir(to, func(p string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(to)
+	return nil
+}
+
+// moveInto moves the folder old to to, or, with to there already, each entry
+// of old into it, then old itself. An entry whose name is taken stops it.
+func moveInto(old, to string) error {
+	if _, err := os.Lstat(to); err != nil {
+		return os.Rename(old, to)
+	}
+	entries, err := os.ReadDir(old)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		dst := filepath.Join(to, e.Name())
+		if _, err := os.Lstat(dst); err == nil {
+			return fs.ErrExist
+		}
+		if err := os.Rename(filepath.Join(old, e.Name()), dst); err != nil {
+			return err
+		}
+	}
+	return os.Remove(old)
 }
 
 // moveCopiesIn moves into the data folder home the copies of it that the
 // settings upgrade of an earlier build made beside it: they hold its token,
 // and a Copy turn's wall hides the data folder whole, never what is beside it
-// (found in review 2026-11-30). Folders only, made writable first, so a turn
-// cannot plant one that stops the start; one that cannot move stops it.
+// (found in review 2026-11-30). Folders only, made writable first and moved
+// to a free name, so a turn cannot plant one that stops the start; one that
+// cannot move stops it.
 func moveCopiesIn(home string) error {
 	dir, err := filepath.EvalSymlinks(home)
 	if err != nil {
-		return nil
+		return fmt.Errorf("the data folder %s could not be found", home)
 	}
 	parent, base := filepath.Dir(dir), filepath.Base(dir)
 	entries, err := os.ReadDir(parent)
 	if err != nil {
-		return nil
+		return fmt.Errorf("%s could not be listed, so no copy of the data folder beside it, which would hold its token, could be ruled out", parent)
 	}
 	for _, e := range entries {
 		if !e.IsDir() || !settings.IsCopy(base, e.Name()) {
 			continue
 		}
 		from, to := filepath.Join(parent, e.Name()), filepath.Join(dir, e.Name())
-		_ = os.Chmod(from, 0o700)
-		if _, err := os.Lstat(to); err == nil {
-			return fmt.Errorf("%s holds the data folder's token, and %s has one of that name: delete one of them", from, dir)
+		for n := 2; ; n++ {
+			if _, err := os.Lstat(to); err != nil {
+				break
+			}
+			to = filepath.Join(dir, fmt.Sprintf("%s.%d", e.Name(), n))
 		}
+		_ = os.Chmod(from, 0o700)
 		if err := os.Rename(from, to); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("%s holds the data folder's token and could not be moved into it: move it into %s, or delete it", from, dir)
 		}

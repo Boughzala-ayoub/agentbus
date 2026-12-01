@@ -101,6 +101,28 @@ func TestAPILink(t *testing.T) {
 	if apiLink(dir, "", quiet) != "" {
 		t.Error("no program, yet a folder")
 	}
+	// A folder that holds anything but the link, or cannot be read, is not
+	// used: it goes first on every turn's PATH (found in review 2026-11-30).
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := apiLink(dir, "/opt/two/agentbus", quiet); got != "" {
+		t.Fatalf("a folder with a program beside the client: %q, want it refused", got)
+	}
+	if err := os.Remove(filepath.Join(dir, "git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	got := apiLink(dir, "/opt/two/agentbus", quiet)
+	os.Chmod(dir, 0o700)
+	if got != "" {
+		t.Fatalf("a folder that cannot be read: %q, want it refused", got)
+	}
+	if apiLink(dir, "/opt/two/agentbus", quiet) != dir {
+		t.Fatal("the folder with the link alone is refused")
+	}
 	// A link in the folder's place is replaced, never written through.
 	theirs := t.TempDir()
 	if err := os.RemoveAll(dir); err != nil {
