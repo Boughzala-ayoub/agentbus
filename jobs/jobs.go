@@ -19,6 +19,72 @@
 //
 // Tokens are compared by their SHA-256. A runner token is kept only as its
 // hash. Error replies use fixed wording and never quote the request.
+//
+// What the route descriptions (/api/v0/runner/openapi.json) leave to this
+// comment:
+//
+// The model relay (relay.go). A runner that holds no secret sends each model
+// call of its agent to /relay/<anthropic|chatgpt|cloudcode|openrouter|
+// key-<harness>>/..., with the attempt's stand-in as its credential (as
+// Authorization: Bearer, or in X-Goog-Api-Key for agy on a Gemini API key).
+// The relay checks it, adds the real credential, and records the call as a
+// gateway on the agent's machine does. The runner's gateway names each call
+// in the X-Agentbus-Exchange header, and the relay records the call under
+// that name, so a tool.refused the runner sends names the same call. The
+// relay ignores a name of another session's call, of another turn's, or of
+// its own, and the header never reaches a vendor. A call with no current
+// attempt's stand-in is refused (401) and recorded nowhere. A call the relay
+// refuses (403, 503) is recorded with the refusal as its reply. A vendor it
+// cannot reach or read answers 502 with {"error": "control could not reach
+// the model's vendor: <what happened>; cause: <one word>"}, is recorded as a
+// failed model.responded, and the service log gets one
+// gateway.upstream_failed line, never a header, a token or a body. A reply
+// cut off before its end is recorded with "the reply was cut off" in its
+// error, and a request cut off before it arrived whole with "the request did
+// not reach control whole, so no vendor got it". A credential goes only on a
+// call the vendor's adapter records (Calls in package adapter: method, path,
+// and the query keys and values it reads), on the relay and on a gateway of
+// agentbus up alike; any other is answered 403, gets no credential, reaches
+// no vendor, and is recorded as call.refused with the call (method and path,
+// never the query) and why. A reply in a format the adapter does not read (a
+// Content-Type it does not list, such as application/x-protobuf) is not
+// passed on: the agent gets 502, and a call.refused says why. A runner's own
+// gateway takes a call only on the path of a turn it runs now, carrying that
+// turn's stand-in; any other is refused (401, or 403 for another turn's)
+// before it is recorded or sent on.
+//
+// One program per machine. A runner reports its machine's id as
+// capabilities.connector or capabilities.machine (control reads either) and holds that machine's folders, by reference. A job
+// that names a machine (spec.machine) goes to that machine's runner and no
+// other, so a session runs on the machine that holds its folder for its
+// whole life: its copy is made there, its turns run there, its changes are
+// applied there, and a next job of a session goes to the session's runner.
+// The one exception keeps a session made before 0.5 going: a session whose
+// first turn another machine's runner built from a snapshot stays with that
+// runner, and its applies still go to the folder's machine. Each harness of
+// capabilities.harnesses may carry models and models_at: the model names the
+// harness's own cache held after the runner's latest turn of it. The built-in
+// runner of agentbus up is agentbus runner started by up as a process of its
+// own, in a session of its own, so stopping up leaves it and its turns
+// running; it works in up's data folder and keeps apart only its own record
+// and log. It leaves on its own when no agent of its runs and control does
+// not answer, and when up is started from another build once its running
+// jobs have ended; it takes no new job meanwhile. A runner in a Lima VM
+// reaches the Mac's loopback as host.lima.internal, so start the service with
+// -host host.lima.internal.
+//
+// Blobs. A runner reads only its own jobs' blobs: those reached from the jobs
+// of each session it holds an attempt of that has not ended or ended in the
+// last 10 minutes, and from its own jobs of no session (snapshots, changesets
+// and the files they name). Any other gets 403 "this runner holds no job that
+// reads this blob", held or not; sending blobs and asking which are missing
+// are not limited. Every runner keeps its own store in its data folder
+// (blob-cache/), a cache of the server's, and sends only what the server
+// lacks: blobs under 1 MiB a pack at a time, four packs at once, and a bigger
+// one alone by PUT. The server keeps every blob that a snapshot or a
+// changeset of an open session reaches; once a session closes it sweeps (also
+// at start and every hour) and removes each blob nothing reaches that is
+// older than an hour, counting a blob just sent as new.
 package jobs
 
 import (

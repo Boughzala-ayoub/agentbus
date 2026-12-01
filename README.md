@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agentbus-logo-dark.svg">
-  <img alt="AgentBus" src="docs/assets/agentbus-logo-light.svg" width="360">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/agentbus-logo-dark.svg">
+  <img alt="AgentBus" src="assets/agentbus-logo-light.svg" width="360">
 </picture>
 
 **Control every AI agent in a single place.**
@@ -15,7 +15,11 @@
 
 </div>
 
-[![AgentBus 0.6.7: Claude Code builds a change in a copy of your folder, Codex reviews it, and the fix waits in Changes until you Apply. Click to watch the 1-minute demo.](docs/assets/cockpit-067.png)](https://github.com/StaysUp/agentbus/releases/tag/v0.6.7)
+How it fits together: architecture.png
+
+![How AgentBus fits together](architecture.png)
+
+[![AgentBus 0.6.7: Claude Code builds a change in a copy of your folder, Codex reviews it, and the fix waits in Changes until you Apply. Click to watch the 1-minute demo.](assets/cockpit-067.png)](https://github.com/StaysUp/agentbus/releases/tag/v0.6.7)
 
 AgentBus sits between your coding agents and every model vendor. It runs the agents you already
 have (Claude Code, Codex, Antigravity, OpenCode or any OpenRouter model) and tracks every step.
@@ -391,7 +395,7 @@ The running service describes its own API, without the token or the internet:
   Generate a client from it in any language.
 - `http://127.0.0.1:8787/docs/llms.txt`: one short page for coding agents.
 
-Running agents on more than one machine is in [docs/RUNNER_PROTOCOL.md](docs/RUNNER_PROTOCOL.md). Third-party
+Running agents on more than one machine is described at `/api/v0/runner/openapi.json`. Third-party
 code in the binary is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md), the [ROADMAP.md](ROADMAP.md), and
