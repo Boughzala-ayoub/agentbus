@@ -18,6 +18,9 @@ func (codex) Info() Info {
 		Name:    "codex",
 		Label:   "Codex",
 		Product: "the Codex CLI",
+		// https://github.com/openai/codex README, install section; read
+		// 2026-12-01. brew install --cask codex is its other line.
+		Install: "npm install -g @openai/codex",
 		// Answers with network access denied (codex-cli 0.164.0,
 		// 2026-11-05, run under a sandbox profile that denies the network).
 		StatusArgs: []string{"login", "status"},

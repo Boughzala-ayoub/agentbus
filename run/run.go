@@ -437,7 +437,7 @@ func (t *Turn) Ended() Ended { <-t.done; return t.end }
 func missingAgent(agent string) string {
 	product := ""
 	if h, ok := harness.Get(agent); ok {
-		product = h.Info().Product
+		product = h.Info().InstallHint()
 	}
 	return "agent " + agent + " cannot start: the program " + agent + " is not on the service's PATH. " +
 		"Install " + product + " and run " + agent + " once to sign in, then try again. " +

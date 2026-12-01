@@ -128,7 +128,7 @@ An agent reaches its model in one of three ways, its **access**:
 - `api`: the vendor's own API key set in Settings (Anthropic for Claude Code, OpenAI for Codex, Gemini
   for Antigravity). The model is optional.
 
-OpenCode (`npm install -g opencode-ai`) runs on `openrouter` only.
+OpenCode 2 or later (`curl -fsSL https://opencode.ai/v2/install | bash`) runs on `openrouter` only.
 
 ### Use any model
 

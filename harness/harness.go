@@ -43,6 +43,15 @@ const (
 	FormatGemini = "gemini"
 )
 
+// InstallHint is what to install and how, for a reply: Product, then the
+// vendor's command in brackets when there is one.
+func (i Info) InstallHint() string {
+	if i.Install == "" {
+		return i.Product
+	}
+	return i.Product + " (" + i.Install + ")"
+}
+
 // Info is what is fixed about a harness.
 type Info struct {
 	// Name is the harness as an agent names it, such as claude. It is also
@@ -54,6 +63,11 @@ type Info struct {
 	// Product is what to install, for the reply when the program is
 	// missing, such as "the Codex CLI".
 	Product string
+	// Install is the vendor's own install command for a machine with a
+	// shell, copied from the vendor's page (the URL and the date it was
+	// read are in the harness's file). "" for a harness with nothing to
+	// install.
+	Install string
 	// Program, when set, is the absolute path of the program a turn starts,
 	// in place of Name looked up on PATH.
 	Program string

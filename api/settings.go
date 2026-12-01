@@ -133,7 +133,7 @@ var settingsRoutes = []route{
 	{method: "PATCH", path: "/api/v0/settings/permissions", op: "patchPermissions", action: run.ActAdmin,
 		tag:     "Settings",
 		summary: "Change some policy keys",
-		doc: "Change only the keys the body holds, as nested JSON such as {\"agent_api\":{\"tools\":false}}. A key left out keeps what it holds now. " +
+		doc: "Change only the keys the body holds, as nested JSON such as {\"limits\":{\"max_depth\":1}}. A key left out keeps what it holds now. " +
 			"Each key sent is kept as the person's own, even when its value is the default, so a later build that changes that default keeps it. " +
 			"This is how the cockpit's Settings saves: only what the person changed, never a full copy with the defaults filled in. " +
 			"A key sent as null is no change: a key cannot be returned to the default here; PUT replaces the policy whole.\n\n" +

@@ -212,7 +212,7 @@ log run.refused agent=claude access=openrouter reason=wire
 refused 400 the service's environment already sends this agent to another endpoint; unset it and restart agentbus
 === claude missing
 --- turn t_1 harness="claude" access="" model=""
-refused 400 agent claude cannot start: the program claude is not on the service's PATH. Install Claude Code and run claude once to sign in, then try again. If it is installed, start agentbus from a shell where claude runs.
+refused 400 agent claude cannot start: the program claude is not on the service's PATH. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash) and run claude once to sign in, then try again. If it is installed, start agentbus from a shell where claude runs.
 log run.refused agent=claude program=claude reason=not_on_path
 === claude odd folder
 --- turn t_1 harness="claude" access="" model=""
@@ -1083,7 +1083,7 @@ log run.refused agent=codex access=openrouter reason=wire
 refused 400 the service's environment already sends this agent to another endpoint; unset it and restart agentbus
 === codex missing
 --- turn t_1 harness="codex" access="" model=""
-refused 400 agent codex cannot start: the program codex is not on the service's PATH. Install the Codex CLI and run codex once to sign in, then try again. If it is installed, start agentbus from a shell where codex runs.
+refused 400 agent codex cannot start: the program codex is not on the service's PATH. Install the Codex CLI (npm install -g @openai/codex) and run codex once to sign in, then try again. If it is installed, start agentbus from a shell where codex runs.
 log run.refused agent=codex program=codex reason=not_on_path
 === codex odd folder
 --- turn t_1 harness="codex" access="" model=""
@@ -2565,7 +2565,7 @@ log run.refused agent=agy access=openrouter reason=wire
 refused 400 the service's environment already sends this agent to another endpoint; unset it and restart agentbus
 === agy missing
 --- turn t_1 harness="agy" access="" model=""
-refused 400 agent agy cannot start: the program agy is not on the service's PATH. Install the Antigravity CLI (agy) and run agy once to sign in, then try again. If it is installed, start agentbus from a shell where agy runs.
+refused 400 agent agy cannot start: the program agy is not on the service's PATH. Install the Antigravity CLI (curl -fsSL https://antigravity.google/cli/install.sh | bash) and run agy once to sign in, then try again. If it is installed, start agentbus from a shell where agy runs.
 log run.refused agent=agy program=agy reason=not_on_path
 === agy odd folder
 --- turn t_1 harness="agy" access="" model=""
@@ -3235,7 +3235,7 @@ log run.refused agent=opencode reason=harness_setting
 refused 400 the service's environment already sends this agent to another endpoint; unset it and restart agentbus
 === opencode missing
 --- turn t_1 harness="opencode" access="openrouter" model="z-ai/glm-5.3-flash"
-refused 400 agent opencode cannot start: the program opencode is not on the service's PATH. Install OpenCode 2 or later (npm install -g opencode-ai) and run opencode once to sign in, then try again. If it is installed, start agentbus from a shell where opencode runs.
+refused 400 agent opencode cannot start: the program opencode is not on the service's PATH. Install OpenCode 2 or later (curl -fsSL https://opencode.ai/v2/install | bash) and run opencode once to sign in, then try again. If it is installed, start agentbus from a shell where opencode runs.
 log run.refused agent=opencode program=opencode reason=not_on_path
 === opencode folder holds the data folder
 --- turn t_1 harness="opencode" access="openrouter" model="z-ai/glm-5.3-flash"

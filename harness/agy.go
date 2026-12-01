@@ -16,7 +16,10 @@ func (agy) Info() Info {
 	return Info{
 		Name:    "agy",
 		Label:   "Antigravity",
-		Product: "the Antigravity CLI (agy)",
+		Product: "the Antigravity CLI",
+		// https://antigravity.google/docs/getting-started?tab=cli, macOS /
+		// Linux; read 2026-12-01.
+		Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 		// agy has no offline sign-in status command, so a runner reports
 		// it found but says nothing of its sign-in.
 		StatusArgs: nil,
