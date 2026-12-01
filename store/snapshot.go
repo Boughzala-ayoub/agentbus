@@ -26,16 +26,16 @@ type Snapshot struct {
 // Session is one session in a snapshot.
 type Session struct {
 	ID      string    `json:"id"`
-	Harness string    `json:"agent" doc:"From the session's latest turn.started or run that names one. Empty for a session no run started."`
+	Harness string    `json:"agent" doc:"From the session's latest turn.started or run that names one, passing over a turn with no model (agent shell, continuity none). Empty for a session no such run started."`
 	Client  string    `json:"client" doc:"The harness, from its latest event that named one."`
-	Folder  string    `json:"folder" doc:"From the session's latest turn.started or run that names one. Empty for a session no run started."`
+	Folder  string    `json:"folder" doc:"From the session's latest turn.started or run that names one, passing over a turn with no model. Empty for a session no such run started."`
 	Started time.Time `json:"started"`
 	Last    time.Time `json:"last"`
 	Open    bool      `json:"open" doc:"A run's child for this session is running: a run.started without its run.ended."`
 	Turns   int       `json:"turns"`
 	// FirstAgent stays put when a later turn runs on another harness, so a
 	// list grouped by it keeps the session in one place.
-	FirstAgent   string `json:"first_agent,omitempty" doc:"The agent (harness) of the session's first turn.started or run that names one. A later turn may run on another agent; agent is then that one's, and first_agent stays. Absent for a session no run started."`
+	FirstAgent   string `json:"first_agent,omitempty" doc:"The agent (harness) of the session's first turn.started or run that names one, passing over a turn with no model (agent shell). A later turn may run on another agent; agent is then that one's, and first_agent stays. Absent for a session no such run started."`
 	FirstAgentID string `json:"first_agent_id,omitempty" doc:"The saved agent's id from the same event as first_agent: the saved agent the session started on. Absent when that turn named a harness alone, or no run started the session."`
 	// Origin is the origin of the session's first turn: who started the session
 	// when the person did not. kind asked marks a session another agent's turn

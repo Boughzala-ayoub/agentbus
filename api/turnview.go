@@ -25,6 +25,7 @@ type Turn struct {
 	// (the single turn), read from the record at request time. The turn list
 	// leaves them empty: it carries facts only.
 	Prompt string `json:"prompt,omitempty" doc:"Only on GET /api/v0/turns/{id}: the person's whole words from the turn's turn.started. Absent on the turn list, and absent here when the turn has no prompt text. For a queued turn it is the prompt it was asked with."`
+	Output string `json:"output,omitempty" doc:"Only on GET /api/v0/turns/{id}, for a turn with no model (agent shell) once it ended: the end of what its command line wrote to stdout and stderr together, at most 16 KiB, from its run.ended. output_bytes says how much it wrote in all. Absent on the turn list, and for any other turn."`
 	Reply  string `json:"reply,omitempty" doc:"Only on GET /api/v0/turns/{id}: the whole text of the reply to the turn's last model call, read from the record. Absent on the turn list, and absent here while that reply has not come, when it carried no text, or when the turn has no calls."`
 	// Replies are every answer the turn gave, oldest first (store.TurnAnswers).
 	Replies []store.Answer `json:"replies,omitempty" doc:"Only on GET /api/v0/turns/{id}: every answer the turn gave, oldest first, each with its whole text and the time of its turn.completed. A turn can answer more than once, as when Claude Code resumes after its own background command ends; reply is the last answer's text once the turn has ended. Absent on the turn list, and absent here until the turn has answered."`
@@ -304,6 +305,10 @@ func (a *API) oneTurn(w http.ResponseWriter, r *http.Request, id string) (Turn, 
 		}
 		if ok {
 			v.Prompt, v.Reply = prompt, reply
+		}
+		if v.Output, err = a.cfg.Store.TurnOutput(v.Session, v.ID); err != nil {
+			a.internal(w)
+			return Turn{}, false, err
 		}
 		if v.Replies, err = a.cfg.Store.TurnAnswers(v.Session, v.ID); err != nil {
 			a.internal(w)

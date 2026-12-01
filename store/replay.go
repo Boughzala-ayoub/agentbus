@@ -103,6 +103,21 @@ func (s *Store) TurnText(session, turn string) (prompt, reply string, found bool
 	return p.String, r.String, true, nil
 }
 
+// TurnOutput reads the end of what a turn with no model wrote, from its
+// run.ended (at most 16 KiB): "" for any other turn, and before it ended.
+func (s *Store) TurnOutput(session, turn string) (string, error) {
+	var out sql.NullString
+	err := s.r.QueryRow(`SELECT json_extract(data, '$.output') FROM events
+		WHERE session = ? AND turn = ? AND kind = 'run.ended' ORDER BY seq DESC LIMIT 1`, session, turn).Scan(&out)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: read a turn's output: %w", err)
+	}
+	return out.String, nil
+}
+
 // Answer is one answer of a turn: the text of a reply that ended it, and when.
 type Answer struct {
 	Text string    `json:"text" doc:"The reply's whole text."`
@@ -159,7 +174,8 @@ const TranscriptTextMax = 16 << 10
 // TranscriptTurns bounds how many turns Transcript reads: the newest.
 const TranscriptTurns = 50
 
-// Transcript reads the session's newest turns, oldest first, as plain text.
+// Transcript reads the session's newest turns, oldest first, as plain text,
+// but a turn with no model (inConversation).
 // A turn's reply pairs with its last model call as in Turns. The prompt is
 // the person's own words, never an earlier turn's transcript (context).
 func (s *Store) Transcript(session string) ([]TranscriptTurn, error) {
@@ -168,6 +184,7 @@ func (s *Store) Transcript(session string) ([]TranscriptTurn, error) {
 				(SELECT MAX(c.seq) FROM events c WHERE c.session = e.session AND c.turn = e.turn
 					AND c.kind = 'model.requested') AS last_call
 			FROM events e WHERE e.session = ? AND e.kind = 'turn.started' AND e.turn <> ''
+				AND COALESCE(json_extract(e.data, '$.continuity'), '') <> 'none'
 			ORDER BY e.seq DESC LIMIT ?
 		), u AS (
 			SELECT t.seq, t.last_call,
@@ -223,10 +240,12 @@ func cutText(head []byte, total int64) (string, bool) {
 	return string(head[:n]), int64(n) < total
 }
 
-// SessionTurns lists the session's turn ids, newest first.
+// SessionTurns lists the session's turn ids, newest first, but a turn with no
+// model (inConversation): own replay chains a turn's history to the turn
+// before it, which must have one.
 func (s *Store) SessionTurns(session string) ([]string, error) {
 	rows, err := s.r.Query(`SELECT turn FROM events WHERE session = ? AND kind = 'turn.started' AND turn <> ''
-		ORDER BY seq DESC`, session)
+		AND `+inConversation+` ORDER BY seq DESC`, session)
 	if err != nil {
 		return nil, fmt.Errorf("store: read turns: %w", err)
 	}

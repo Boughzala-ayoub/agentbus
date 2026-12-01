@@ -564,7 +564,11 @@ type Event struct {
 	// ErrorTail, only on a run's run.ended of a child that exited with
 	// an error and was not stopped: the last lines it wrote to stderr,
 	// bounded, with anything shaped like a secret hidden.
-	ErrorTail string `json:"error_tail,omitempty" doc:"On a run's run.ended of an agent that exited with an error: the last lines it wrote to stderr, at most 20 lines and 2 KiB, with anything shaped like a token or key replaced by [hidden]. Absent when it exited 0, was stopped, or wrote nothing there, and when all it kept is one line whose start was cut (it may begin inside a secret)."`
+	// Output and OutputBytes, only on the run.ended of a turn with no model
+	// (agent shell): the end of what its command line wrote.
+	Output      string `json:"output,omitempty" doc:"On the run.ended of a turn with no model (agent shell): the end of what its command line wrote to stdout and stderr together, at most 16 KiB, as valid UTF-8."`
+	OutputBytes int64  `json:"output_bytes,omitempty" doc:"With output: all the bytes the command line wrote, kept or not."`
+	ErrorTail   string `json:"error_tail,omitempty" doc:"On a run's run.ended of an agent that exited with an error: the last lines it wrote to stderr, at most 20 lines and 2 KiB, with anything shaped like a token or key replaced by [hidden]. Absent when it exited 0, was stopped, or wrote nothing there, and when all it kept is one line whose start was cut (it may begin inside a secret)."`
 	// State, only on a run's run.ended: how the turn ended, as the
 	// turn list says it (finished, failed or stopped). With failed, Error
 	// says why (ErrorLine).
@@ -608,9 +612,10 @@ type Event struct {
 	// Stopped, only on a run's run.ended: the person stopped the turn
 	// (POST /api/v0/turns/{id}/stop) while its child ran.
 	Stopped bool `json:"stopped,omitempty" doc:"On a run's run.ended: the person stopped the turn with POST /api/v0/turns/{id}/stop while its child ran. The session's next turn continues after it, told that the person stopped it."`
-	// Continuity, only on a next turn's turn.started: how it reaches the
-	// session's earlier turns, "replay", "resume" or "transcript".
-	Continuity string `json:"continuity,omitempty" doc:"On the turn.started of a session's next turn started by POST /api/v0/turns: replay (own replay, see replay_from), resume (the vendor's resume_id) or transcript (the turn's harness differs from the previous turn's, or the previous turn's history cannot be rebuilt, so it got the earlier turns as plain text, see context). Absent on a first turn."`
+	// Continuity, on a next turn's turn.started: how it reaches the
+	// session's earlier turns, "replay", "resume" or "transcript"; "none" on
+	// the turn.started and run.started of any turn with no model.
+	Continuity string `json:"continuity,omitempty" doc:"On the turn.started of a session's next turn started by POST /api/v0/turns: replay (own replay, see replay_from), resume (the vendor's resume_id) or transcript (the turn's harness differs from the previous turn's, or the previous turn's history cannot be rebuilt, so it got the earlier turns as plain text, see context). none, on the turn.started and run.started of a turn with no model (agent shell), first or not: it ran its own command line, took no earlier turn and is no part of the conversation, so the session's next turn continues from the turn before it. Absent on any other first turn."`
 	// Context, only on the turn.started of a next turn: the earlier turns as
 	// plain text when its continuity is transcript (before 0.5, then the
 	// person's shell commands since the previous turn). The agent's prompt

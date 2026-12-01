@@ -590,7 +590,7 @@ func (s *Store) Page(after int64, f Filter, limit, maxBytes int) (recs []Record,
 type Continuation struct {
 	Known bool // the store has events of the session (session.created included)
 	// Ran is true when the session has a prior run (a turn.started or
-	// run.started), so a next turn continues it. A session with only a
+	// run.started) of a turn with a model, so a next turn continues it. A session with only a
 	// session.created and no run has not run: its next turn is its first. It
 	// tells a continuation from a first turn without reading the agent, which a
 	// gateway session leaves empty.
@@ -617,15 +617,25 @@ type Continuation struct {
 	ResumeStale bool
 }
 
+// inConversation passes over the events of a turn with no model (continuity
+// none, run.ByNone), such as a person's "!" line: it takes no part in the
+// conversation, so the next turn continues from the turn before it, and a
+// session whose only turns had no model has not run. Every reader of "the
+// session's agent" uses it (Continuation, SessionHarness, the snapshot's
+// agent and first_agent), and so do SessionTurns and Transcript, so replay,
+// the transcript, the first turn and the session's row all agree. The
+// folder (sessionFolder) needs none: a turn's folder is its session's.
+const inConversation = `COALESCE(json_extract(data, '$.continuity'), '') <> 'none'`
+
 // Continuation reads what the session's next turn needs, as of now.
 func (s *Store) Continuation(id string) (Continuation, error) {
 	var c Continuation
 	var agent, folder, folderRef, resume, agentID, access, keyEnv, model sql.NullString
 	err := s.r.QueryRow(`WITH latest AS (SELECT data FROM events
-				WHERE session = ?1 AND `+agentFrom+` ORDER BY seq DESC LIMIT 1)
+				WHERE session = ?1 AND `+agentFrom+` AND `+inConversation+` ORDER BY seq DESC LIMIT 1)
 		SELECT
 			EXISTS(SELECT 1 FROM events WHERE session = ?1),
-			EXISTS(SELECT 1 FROM events WHERE session = ?1 AND kind IN ('turn.started', 'run.started')),
+			EXISTS(SELECT 1 FROM events WHERE session = ?1 AND kind IN ('turn.started', 'run.started') AND `+inConversation+`),
 			(SELECT json_extract(data, '$.agent') FROM latest),
 			(SELECT json_extract(data, '$.folder') FROM latest),
 			(SELECT json_extract(data, '$.folder_ref') FROM latest),
@@ -665,7 +675,7 @@ func (s *Store) Continuation(id string) (Continuation, error) {
 func (s *Store) SessionHarness(session string) (string, error) {
 	var agent sql.NullString
 	err := s.r.QueryRow(`SELECT json_extract(data, '$.agent') FROM events
-		WHERE session = ?1 AND `+agentFrom+` ORDER BY seq DESC LIMIT 1`, session).Scan(&agent)
+		WHERE session = ?1 AND `+agentFrom+` AND `+inConversation+` ORDER BY seq DESC LIMIT 1`, session).Scan(&agent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

@@ -574,7 +574,11 @@ func (e *Engine) next(req Request) (*Turn, error) {
 	// transcript says that instead of naming a switch of agent.
 	lost := false
 	continuity := e.Continuity(agent)
-	if agent != c.Harness || (continuity == ByReplay && !(replayLayout(agent, access) && replayLayout(c.Harness, c.Access))) {
+	if h, ok := harness.Get(agent); ok && h.Info().NoModel {
+		// A turn with no model runs its own line: it takes no part in the
+		// conversation (ByNone), so none is read for it.
+		continuity = ByNone
+	} else if agent != c.Harness || (continuity == ByReplay && !(replayLayout(agent, access) && replayLayout(c.Harness, c.Access))) {
 		continuity = ByTranscript
 		if context, err = e.transcript(session, len(req.Prompt), transcriptHead); err != nil {
 			return fail(storeFailed)
@@ -663,9 +667,9 @@ func (e *Engine) next(req Request) (*Turn, error) {
 		agentID: agentID, access: access, keyEnv: keyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
 		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
 		settings: req.Settings, rulesErr: req.RulesError}
-	if from != "" || continuity == ByTranscript {
+	if from != "" || continuity == ByTranscript || continuity == ByNone {
 		// A fresh child: the history comes from the gateway, or from the
-		// transcript in its prompt.
+		// transcript in its prompt, or it has none.
 		t.resumeID = ""
 	}
 	return e.start(t)
@@ -686,6 +690,14 @@ const (
 	// text (transcript.go), then the person's words. The turn's turn.started
 	// keeps that text in context.
 	ByTranscript = "transcript"
+	// ByNone: the turn has no model (harness.Info.NoModel), such as a
+	// person's "!" line in the session's chat. It runs its own line, gets no
+	// earlier turn, and leaves no conversation: the session's next turn
+	// continues from the turn before it, as if it were not there (the store's
+	// Continuation, SessionTurns and Transcript pass over it). What it wrote
+	// is in the folder, where the next turn sees it. Its turn.started and
+	// run.started both say so, so the record alone tells it apart.
+	ByNone = "none"
 )
 
 // Continuity says how agent's next turns continue a session. A harness with a
@@ -760,6 +772,18 @@ type turn struct {
 // nothing started, or once the child's run.ended is stored.
 func (e *Engine) start(t turn) (*Turn, error) {
 	h, _ := harness.Get(t.harness) // Start and next checked it (KnownHarness)
+	if h.Info().NoModel {
+		// A first turn too: the record says it took no part in the
+		// conversation, so a later turn of the session passes over it.
+		t.continuity = ByNone
+	}
+	// run.started names the continuity only for ByNone: the store's
+	// Continuation reads the session's agent from it too, and must pass over
+	// a turn with no model there as well.
+	runContinuity := ""
+	if t.continuity == ByNone {
+		runContinuity = ByNone
+	}
 	started := false
 	var tok string // the turn's own token, once minted
 	defer func() {
@@ -1130,7 +1154,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	// folder, and a store that cannot write starts nothing.
 	if _, _, err := e.cfg.Store.Append(event.Event{ID: newEventID(), Kind: event.RunStarted,
 		Time: e.cfg.Now().UTC(), Session: t.session, Turn: t.id, Hold: holdID, Harness: t.harness, Folder: t.folder, FolderRef: t.folderRef,
-		AgentID: t.agentID, Access: t.access, KeyEnv: t.keyEnv, Model: t.model}); err != nil {
+		AgentID: t.agentID, Access: t.access, KeyEnv: t.keyEnv, Model: t.model, Continuity: runContinuity}); err != nil {
 		return nil, storeFailed
 	}
 	// run.started is stored, so on any failure below the hold must close,
@@ -1254,22 +1278,29 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			tail = errorTail(b, cut, hide...)
 			why = h.Info().Plain(errorReason(b, cut, code, hide...))
 		}
+		// A harness with no model: its result is the end of its output, kept
+		// on its run.ended so the record holds what it printed (a person's
+		// "!" line reads it there; an asked one's result carries it too).
+		var output string
+		var outputBytes int64
+		if noModel {
+			b, _ := out.Bytes()
+			if len(b) > NoModelOutput {
+				b = b[len(b)-NoModelOutput:]
+			}
+			output, outputBytes = strings.ToValidUTF8(string(b), ""), wrote.n.Load()
+		}
 		if _, _, err := e.cfg.Store.Append(event.Event{ID: newEventID(), Kind: event.RunEnded,
 			Time: ended.UTC(), Session: t.session, Turn: t.id, Hold: holdID, ExitCode: &code, ResumeID: ids.ID(),
-			Unsettled: unsettled, Stopped: stopped, ErrorTail: tail, State: state, Error: why}); err != nil {
+			Unsettled: unsettled, Stopped: stopped, ErrorTail: tail, State: state, Error: why,
+			Output: output, OutputBytes: outputBytes}); err != nil {
 			// The session reads open until the next start.
 			e.cfg.Logf("run.unclosed session=%s turn=%s hold=%s reason=store", t.session, t.id, holdID)
 		}
 		e.readModels(t.session, t.harness)
 		e.runs.release(cmd, t.session)
 		res.end = Ended{ExitCode: code, Stopped: stopped, Unsettled: unsettled}
-		if noModel {
-			b, _ := out.Bytes()
-			if len(b) > NoModelOutput {
-				b = b[len(b)-NoModelOutput:]
-			}
-			res.end.Output, res.end.OutputBytes = strings.ToValidUTF8(string(b), ""), wrote.n.Load()
-		}
+		res.end.Output, res.end.OutputBytes = output, outputBytes
 		close(res.done)
 	}()
 	return res, nil

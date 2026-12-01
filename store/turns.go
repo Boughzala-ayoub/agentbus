@@ -60,6 +60,10 @@ type Turn struct {
 	Discarded bool   `json:"discarded,omitempty" doc:"The turn's file changes were dropped by a discard of its workspace. Its conversation stays in the record; its edits are gone from the copy, as after a discard."`
 	Error     string `json:"error,omitempty" doc:"A failed run's turn: why it failed, why its child could not start, from its run.ended; else the error of its last model call's reply, when the vendor or control's relay refused that call with a status other than 200; else its run.ended's error: the agent's own error line from its stderr (the first line that starts with error or fatal, else the first that is not a list item, at most 300 bytes), or its exit code. A failure its harness knows reads in plain words that say what to do, and the agent's line is then in error_tail. Its state is then failed. A turn from before 0.5.7 whose run.ended has no error takes the error line of error_tail."`
 	ErrorTail string `json:"error_tail,omitempty" doc:"A run's turn whose agent exited with an error: the last lines it wrote to stderr, from its run.ended (at most 20 lines and 2 KiB, anything shaped like a secret hidden)."`
+	// OutputBytes: how much a turn with no model's command line wrote, from
+	// its run.ended. The output itself is text, which the list never carries:
+	// the single turn reads it (TurnOutput).
+	OutputBytes int64 `json:"output_bytes,omitempty" doc:"A turn with no model (agent shell), once it ended: all the bytes its command line wrote to stdout and stderr, kept or not. GET /api/v0/turns/{id} gives the end of it in output. Absent for any other turn, and for one that wrote nothing."`
 	// Origin, from the turn's turn.started: who started it when the person
 	// did not.
 	Origin *event.Origin `json:"origin,omitempty" doc:"From the turn's turn.started: who started this turn when the person did not. kind result marks a delivered result: AgentBus started the turn, and its prompt is the result of work this session asked for. kind asked marks a turn another agent's turn asked for. Absent for a turn the person started."`
@@ -175,6 +179,7 @@ func turnTotalsSQL(n int) string {
 			MAX(CASE WHEN kind = 'run.ended' THEN json_extract(data, '$.exit_code') END),
 			MAX(CASE WHEN kind = 'run.ended' THEN COALESCE(json_extract(data, '$.error'), '') END),
 			MAX(CASE WHEN kind = 'run.ended' THEN COALESCE(json_extract(data, '$.error_tail'), '') END),
+			MAX(CASE WHEN kind = 'run.ended' THEN json_extract(data, '$.output_bytes') END),
 			COALESCE(MAX(CASE WHEN kind = 'run.ended' THEN json_extract(data, '$.stopped') END), 0),
 			COALESCE(MAX(CASE WHEN kind = 'run.ended' THEN json_extract(data, '$.unsettled') END), 0),
 			MAX(CASE WHEN kind = 'turn.completed' THEN time END),
@@ -306,11 +311,12 @@ func (s *Store) Turns(q TurnQuery) (TurnList, error) {
 		var cost float64
 		var closedAt, exitCode, completedAt sql.NullInt64
 		var closeErr, errTail, outcome sql.NullString
+		var outputBytes sql.NullInt64
 		if err := rows.Scan(&session, &turn, &withUsage, &usageMissing,
 			&u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens,
 			&u.CacheWrite5mTokens, &u.CacheWrite1hTokens, &u.CacheWrite30mTokens, &u.CacheWrite12hTokens,
 			&outputIncomplete, &cost, &costMissing,
-			&opened, &closed, &closedAt, &exitCode, &closeErr, &errTail, &stopped, &unsettled, &completedAt, &outcome); err != nil {
+			&opened, &closed, &closedAt, &exitCode, &closeErr, &errTail, &outputBytes, &stopped, &unsettled, &completedAt, &outcome); err != nil {
 			return list, fmt.Errorf("store: read turns: %w", err)
 		}
 		i, ok := at[key{session, turn}]
@@ -337,6 +343,7 @@ func (s *Store) Turns(q TurnQuery) (TurnList, error) {
 			t.Unsettled = unsettled
 			t.Error = closeErr.String
 			t.ErrorTail = errTail.String
+			t.OutputBytes = outputBytes.Int64
 			switch {
 			case stopped:
 				t.State = TurnStopped

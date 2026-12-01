@@ -447,9 +447,10 @@ func (s *Store) foldRange(lo, hi int64) (*fold, error) {
 		}
 	}
 	// The latest turn or run that names them gives the agent and the folder
-	// (agentFrom).
+	// (agentFrom), but a turn with no model (inConversation): a "!" line is
+	// not the session's agent.
 	if err := each(`SELECT session, COALESCE(json_extract(data, '$.agent'), ''), COALESCE(json_extract(data, '$.folder'), ''), MAX(seq)
-		FROM events WHERE `+inRange+` AND `+agentFrom+` GROUP BY session`, func(rows *sql.Rows) error {
+		FROM events WHERE `+inRange+` AND `+agentFrom+` AND `+inConversation+` GROUP BY session`, func(rows *sql.Rows) error {
 		var id string
 		var v atSeq[[2]string]
 		if err := rows.Scan(&id, &v.v[0], &v.v[1], &v.seq); err != nil {
@@ -463,7 +464,7 @@ func (s *Store) foldRange(lo, hi int64) (*fold, error) {
 	// The first that names an agent gives first_agent, and its saved agent
 	// first_agent_id, both from one event.
 	if err := each(`SELECT session, json_extract(data, '$.agent'), COALESCE(json_extract(data, '$.agent_id'), ''), MIN(seq)
-		FROM events WHERE `+inRange+` AND `+agentFrom+` GROUP BY session`, func(rows *sql.Rows) error {
+		FROM events WHERE `+inRange+` AND `+agentFrom+` AND `+inConversation+` GROUP BY session`, func(rows *sql.Rows) error {
 		var id string
 		var v atSeq[[2]string]
 		if err := rows.Scan(&id, &v.v[0], &v.v[1], &v.seq); err != nil {
