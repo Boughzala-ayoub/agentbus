@@ -220,3 +220,85 @@ func TestRanTurnKeepsTheFailedTurn(t *testing.T) {
 		t.Fatalf("plan %+v, want t_sh2 recovering from t2", plan)
 	}
 }
+
+// A turn that ran no model stays in the history once the budget summarises
+// the turns around it: the summary keeps its line, its exit code and its
+// output's end, in each format, until a step leaves its log out with the
+// oldest. (Before, the summary kept only the model's words, so the entry
+// left the history and AgentBus's note after it pointed at nothing.)
+func TestRanTurnKeptBySummary(t *testing.T) {
+	for _, s := range []session{claudeSession, codexSession, chatSession} {
+		s.ranAfter = 2
+		ps := s.run(t, 16, 12000)
+		summarised := 0
+		for i := 3; i < len(ps); i++ {
+			all := string(joinArray(ps[i].first))
+			text := ""
+			for _, m := range ps[i].first {
+				if strings.Contains(string(m), "Earlier turns of this session") {
+					text = summaryOf(t, s, m)
+				}
+			}
+			left, logs := parseSummary(text)
+			gone := left.n > 0 && (left.oldest == "t1" || left.oldest == "t2") && (left.newest != "t1")
+			if gone {
+				continue // t2's log, with the entry, was left out with the oldest
+			}
+			inSummary := false
+			for _, e := range logs {
+				if e.turn == "t2" {
+					inSummary = true
+					for _, want := range []string{"$ go test ./...", "exit code: 3", "TAIL-STAYS", "GET /api/v0/turns/t_sh"} {
+						if !strings.Contains(e.text, want) {
+							t.Fatalf("%s t%d: t2's log lacks %q:\n%s", s.name, i, want, e.text)
+						}
+					}
+					if strings.Contains(e.text, ranSeen) {
+						t.Fatalf("%s t%d: t2's log keeps the note that points at the entry:\n%s", s.name, i, e.text)
+					}
+				}
+			}
+			if inSummary {
+				summarised++
+				continue
+			}
+			if !strings.Contains(all, "$ go test ./...") || !strings.Contains(all, "exit code: 3") {
+				t.Fatalf("%s t%d: the request carries no entry for t_sh, and no summary holds it", s.name, i)
+			}
+		}
+		if summarised == 0 {
+			t.Fatalf("%s: no request had t2 in the summary", s.name)
+		}
+	}
+}
+
+// IsRanText knows every entry RanText writes, and nothing else that opens
+// like AgentBus's text.
+func TestIsRanText(t *testing.T) {
+	r := store.Ran{NoModel: true, Started: true, Line: "ls", Output: "a\n", OutputBytes: 2}
+	if !store.IsRanText(store.RanText("t_sh", r)) {
+		t.Fatal("RanText's own entry is not known")
+	}
+	for _, s := range []string{"", "ls", notePrefix + ranSeen, summaryMark,
+		"[AgentBus: turn t_x was stopped.]", "x [AgentBus: turn t_sh of this session ran a command line in its folder, with no model. ]"} {
+		if store.IsRanText(s) {
+			t.Errorf("%q is taken for an entry", s)
+		}
+	}
+}
+
+// A summary's log of a long entry keeps its exit code whatever the length
+// of its line and output, and the line's start and the output's end.
+func TestRanLogKeepsTheExitCode(t *testing.T) {
+	line := "echo LINE-START " + strings.Repeat("y", 1600)
+	r := store.Ran{NoModel: true, Started: true, Line: line, ExitCode: intp(7), Output: longOutput, OutputBytes: int64(len(longOutput))}
+	got := ranLog(store.RanText("t_sh", r))
+	for _, want := range []string{"exit code: 7", "LINE-START", "TAIL-STAYS", "end of turn t_sh's", "of this session ran a command line"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the log lacks %q:\n%s", want, got)
+		}
+	}
+	if len(got) > logBytes+200 {
+		t.Fatalf("the log is %d bytes, over %d", len(got), logBytes)
+	}
+}

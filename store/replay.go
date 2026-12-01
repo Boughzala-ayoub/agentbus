@@ -200,8 +200,7 @@ func RanText(turn string, r Ran) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("[AgentBus: turn " + turn + " of this session ran a command line in its folder, with no model. " +
-		"Its line, exit code and output follow. It may have changed files.]\n")
+	b.WriteString(ranOpen + turn + ranSaid + "Its line, exit code and output follow. It may have changed files.]\n")
 	line := r.Line
 	if len(line) > RanCut {
 		n := RanCut
@@ -249,6 +248,25 @@ func RanText(turn string, r Ran) string {
 	}
 	b.WriteString(ranEnd(turn))
 	return b.String()
+}
+
+// ranOpen and ranSaid open every RanText entry, around the turn's id.
+const (
+	ranOpen = "[AgentBus: turn "
+	ranSaid = " of this session ran a command line in its folder, with no model. "
+)
+
+// IsRanText says text is an entry RanText wrote: it opens as every one
+// does. A history's later readers (the budget's summary) find a turn that
+// ran no model by it, in any format.
+func IsRanText(text string) bool {
+	head, _, _ := strings.Cut(text, "\n")
+	rest, ok := strings.CutPrefix(head, ranOpen)
+	if !ok {
+		return false
+	}
+	turn, _, ok := strings.Cut(rest, ranSaid)
+	return ok && turn != "" && !strings.ContainsAny(turn, " ]")
 }
 
 // ranEnd closes a RanText entry, so output that holds lines shaped like

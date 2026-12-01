@@ -11,6 +11,7 @@ import (
 
 	"github.com/staysup/agentbus/adapter/openai"
 	"github.com/staysup/agentbus/body"
+	"github.com/staysup/agentbus/store"
 )
 
 const (
@@ -113,17 +114,25 @@ func (claude) shorten(m json.RawMessage, inputs bool, over int, stub func(string
 }
 
 func (claude) said(m json.RawMessage) (texts, calls []string) {
-	if role(m) != "assistant" {
+	r := role(m)
+	if r != "assistant" && r != "user" {
 		return nil, nil
 	}
 	blocks, _ := body.Elements(field(m, "content"))
 	for _, b := range blocks {
-		switch body.Label(b, "type") {
-		case "text":
-			if t := textOf(field(b, "text")); strings.TrimSpace(t) != "" {
-				texts = append(texts, t)
+		switch t := body.Label(b, "type"); {
+		case t == "text" && r == "user":
+			// The person's words are the segment's prompt; a user text
+			// block is said only when it is what a turn with no model ran.
+			if x := textOf(field(b, "text")); store.IsRanText(x) {
+				texts = append(texts, x)
 			}
-		case "tool_use", "server_tool_use":
+		case r == "user":
+		case t == "text":
+			if x := textOf(field(b, "text")); strings.TrimSpace(x) != "" {
+				texts = append(texts, x)
+			}
+		case t == "tool_use" || t == "server_tool_use":
 			calls = append(calls, callLine(textOf(field(b, "name")), string(field(b, "input"))))
 		}
 	}
@@ -354,13 +363,14 @@ func (codex) said(m json.RawMessage) (texts, calls []string) {
 	switch body.Label(m, "type") {
 	case "message", "":
 		r := role(m)
-		if r != "assistant" && r != "developer" {
+		if r != "assistant" && r != "developer" && r != "user" {
 			return nil, nil
 		}
 		parts, _ := body.Elements(field(m, "content"))
 		for _, p := range parts {
 			t := textOf(field(p, "text"))
-			if strings.TrimSpace(t) == "" || (r == "developer" && !strings.HasPrefix(t, notePrefix)) {
+			if strings.TrimSpace(t) == "" || (r == "developer" && !strings.HasPrefix(t, notePrefix)) ||
+				(r == "user" && !store.IsRanText(t)) {
 				continue
 			}
 			texts = append(texts, t)
@@ -452,7 +462,7 @@ func (chatCompletions) said(m json.RawMessage) (texts, calls []string) {
 			calls = append(calls, callLine(textOf(field(fn, "name")), textOf(field(fn, "arguments"))))
 		}
 	case "user":
-		if t := textOf(field(m, "content")); strings.HasPrefix(t, notePrefix) {
+		if t := textOf(field(m, "content")); strings.HasPrefix(t, notePrefix) || store.IsRanText(t) {
 			texts = append(texts, t)
 		}
 	}
