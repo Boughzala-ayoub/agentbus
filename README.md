@@ -97,14 +97,10 @@ installed, and a Claude and a ChatGPT subscription.
    **Subscriptions**. Press **Connect** next to Claude Code and sign in as it asks. Do the same for
    Codex. You do this once.
 
-4. **Bring your setup (optional).** In **Settings**, **Config**, press **Use my config**, look over
-   the list and save. Your settings, skills, MCP servers and logins such as `gh` and `aws` then come
-   into every session.
+4. **Ask Claude something.** Press **+ Session**, pick Claude Code, type the path of a project
+   folder and press **Start**. Then send a first message such as "what does this project do?".
 
-5. **Ask Claude something.** Press **+ Session**, pick Claude Code, type the path of a project
-   folder, write a first message such as "what does this project do?", and press **Start**.
-
-6. **Ask Codex about it.** In the same session, switch the agent beside Send to Codex, and send
+5. **Ask Codex about it.** In the same session, switch the agent beside Send to Codex, and send
    "what do you think about the answer above?". Codex reads Claude's answer and gives its own.
 
 Every turn and every model call is now in the record, with its cost.
@@ -147,8 +143,8 @@ behind it changes. From an empty AgentBus:
 2. **Add a Claude Code agent.** Press **+ Agent**, pick Claude Code, name it, set access to
    `openrouter` and model to an id in OpenRouter's naming, such as `openai/gpt-oss-120b` (GPT) or
    `deepseek/deepseek-v4.1-flash` (DeepSeek), then press **Create agent**. `openrouter` needs a model.
-3. **Start a session.** Press **+ Session**, pick the agent, type your project folder, write a first
-   message such as "what does this project do?", and press **Start**.
+3. **Start a session.** Press **+ Session**, pick the agent, type your project folder and press
+   **Start**. Then send a first message such as "what does this project do?".
 4. **Have another model check it.** Add a second Claude Code agent the same way with a different
    model id. In the same session, switch the agent beside Send to it and send "check the work
    above". Its reply comes back into the session, as Codex's does in the Quickstart.
@@ -245,9 +241,6 @@ their defaults are in `/docs`, under Settings).
   then on, and **Refuse** or no answer in time returns a plain refusal. Forbid wins over Ask, Ask over
   Allow. These rules apply in Sandbox sessions; Direct and Copy have none. Agents reach the
   record, and apply and stop a turn, through `agentbus-api`.
-- **Config:** files from your home copied into each session's home at each turn: your
-  settings, skills, MCP servers and logins. **Use my config** fills the list. Sign-ins are never
-  copied.
 - **Limits:** how much work one message may cause: how deep agents may ask each other, how many
   turns, and the cost; and how many turns agents start may run at once (see [Limits](#limits)).
 
