@@ -394,9 +394,10 @@ func isDotGit(name string) bool {
 // known; nothing is recorded rather than the file taken as gone.
 var errSpelling = errors.New("isolation: a file's name could not be matched to how its folder lists it, so nothing was recorded")
 
-// errNotRead: a folder of the copy or of the person's folder could not be
-// read, so what it holds is not known; nothing is recorded as removed.
-var errNotRead = errors.New("isolation: a folder could not be read, so its files were not recorded")
+// errNotRead: a file or a folder of the copy or of the person's folder could
+// not be read, so what it holds is not known; nothing is recorded as
+// removed.
+var errNotRead = errors.New("isolation: a file or a folder could not be read, so nothing was recorded")
 
 // spelled finds each of paths under root as the folder lists it: the name
 // its folder's listing gives the file, and that name only. A name is looked

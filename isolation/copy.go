@@ -341,17 +341,8 @@ func walkAgainst(s *Space, t *trees, prev *treeState, save workspace.Hasher) (tr
 	if err != nil {
 		return treeState{}, 0, err
 	}
-	// The walk leaves out a file it cannot read and a folder it cannot list.
-	// One prev holds is not gone for that: nothing is recorded rather than
-	// the file taken as removed, which an apply would carry out in the
-	// person's folder. A truncated walk is never applied.
-	if !snap.Truncated() {
-		for _, rel := range old.Paths() {
-			if _, ok := snap.File(rel); !ok && stillThere(s.Dir, rel) {
-				return treeState{}, 0, errNotRead
-			}
-		}
-	}
+	// The walk leaves out a file it cannot read and a folder it cannot list;
+	// checkpoint fails over either rather than take it as removed.
 	return t.fromSnapshot(prev, old, snap)
 }
 

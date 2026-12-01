@@ -301,11 +301,16 @@ func (overlayBackend) take(s *Space, t *trees, prev *treeState, save workspace.H
 	ed := t.edit(rec.Tree.Root, rec.Files)
 	upper := filepath.Join(s.state(), "u")
 	err = filepath.WalkDir(upper, func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && p != upper {
+			return nil // gone during the walk
+		}
 		if err != nil {
+			// A folder of the layer that cannot be listed would leave the
+			// snapshot's files, or none, where the turn's are.
 			if p == upper {
 				return err
 			}
-			return nil
+			return errNotRead
 		}
 		rel, _ := filepath.Rel(upper, p)
 		if rel == "." {
@@ -319,8 +324,11 @@ func (overlayBackend) take(s *Space, t *trees, prev *treeState, save workspace.H
 			return nil
 		}
 		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // gone during the walk
+		}
 		if err != nil {
-			return nil
+			return errNotRead
 		}
 		mode := info.Mode()
 		switch {
@@ -337,11 +345,8 @@ func (overlayBackend) take(s *Space, t *trees, prev *treeState, save workspace.H
 				f.Hash = old.Hash
 			} else {
 				h, err := save(rel, p, info)
-				if workspace.Stopped(err) {
-					return err
-				}
 				if err != nil {
-					return ed.remove(rel)
+					return err // a stop, or a file that could not be read
 				}
 				f.Hash = h
 			}
@@ -591,12 +596,16 @@ func probe(workdir string) string {
 	}
 	err := mountIn(dir, m, "lowerdir=l,upperdir=u,workdir=w,"+overlayOptions)
 	switch {
-	case err == unix.EPERM || err == unix.EACCES:
+	case err == unix.EPERM:
 		why := fmt.Sprintf("mounting an overlay needs root or CAP_SYS_ADMIN, and this runner runs as uid %d", os.Geteuid())
 		if no, _ := noNamespace.Load().(string); no != "" {
 			why += " outside a user namespace of its own: " + no
 		}
 		return why
+	case err == unix.EACCES:
+		// The kernel makes the mount's work folder with mode 0, so a runner
+		// with CAP_SYS_ADMIN but not CAP_DAC_OVERRIDE is refused here.
+		return fmt.Sprintf("mounting an overlay was refused access to its own folders: it needs CAP_DAC_OVERRIDE as well as CAP_SYS_ADMIN, and this runner (uid %d) lacks one", os.Geteuid())
 	case err == unix.ENODEV:
 		return "this kernel has no overlay filesystem"
 	case err == unix.EINVAL:
