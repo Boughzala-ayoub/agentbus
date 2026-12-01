@@ -1757,10 +1757,14 @@ const turnFoldersMade = "turn-folders"
 
 // setAside moves what is at dir, if anything, to a free name beside it that
 // nothing uses, then removes it if it can: a rename takes any tree, and a
-// turn can make one too deep to remove.
+// turn can make one too deep to remove. Only a dir that is not there is
+// nothing to do: one that cannot be looked at (its folder's mode changed)
+// stops the start before the marker is written (found in review 2026-12-01).
 func setAside(dir string) error {
-	if _, err := os.Lstat(dir); err != nil {
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return err
 	}
 	to := dir + ".old"
 	for n := 2; ; n++ {

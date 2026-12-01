@@ -174,6 +174,22 @@ func TestTurnFolders(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "turn-folders") || !kept(filepath.Join(home, "homes", "s_a", "transcript.jsonl")) || kept(homesOf(home)) {
 		t.Fatalf("a marker that cannot be written: %v, want the start stopped with the homes where they were", err)
 	}
+
+	// A copies folder a turn made unsearchable stops the first start before
+	// the marker, and the next one, with its mode fixed, sets the plant aside.
+	home = newHome()
+	put(filepath.Join(homesOf(home), "s_b", ".zshenv"))
+	if err := os.Chmod(home+copiesSuffix, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err = turnFolders(home, quiet)
+	os.Chmod(home+copiesSuffix, 0o700)
+	if err == nil || kept(filepath.Join(home, turnFoldersMade)) {
+		t.Fatalf("an unsearchable copies folder: %v, want the start stopped before the marker", err)
+	}
+	if _, err := turnFolders(home, quiet); err != nil || kept(filepath.Join(homesOf(home), "s_b")) {
+		t.Fatalf("the next start: %v, homes %v, want the planted home set aside", err, names(homesOf(home)))
+	}
 }
 
 // A copy the settings upgrade of an earlier build made beside the data
