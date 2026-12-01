@@ -928,7 +928,7 @@ func NotesGiven(e Event) []int64 {
 
 // Origin says who started a turn when the person did not.
 type Origin struct {
-	Kind string `json:"kind" doc:"asked: another agent's turn started this turn through the API with its turn token. result: AgentBus started this turn to deliver the result of work this session asked for; text is that result. Its prompt starts [AgentBus] This message is from AgentBus, not from the person, and names the agent, the turn, its state and session, the changed files (at most 50), a review's verdict and findings, and the reply (at most 8 KiB)."`
+	Kind string `json:"kind" doc:"asked: another agent's turn started this turn through the API with its turn token. result: AgentBus started this turn to deliver the result of work this session asked for; text is that result. Its prompt starts [AgentBus] This message is from AgentBus, not from the person, and names the agent, the turn, its state and session, the changed files (at most 50), and the reply (at most 8 KiB). A review's findings are in its reply."`
 	// For asked: the session and turn that asked. For result: the session
 	// and turn of the work whose result this is.
 	Session string `json:"session,omitempty" doc:"asked: the session of the turn that asked. result: the session the work ran in."`

@@ -2,7 +2,7 @@ package api
 
 // A turn as the API answers it. The record (package store) holds what a turn
 // did once it started; the queue holds the turn from the moment it is asked
-// for, and for a review its verdict. GET /api/v0/turns and /turns/{id} join
+// for. GET /api/v0/turns and /turns/{id} join
 // the two, so one turn id answers in every state: queued, running, finished,
 // failed or stopped.
 
@@ -264,20 +264,56 @@ func (a *API) getTurn(w http.ResponseWriter, r *http.Request, id string) {
 // oneTurn reads turn id, as its session query picks it. It has answered when
 // err is set or found is false.
 func (a *API) oneTurn(w http.ResponseWriter, r *http.Request, id string) (Turn, bool, error) {
+	rec, j, ok := a.findTurn(w, r, id)
+	if !ok {
+		return Turn{}, false, nil
+	}
+	if rec == nil {
+		v := a.waiting(*j)
+		// A queued turn has no record yet: its whole prompt is the one it was
+		// asked with, from the job's spec.
+		v.Prompt = j.Spec.Prompt
+		return v, true, nil
+	}
+	v := a.view(*rec, j)
+	// The single turn carries the whole prompt and reply, read from the
+	// record now; the list carries neither.
+	prompt, reply, found, err := a.cfg.Store.TurnText(v.Session, v.ID)
+	if err != nil {
+		a.internal(w)
+		return Turn{}, false, err
+	}
+	if found {
+		v.Prompt, v.Reply = prompt, reply
+	}
+	if v.Output, err = a.cfg.Store.TurnOutput(v.Session, v.ID); err != nil {
+		a.internal(w)
+		return Turn{}, false, err
+	}
+	if v.Replies, err = a.cfg.Store.TurnAnswers(v.Session, v.ID); err != nil {
+		a.internal(w)
+		return Turn{}, false, err
+	}
+	return v, true, nil
+}
+
+// findTurn finds turn id, as its session query picks it: rec is the record's
+// turn, nil for a turn that has not started (queued, or ended before it
+// started), and j the job this service runs it by, nil when it has none. One
+// of the two is set when ok is true. GET /api/v0/turns/{id} and every route
+// under it find a turn here, so a turn one of them answers the others know.
+// It has answered when ok is false.
+func (a *API) findTurn(w http.ResponseWriter, r *http.Request, id string) (rec *store.Turn, j *queue.Job, ok bool) {
 	tq := store.TurnQuery{Turn: id, Limit: 1}
 	if q := r.URL.Query(); q.Has("session") {
 		tq.Session = q.Get("session")
 		if !sessionID.MatchString(tq.Session) {
 			writeError(w, http.StatusBadRequest, "session must match "+sessionID.String())
-			return Turn{}, false, nil
+			return nil, nil, false
 		}
 	}
-	list, err := a.cfg.Store.Turns(tq)
-	if err != nil {
-		a.internal(w)
-		return Turn{}, false, err
-	}
-	var j *queue.Job
+	// The job first, then the record: a turn that starts between the two
+	// reads is then in the record, never taken for one that did not start.
 	if a.cfg.Queue != nil {
 		got, err := a.cfg.Queue.JobByTurn(queue.DefaultTeam, id)
 		switch {
@@ -287,43 +323,25 @@ func (a *API) oneTurn(w http.ResponseWriter, r *http.Request, id string) (Turn, 
 			}
 		case !errors.Is(err, queue.ErrNotFound):
 			a.internal(w)
-			return Turn{}, false, err
+			return nil, nil, false
 		}
 	}
-	switch {
-	case len(list.Turns) > 0:
+	list, err := a.cfg.Store.Turns(tq)
+	if err != nil {
+		a.internal(w)
+		return nil, nil, false
+	}
+	if len(list.Turns) > 0 {
 		if j != nil && turnSession(*j) != list.Turns[0].Session {
 			j = nil
 		}
-		v := a.view(list.Turns[0], j)
-		// The single turn carries the whole prompt and reply, read from the
-		// record now; the list carries neither.
-		prompt, reply, ok, err := a.cfg.Store.TurnText(v.Session, v.ID)
-		if err != nil {
-			a.internal(w)
-			return Turn{}, false, err
-		}
-		if ok {
-			v.Prompt, v.Reply = prompt, reply
-		}
-		if v.Output, err = a.cfg.Store.TurnOutput(v.Session, v.ID); err != nil {
-			a.internal(w)
-			return Turn{}, false, err
-		}
-		if v.Replies, err = a.cfg.Store.TurnAnswers(v.Session, v.ID); err != nil {
-			a.internal(w)
-			return Turn{}, false, err
-		}
-		return v, true, nil
-	case j != nil:
-		v := a.waiting(*j)
-		// A queued turn has no record yet: its whole prompt is the one it was
-		// asked with, from the job's spec.
-		v.Prompt = j.Spec.Prompt
-		return v, true, nil
+		return &list.Turns[0], j, true
+	}
+	if j != nil {
+		return nil, j, true
 	}
 	writeError(w, http.StatusNotFound, noTurn)
-	return Turn{}, false, nil
+	return nil, nil, false
 }
 
 // sessionOfTurn is the session of turn id that a request picks: the session

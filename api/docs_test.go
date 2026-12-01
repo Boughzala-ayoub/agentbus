@@ -149,3 +149,39 @@ func TestReservedDocs(t *testing.T) {
 		}
 	}
 }
+
+// Every METHOD /api/v0/... the guide for agents names is a route this service
+// serves, so the guide cannot point an agent at a removed route (#177: it
+// named POST /api/v0/turns/{id}/review after the route was removed). A
+// placeholder segment (T, S, W or {name}) matches any id; a query is ignored.
+func TestGuideNamesOnlyRealRoutes(t *testing.T) {
+	guide, err := os.ReadFile("../docs/llms.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := map[string]bool{}
+	for _, rt := range routes {
+		served[rt.method+" "+routeShape(rt.path)] = true
+	}
+	named := regexp.MustCompile(`\b(GET|POST|PUT|PATCH|DELETE) "?(/api/v0/[^\s`+"`"+`|"?]*)`).FindAllStringSubmatch(string(guide), -1)
+	if len(named) < 20 {
+		t.Fatalf("the guide names %d routes; the pattern no longer reads it", len(named))
+	}
+	for _, m := range named {
+		if !served[m[1]+" "+routeShape(m[2])] {
+			t.Errorf("the guide names %s %s, which the service does not serve", m[1], m[2])
+		}
+	}
+}
+
+// routeShape is path with each id segment as {}: a {name} of the routes, or
+// the guide's one-letter T, S, W or E.
+func routeShape(path string) string {
+	segs := strings.Split(strings.TrimRight(path, "/"), "/")
+	for i, s := range segs {
+		if (strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}")) || (len(s) == 1 && s[0] >= 'A' && s[0] <= 'Z') {
+			segs[i] = "{}"
+		}
+	}
+	return strings.Join(segs, "/")
+}
