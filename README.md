@@ -73,10 +73,13 @@ installed, and a Claude and a ChatGPT subscription.
 
    It prints a sign-in link, `http://127.0.0.1:8787/?t=…`, and with `-open` opens it in your
    browser. Without `-open` it only prints the link. The cockpit comes with
-   `agentbus up`: nothing else to install. The link works once, for 10 minutes. The link expired?
-   Stop `agentbus up` (Ctrl-C) and start it again for a new one.
+   `agentbus up`: nothing else to install. The link works once, for 10 minutes. The link expired,
+   or you closed the browser? Run `agentbus open` in another terminal. It prints a new link for
+   the running `agentbus up` and opens it in your browser, with no restart. It finds `up` by the
+   address `up` recorded in the data folder, and sends the token to this machine only (`-print`
+   only prints the link).
 
-   In another tab or browser, paste your token on the connect screen instead. The token is the file
+   Or paste your token on the connect screen instead. The token is the file
    `token` in the data folder that `agentbus up` prints when it starts (`$AGENTBUS_HOME`, by default
    `~/.local/share/agentbus`). Copy it
    without showing it: `pbcopy < ~/.local/share/agentbus/token` on a Mac, or

@@ -873,7 +873,7 @@ var routes = slices.Concat([]route{
 		tag:     "Service",
 		summary: "Sign in with a code",
 		doc: "Trade a one-time sign-in code for the main token: how the cockpit that agentbus up serves signs in. " +
-			"agentbus up prints and opens http://127.0.0.1:<port>/?t=<code> when it starts; the page sends the code here once. A new link comes from starting agentbus up again. " +
+			"agentbus up prints http://127.0.0.1:<port>/?t=<code> when it starts, and agentbus open prints and opens a new one for the running service; the page sends the code here once. " +
 			"A code works once, for 10 minutes. Takes no token. " +
 			"Only this service's own address may call it: a request whose Origin is another address, or that the browser marks cross-site, is refused with 403, " +
 			"the reply never carries Access-Control-Allow-Origin, and no preflight for it is answered. The body must be application/json.",
@@ -882,6 +882,14 @@ var routes = slices.Concat([]route{
 			fail(http.StatusUnauthorized, "The code is wrong, used or expired."),
 			fail(http.StatusUnsupportedMediaType, "The body is not application/json.")},
 		public: true},
+	{method: "POST", path: SignInCodesPath, op: "newSignInCode", action: run.ActAdmin,
+		tag:     "Service",
+		summary: "Make a sign-in code",
+		doc: "Make a new one-time sign-in code for the cockpit, with no restart: what agentbus open calls. " +
+			"The link is http://<this service's address>/?t=<code>; it works once, for 10 minutes, through POST /api/v0/signin. " +
+			"Takes the main token only: a turn token or the turns token gets 403, since the code trades for the main token. Each code made is recorded as a signin.code_made event, never the code. No body is read.",
+		replies: []reply{ok(200, SignInCode{}, "The new code."), badRequest},
+		serve:   plain((*API).newSignInCode)},
 }, commandRoutes, updateRoutes, runnerRoutes, settingsRoutes, subscriptionRoutes, keyRoutes(), []route{modelsRoute})
 
 // match reports whether p is rt's path, the id in it, and the values of its

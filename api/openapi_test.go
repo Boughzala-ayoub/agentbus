@@ -329,9 +329,10 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// with GET /api/v0/workspaces/{id}/outcome, which reads one action's outcome.
 	// 84 with GET /api/v0/plan-usage, plan usage a turn token may read.
 	// 85 with POST /api/v0/updates, a running turn's ask to take in its
-	// folder: the runner merges, and no turn starts.
-	if len(ops) != 85 {
-		t.Errorf("%d endpoints, want 85: %v", len(ops), ops)
+	// folder: the runner merges, and no turn starts. 86 with POST
+	// /api/v0/signin/codes, a new sign-in code for agentbus open.
+	if len(ops) != 86 {
+		t.Errorf("%d endpoints, want 86: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",

@@ -140,6 +140,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	if args[0] == "login" {
 		return runLogin(args[1:], home, stdout, stderr, systemLogin())
 	}
+	if args[0] == "open" {
+		return runOpen(args[1:], home, getenv, stdout, stderr)
+	}
 	c, ok := parse(args, home, stderr)
 	if !ok {
 		return 2
@@ -215,6 +218,14 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		own.Print(err)
 		return 1
 	}
+	// Where agentbus open finds this service (signin.go, addressFile),
+	// recorded before the line that says it listens.
+	var recorded string
+	if c.mode != modeRunner {
+		if recorded, err = writeAddress(home, svc.addr); err != nil {
+			own.Printf("the address file in %s could not be written; agentbus open needs -listen", home)
+		}
+	}
 	switch {
 	case c.mode == modeRunner:
 		// One line: a runner has nothing for the person to do at start. A
@@ -236,8 +247,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	default:
 		// The cockpit's one-time sign-in link: printed, never the token.
 		link := signInLink(svc.addr, svc.api.NewSignInCode())
-		fmt.Fprintf(stdout, "\nOpen the cockpit (the link works once, for %d minutes; start agentbus up again for a new one):\n  %s\n\n",
-			int(api.SignInTTL.Minutes()), link)
+		fmt.Fprint(stdout, signInLines(link))
 		if c.mode == modeUp && !c.noOpen {
 			openBrowser(home, link, getenv)
 		}
@@ -250,6 +260,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	if svc.retire != nil {
 		retired = svc.runnerDone
 	}
+	defer removeAddress(home, recorded)
 	select {
 	case <-sig:
 	case <-retired:
@@ -2151,6 +2162,12 @@ func loadToken(path, prefix string) (string, error) {
 	if !errors.Is(err, fs.ErrExist) {
 		return "", fmt.Errorf("the token file %s could not be made", path)
 	}
+	return readTokenFile(path)
+}
+
+// readTokenFile reads a token file that exists, refusing one others can
+// read.
+func readTokenFile(path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("the token file %s could not be read", path)
