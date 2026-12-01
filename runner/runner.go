@@ -648,11 +648,18 @@ func (r *Runner) clean(ctx context.Context, w queue.Workspace) {
 // remove removes the copy or worktree of w through its isolation backend. A
 // worktree made before the backends kept a record has none, and is removed
 // as a worktree.
+//
+// A copy whose record is there but cannot be read is never removed: it may
+// hold work, and nothing says what it is. remove then answers
+// isolation.ErrSpaceUnread and leaves the copy and its record as they are.
 func (r *Runner) remove(w queue.Workspace) error {
 	s, err := r.loadSpace(w)
 	switch {
 	case err == nil:
 		return isolation.Close(s)
+	case errors.Is(err, isolation.ErrSpaceUnread):
+		r.logUnread(w.Space, "the close")
+		return err
 	case w.Kind == queue.WorkspaceWorktree:
 		wd := r.cfg.Workdir
 		for _, old := range r.cfg.OldWorkdirs {
@@ -1587,10 +1594,47 @@ const copyGone = "this workspace's copy is gone from its machine, so the turn di
 
 // copyUnread is a turn's reason when its workspace's copy is on its machine
 // but its record cannot be read. The copy may hold work, so nothing is made
-// or removed in its place.
+// or removed in its place, and a close refuses too (closeUnread). The
+// runner's log names the record's place (logUnread).
 const copyUnread = "this workspace's copy is on its machine but its record cannot be read, so the turn did not start. " +
-	"Nothing was changed: the copy may still hold work. Do not close the workspace, which would remove that copy; " +
-	"check the runner's log, then send the turn again."
+	"Nothing was changed: the copy is kept on disk where it was, and it may still hold work. " +
+	"The runner's log names where the record is. " +
+	"Fix the record by hand and send the turn again. " +
+	"Or move the record away and close the workspace: the close removes the copy, and the next turn starts from a fresh copy of your folder."
+
+// closeUnread is a close's or put-away's reason when the workspace's copy is
+// on its machine but its record cannot be read. Nothing is removed and the
+// workspace stays open.
+const closeUnread = "this workspace's copy is on its machine but its record cannot be read, so the copy was not removed and the workspace stays open. " +
+	"The copy is kept on disk where it was, and it may still hold work. " +
+	"The runner's log names where the record is. " +
+	"Fix the record by hand, or move it away and close the workspace again."
+
+// logUnread logs, on this runner only, that what (a turn, a close) was
+// refused because the record of the copy id cannot be read, and where that
+// record is in each workdir, so the person can find it. Fixed wording.
+func (r *Runner) logUnread(id, what string) {
+	if r.cfg.Logf == nil {
+		return
+	}
+	where := ""
+	for _, wd := range r.workdirs() {
+		if _, err := isolation.LoadID(wd, id); errors.Is(err, isolation.ErrSpaceUnread) {
+			where = isolation.RecordPath(wd, id)
+			break
+		}
+	}
+	r.cfg.Logf("%s of workspace %s was refused: the record of its copy cannot be read, and the copy is kept as it is (record: %s)",
+		what, id, where)
+}
+
+// logGone logs, on this runner only, that a turn was refused because its
+// workspace's copy id is gone from this runner. Fixed wording.
+func (r *Runner) logGone(id, job string) {
+	if r.cfg.Logf != nil {
+		r.cfg.Logf("the turn of job %s was refused: the copy of workspace %s is gone from this runner, and no copy was made in its place", job, id)
+	}
+}
 
 // prepare finds or makes the job's workspace and records where its turn
 // starts. A session's first job gets an isolated copy (package isolation): a
@@ -1617,8 +1661,10 @@ func (r *Runner) prepare(ctx context.Context, at *attempt) *queue.Result {
 		case err == nil:
 			return res
 		case !errors.Is(err, isolation.ErrNoSpace):
+			r.logUnread(w.Space, "the turn of job "+at.job.ID)
 			return &queue.Result{Refused: copyUnread, Status: http.StatusInternalServerError}
 		case !w.CopyClosed:
+			r.logGone(w.Space, at.job.ID)
 			return &queue.Result{Refused: copyGone, Status: http.StatusGone}
 		}
 	}
@@ -1877,8 +1923,12 @@ func (r *Runner) closeWork(at *attempt) queue.Finish {
 		w = *at.job.Workspace
 	}
 	if err := r.remove(w); err != nil {
+		msg := "the copy could not be removed, so the workspace stays open"
+		if errors.Is(err, isolation.ErrSpaceUnread) {
+			msg = closeUnread
+		}
 		return queue.Finish{Status: queue.Failed, Reason: queue.ReasonSetup,
-			Result: mustJSON(queue.Result{Refused: "the copy could not be removed, so the workspace stays open", Status: http.StatusInternalServerError})}
+			Result: mustJSON(queue.Result{Refused: msg, Status: http.StatusInternalServerError})}
 	}
 	return queue.Finish{Status: queue.Finished}
 }
@@ -2087,6 +2137,7 @@ func (r *Runner) isolate(ctx context.Context, at *attempt, b isolation.Backend, 
 	case err == nil:
 		return res
 	case !errors.Is(err, isolation.ErrNoSpace):
+		r.logUnread(req.ID, "the turn of job "+at.job.ID)
 		return &queue.Result{Refused: copyUnread, Status: http.StatusInternalServerError}
 	}
 	s, err := b.Open(req)

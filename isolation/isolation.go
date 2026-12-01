@@ -482,6 +482,10 @@ const stateFolder = ".isolation"
 
 func stateDir(workdir, id string) string { return filepath.Join(workdir, stateFolder, id) }
 
+// RecordPath is where the record of the space id under workdir is, for a
+// runner's own log: a person whose record cannot be read finds it there.
+func RecordPath(workdir, id string) string { return filepath.Join(stateDir(workdir, id), "space.json") }
+
 func (s *Space) state() string { return stateDir(s.Workdir, s.ID) }
 
 // cachesFolder holds each space's own cache folder, under the workdir,
