@@ -111,7 +111,7 @@ var runnerRoutes = []route{
 		summary: "Start an attempt",
 		doc: "Taken to running. cancel in the reply says the job was asked to stop. " +
 			"token is the attempt's turn token, minted by control: its agent's API token and nothing else. " +
-			"stand_in is the agent's model credential in place of its sign-in or key: a runner that holds no secret gives its agent this, and the relay swaps it for the real credential; it is good nowhere else, and not the turn token. Both work while the attempt is current. " +
+			"stand_in is the agent's model credential in place of its sign-in or key: a runner that holds no secret gives its agent this, and the relay swaps it for the real credential; it is good nowhere else, and not the turn token. Both work while the attempt is current, until the turn's child exits. " +
 			"signin, when set, is why control can give the agent no credential now, such as connect your claude subscription in Settings: the runner refuses the turn with it before the agent starts. " +
 			"agent_names are the saved agents' names by id, which a runner uses where a turn names the earlier turns' agents.",
 		body:    jobs.AttemptCall{},
