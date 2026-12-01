@@ -180,6 +180,11 @@ All notable changes to AgentBus. Full notes for each release are on the
   use up its tree. A delivery past a cap is not made; `delivery.refused` in its session says why.
 
 ### Fixed
+- **A turn runs when agentbus starts with ANTHROPIC_BASE_URL set** (#208). The Claude desktop app
+  and Cursor set it, and every Claude turn was refused on turn one. AgentBus always points the
+  agent at its own gateway, so the value redirected nothing. Now no turn is refused for a
+  harness's endpoint variable (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `CLOUD_CODE_URL`,
+  `OPENCODE_CONFIG_CONTENT`), and the service's own value of it never reaches the agent.
 - **A Claude turn whose prompt names a file no longer fails at once.** When a prompt names a file
   in the folder (`@path`, as each CodeRabbit review comment does), Claude Code (seen on 2.1.333)
   puts that file's read in front of the prompt, partly in a user message of its own. Replay did not

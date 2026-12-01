@@ -85,9 +85,11 @@ type Info struct {
 	// StatusArgs is its own offline sign-in status command: exit 0 signed
 	// in, 1 not. Its output is never read, since it can name the account.
 	StatusArgs []string
-	// OwnEndpointEnv names the variable that says the person already sends
-	// this harness to another endpoint. A turn then refuses rather than send
-	// that endpoint's credentials to the vendor.
+	// OwnEndpointEnv names the variable the harness reads its endpoint
+	// from. A turn never gets the service's own value of it: Wire alone
+	// points the agent, so a value set where agentbus started (the Claude
+	// desktop app and Cursor set ANTHROPIC_BASE_URL) redirects nothing and
+	// refuses nothing (#208).
 	OwnEndpointEnv string
 	// Access is each way it reaches a model, in the order a form shows them.
 	Access []Access

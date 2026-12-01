@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/jobs"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/settings"
@@ -494,40 +493,6 @@ func TestRunRefusals(t *testing.T) {
 
 // jsonStr quotes s as a JSON string (with its surrounding quotes).
 func jsonStr(s string) string { b, _ := json.Marshal(s); return string(b) }
-
-// A person who already points an agent at their own gateway would have that
-// gateway's credentials sent to the vendor. A run refuses, storing nothing.
-func TestRunRefusesWhenServiceSendsAgentElsewhere(t *testing.T) {
-	for _, h := range harness.All() {
-		if h.Info().NoModel {
-			continue // no model, so no endpoint to be sent elsewhere
-		}
-		agent, v := h.Info().Name, h.Info().OwnEndpointEnv
-		home := t.TempDir()
-		env := map[string]string{v: "https://gateway.example"}
-		svc := runService(t, home, func(k string) string { return env[k] }, 0)
-		tok := readToken(t, home)
-		// A harness with no subscription of its own (opencode) has no
-		// default agent: its turn runs as a saved OpenRouter agent.
-		if !harness.Offers(h.Info(), harness.Subscription) {
-			code, ag := sendAPI(t, svc, tok, "POST", "/api/v0/agents", map[string]any{"name": agent, "harness": agent,
-				"access": "openrouter", "model": "z-ai/glm-5.3-flash"})
-			if code != http.StatusCreated {
-				t.Fatalf("%s: create: %d %v", agent, code, ag)
-			}
-			agent = ag["id"].(string)
-		}
-		code, out, raw := postRun(t, svc, tok, map[string]any{"agent": agent, "folder": t.TempDir(), "prompt": "hi"})
-		if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "another endpoint") {
-			t.Fatalf("%s with %s set: %d %s, want 400", agent, v, code, raw)
-		}
-		// The refused turn stores nothing in its session's record; only the
-		// session.created of the session it names remains.
-		if evs := storedEvents(t, svc.store); len(evs) != 1 || evs[0].Kind != "session.created" {
-			t.Fatalf("%s: a refused run stored events: %+v", agent, evs)
-		}
-	}
-}
 
 // The person's turns are not bounded (queue/lanes.go): nine turns sent to nine
 // sessions, past the delegated limit of 8 and the 4 a runner ran before 0.6.7,

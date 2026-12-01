@@ -34,8 +34,8 @@ func (opencode) Info() Info {
 		// and only its OpenRouter access is offered here, which needs none.
 		StatusArgs: nil,
 		// The run's config is OPENCODE_CONFIG_CONTENT (WireOpenRouter): one
-		// already set where the service runs may point OpenCode at an
-		// endpoint of the person's, which the run's would replace.
+		// set where the service runs could point OpenCode at an endpoint of
+		// the person's.
 		OwnEndpointEnv: opencodeConfigEnv,
 		// Only an OpenRouter key: OpenCode sends it Chat Completions through
 		// an @ai-sdk/openai-compatible provider (WireOpenRouter), recorded by
