@@ -1573,12 +1573,12 @@ func (claude) parse(data []byte) (request, bool) {
 }
 
 func (claude) fresh(req request, prompt string) bool {
-	_, ok := freshLayout(req.msgs, prompt)
+	_, _, ok := freshLayout(req.msgs, prompt)
 	return ok
 }
 
 func (claude) freshRule() string {
-	return "(its system prompt) does not carry the turn's prompt as the last text block of its first message followed by a system message"
+	return "(its system prompt) does not carry the turn's prompt as the last text block of its user messages before its first system message"
 }
 
 // build puts the history in front of a fresh Claude Code request.
@@ -1590,7 +1590,7 @@ func (claude) build(req request, h *history, prompt string) ([]byte, func(http.H
 			safeguards = f.Value
 		}
 	}
-	promptText, _ := freshLayout(msgs, prompt)
+	promptText, sys, _ := freshLayout(msgs, prompt)
 	var err error
 
 	// The fresh process's first system message, cut to its hook texts and
@@ -1599,9 +1599,9 @@ func (claude) build(req request, h *history, prompt string) ([]byte, func(http.H
 	// the model, as when a session's first turn failed before its first
 	// call, or the turn that had it went into AgentBus's summary), so the
 	// message is kept whole, as a fresh process sends it.
-	m1 := msgs[1]
+	m1 := msgs[sys]
 	if prior := systemText(h.messages); strings.Contains(prior, envMark[2:]) {
-		if m1, err = cutMessage(msgs[1], prior); err != nil {
+		if m1, err = cutMessage(msgs[sys], prior); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1616,7 +1616,7 @@ func (claude) build(req request, h *history, prompt string) ([]byte, func(http.H
 	var tools json.RawMessage
 	for i, f := range fields {
 		if f.Key == "tools" {
-			fields[i].Value = carryLoaded(f.Value, h, systemText(msgs[1:2]))
+			fields[i].Value = carryLoaded(f.Value, h, systemText(msgs[sys:sys+1]))
 			tools = fields[i].Value
 		}
 	}
@@ -1625,8 +1625,12 @@ func (claude) build(req request, h *history, prompt string) ([]byte, func(http.H
 	}
 	// Claude Code's standing context (CLAUDE.md, memory, AGENTS.md: context)
 	// rides in the history's first message (withStanding put it there before
-	// the fit when it was missing), so the fresh process's own copy in
-	// msgs[0] does not go in again.
+	// the fit when it was missing), so the fresh process's own copy in the
+	// person's message (msgs[:sys]) does not go in again. Nor does a file
+	// read Claude Code put there for an "@path" in the prompt: only the
+	// prompt goes in, and the model reads the file if it needs it. Claude
+	// Code 2.1.333 answers that Read with the whole file, not a stub for a
+	// file it already read (checked 2026-12-01 against a local listener).
 	// A history the budget made AgentBus's summary alone ends with that
 	// summary, a user message after the context: the context and the
 	// summary's block go first in the new prompt's message, where a later
@@ -1647,7 +1651,7 @@ func (claude) build(req request, h *history, prompt string) ([]byte, func(http.H
 	// last message, the earlier turn's reply. That is where a resumed
 	// process puts one, so the whole history is read from cache from then on.
 	// Its cache_control is copied from Claude Code's own (breakpointValue).
-	addBP := len(msgs) == 2 && len(hist) > 0
+	addBP := len(msgs) == sys+1 && len(hist) > 0
 	var newMsgs []json.RawMessage
 	newMsgs = append(newMsgs, hist...)
 	newMsgs = append(newMsgs, body.Object([]body.Field{{Key: "role", Value: json.RawMessage(`"user"`)},
@@ -1655,7 +1659,7 @@ func (claude) build(req request, h *history, prompt string) ([]byte, func(http.H
 	if m1 != nil {
 		newMsgs = append(newMsgs, m1)
 	}
-	newMsgs = append(newMsgs, msgs[2:]...)
+	newMsgs = append(newMsgs, msgs[sys+1:]...)
 	if addBP {
 		last := len(hist) - 1
 		withBP, err := breakpointOnLast(hist[last], breakpointValue(fields, newMsgs, last))
@@ -1964,27 +1968,55 @@ func identityOf(blocks []json.RawMessage) string {
 	return b.String()
 }
 
-// freshLayout checks a fresh Claude Code request's layout: message 0 is the
-// person's, a list whose last block is the text of the turn's prompt, and
-// message 1 is a system message. It returns that text block's text value.
-func freshLayout(msgs []json.RawMessage, prompt string) (json.RawMessage, bool) {
-	if len(msgs) < 2 || role(msgs[0]) != "user" || role(msgs[1]) != "system" {
-		return nil, false
+// freshLayout checks a fresh Claude Code request's layout: the person's
+// message, then a system message. The person's message is every user
+// message before that system message (personsMessage), and the last of
+// them is a list whose last block is the text of the turn's prompt. It
+// returns that text block's text value and the system message's index.
+func freshLayout(msgs []json.RawMessage, prompt string) (json.RawMessage, int, bool) {
+	sys := personsMessage(msgs)
+	if sys < 1 {
+		return nil, 0, false
 	}
-	blocks, ok := body.Elements(field(msgs[0], "content"))
+	blocks, ok := body.Elements(field(msgs[sys-1], "content"))
 	if !ok || len(blocks) == 0 {
-		return nil, false
+		return nil, 0, false
 	}
 	last := blocks[len(blocks)-1]
 	if body.Label(last, "type") != "text" {
-		return nil, false
+		return nil, 0, false
 	}
 	text := field(last, "text")
 	var s string
 	if json.Unmarshal(text, &s) != nil || !samePrompt(s, prompt) {
-		return nil, false
+		return nil, 0, false
 	}
-	return text, true
+	return text, sys, true
+}
+
+// personsMessage is the index of a fresh request's first system message
+// when only user messages come before it, which are then the person's
+// message; -1 otherwise. Claude Code sends the person's message as one user
+// message, unless the prompt names a file that exists in the folder ("@path",
+// as CodeRabbit's review comments do): then it puts that file's read in
+// front of the prompt, and its first block, the Read call, in a user
+// message of its own (2.1.333, seen 2026-12-01 against a local listener:
+// [user: Read call] [user: Read result, the context blocks, the prompt]
+// [system]). Read as a single message, such a request was not fresh, and
+// every replayed turn whose prompt named a file was refused six times and
+// ended with exit 1 (12 turns on 2.1.332 and 2.1.333, 2026-11-30 to
+// 2026-12-01).
+func personsMessage(msgs []json.RawMessage) int {
+	for i, m := range msgs {
+		switch role(m) {
+		case "user":
+		case "system":
+			return i
+		default:
+			return -1
+		}
+	}
+	return -1
 }
 
 // mainLayout reports whether a stored request has the main thread's layout: a

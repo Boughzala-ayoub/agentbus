@@ -180,6 +180,16 @@ All notable changes to AgentBus. Full notes for each release are on the
   use up its tree. A delivery past a cap is not made; `delivery.refused` in its session says why.
 
 ### Fixed
+- **A Claude turn whose prompt names a file no longer fails at once.** When a prompt names a file
+  in the folder (`@path`, as each CodeRabbit review comment does), Claude Code (seen on 2.1.333)
+  puts that file's read in front of the prompt, partly in a user message of its own. Replay did not
+  know that layout. It refused every request of such a turn ("a request came before the turn's main
+  thread's first one"), and Claude Code exited 1 within seconds. Replay now reads every user
+  message before Claude Code's system message as the person's message. The history goes in front
+  of the prompt as before. The file's read is not carried into a replayed request; the model
+  reads the file itself if it needs it. The one exception: a history that has none of Claude
+  Code's context (its first turn never reached the model, or it opens with a `!` line) gets the
+  new request's context, and the read goes in with it.
 - **A cost no one knows reads unknown, never $0 (#94).** A call to a model the price table does
   not hold, a reply with no usage, or a partial vendor cost of $0 used to record `cost_usd: 0`
   beside `cost_complete: false`. Now the record leaves `cost_usd` out of that `model.responded`,
