@@ -696,7 +696,8 @@ func (s *Store) Made(session string) (bool, error) {
 
 // SessionHarness returns the harness of the session's latest run turn, such as
 // claude, read from the record. It is "" when no run started the session (one
-// pointed at the gateway by hand). Control shows it as the agent that asked for
+// pointed at the gateway by hand, which only a record from before 0.6.10
+// holds). Control shows it as the agent that asked for
 // an approval, in place of the shell tool the command came from.
 func (s *Store) SessionHarness(session string) (string, error) {
 	var agent sql.NullString

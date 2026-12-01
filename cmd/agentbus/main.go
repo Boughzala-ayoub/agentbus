@@ -7,15 +7,17 @@
 //
 // modes.go says what each mode runs. up starts one service on one address, 127.0.0.1:8787 unless -listen says
 // another, such as 0.0.0.0:8787 in a container. /api and /s/<session>/api go
-// to the client API, which needs the token in the data folder. Vendor paths go
-// to that vendor's gateway, which forwards them and stores their events:
-// /backend-api/codex to chatgpt.com (codex), /v1 to api.anthropic.com (Claude
-// Code), /v1internal: to daily-cloudcode-pa.googleapis.com (agy), each with or
-// without /s/<session> in front. In up and server, any other GET is the
+// to the client API, which needs the token in the data folder. On a runner,
+// vendor paths go to that vendor's gateway, which checks the call is a
+// running turn's, forwards it to control's relay and stores its events:
+// /backend-api/codex (codex), /v1 (Claude Code), /v1internal: (agy), each with
+// or without /s/<session> in front. up and server serve no vendor path: their
+// agents call their runner's, and control takes model calls only at its relay,
+// with a running turn's stand-in. In up and server, any other GET is the
 // cockpit's (package cockpit): its files, and its page at / and its own
 // routes; a runner redirects GET / to /docs. Any other path is answered 404
-// here and sent nowhere. The vendor paths answer only callers on this
-// machine, whatever the address.
+// here and sent nowhere. A runner's vendor paths answer only callers on its
+// own machine, whatever the address.
 package main
 
 import (
@@ -574,9 +576,11 @@ func start(c config) (*service, error) {
 	var blobSweep *jobs.Sweeper   // and what cleans it
 	// Every model.responded is priced, and every turn.started of a run's
 	// session gets the run's agent and folder, before it is stored.
-	// A gateway or hook session's direct workspace is born in the TurnSink; it
-	// carries this service's own machine (the folder registry's), read lazily
-	// because fr opens below. "" on a server with no folders, which is right.
+	// The TurnSink names this service's own machine (the folder registry's),
+	// read lazily because fr opens below. "" on a server with no folders,
+	// which is right. Since 0.6.10 no gateway writes a turn.started, so the
+	// sink's turn.started branch (a gateway or hook session's direct
+	// workspace) is reached by no event this service makes.
 	sink := cost.Sink{Table: cost.Default(), Next: engine.TurnSinkMachine(st, st, func() string {
 		if fr != nil {
 			return fr.Machine()
@@ -1121,12 +1125,13 @@ func start(c config) (*service, error) {
 		s.subs = subs
 	}
 	routed := vendors{anthropic: anth, openai: oai, openrouterAnth: orAnth, openrouterResps: orOAI, openrouterChat: orChat, gemini: handler(gem), keyed: keyed, relay: relayHandler}
-	if c.mode == modeUp {
-		// up's agents call the gateway of its built-in runner, a process of
-		// its own (builtin.go), which relays to control. Control's own
-		// address serves no model path: a call pointed at it by hand, which
-		// carries no turn's stand-in, is refused and recorded nowhere, as up
-		// refused it before.
+	if c.hasQueue() {
+		// Control (up and server) serves no model path. Every agent calls
+		// the gateway of its runner (up's built-in one is a process of its
+		// own, builtin.go), which relays to control, and the relay takes a
+		// call only with the stand-in of a turn running now. A call pointed
+		// at control by hand, which carries none, is answered 404 and
+		// recorded nowhere: one gateway path for both modes.
 		routed = vendors{relay: relayHandler}
 	}
 	if q != nil {

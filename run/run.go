@@ -1790,8 +1790,8 @@ func ExitCode(ps *os.ProcessState, err error) int {
 // each turn.started from the session's latest run.started in the store.
 // It keeps no state, so nothing grows with the runs, and a turn whose events
 // arrive after its child exited, or after a restart, is still named. A
-// session no turn started, such as one pointed at the gateway by hand, has no
-// run.started and keeps them empty.
+// session no run started has no run.started and keeps them empty; since
+// 0.6.10 no model call starts a turn, so only an older record holds one.
 func (e *Engine) TurnSink(next event.Sink) event.Sink { return TurnSink(e.cfg.Store, next) }
 
 // TurnSink is the engine's TurnSink for a service that runs no turns itself,
@@ -1824,7 +1824,9 @@ func (s turnSink) Emit(ev event.Event) {
 		// and the turn itself must still be stored.
 		ev.Harness, ev.Folder, _ = s.st.RunOf(ev.Session)
 		// A gateway or hook session (one the gateway records, not one POST
-		// /api/v0/sessions opened) carries no workspace on its turn. It is born
+		// /api/v0/sessions opened) carries no workspace on its turn. Since
+		// 0.6.10 no gateway writes a turn.started, so no such turn reaches
+		// here from a model call. When one did, it was born
 		// here, so its workspace is created here, direct (sandbox false), before
 		// its turn is stored -- the same explicit creation an API session gets,
 		// so the workspace reader never has a missing case. It carries the

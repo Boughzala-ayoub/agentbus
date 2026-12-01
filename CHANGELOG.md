@@ -180,6 +180,9 @@ All notable changes to AgentBus. Full notes for each release are on the
   use up its tree. A delivery past a cap is not made; `delivery.refused` in its session says why.
 
 ### Fixed
+- agentbus server no longer serves model calls on control's own address; a model call no longer
+  starts a turn of its own. Your own `claude` or `codex` pointed at agentbus server's address now
+  gets 404: send it as a turn, which a runner runs, instead. Reported privately by Junaid Mehmood.
 - **A turn runs when agentbus starts with ANTHROPIC_BASE_URL set** (#208). The Claude desktop app
   and Cursor set it, and every Claude turn was refused on turn one. AgentBus always points the
   agent at its own gateway, so the value redirected nothing. Now no turn is refused for a
