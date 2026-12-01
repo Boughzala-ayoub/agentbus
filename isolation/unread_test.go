@@ -179,3 +179,93 @@ func TestUnreadableAfterTruncatedNotRemoved(t *testing.T) {
 		t.Fatalf("checkpoint: %v, want %v", err, errNotRead)
 	}
 }
+
+// A folder made again after a checkpoint recorded it removed, then closed to
+// the runner, is not known to be empty. The next checkpoint must fail: taken
+// as it was listed, it lacks the folder's new file, as the last one did, and
+// an apply from the Base removes the person's file while the copy holds the
+// turn's. Each backend is opened from the folder and, where it can be, from
+// a snapshot of it (a remote runner's copy, with no private git).
+func TestUnlistedFolderMadeAgainNotRemoved(t *testing.T) {
+	for _, backend := range []string{Git, Copy, Overlay} {
+		for _, fromSnapshot := range []bool{false, true} {
+			if backend == Git && fromSnapshot {
+				continue // a worktree is made from the repository only
+			}
+			name := backend + "/from the folder"
+			if fromSnapshot {
+				name = backend + "/from a snapshot"
+			}
+			t.Run(name, func(t *testing.T) {
+				if backend == Overlay {
+					if why := overlayWhy(t.TempDir()); why != "" {
+						t.Skip(why)
+					}
+				}
+				unlistedMadeAgain(t, backend, fromSnapshot)
+			})
+		}
+	}
+}
+
+func unlistedMadeAgain(t *testing.T, backend string, fromSnapshot bool) {
+	seed, repo := t.TempDir(), filepath.Join(t.TempDir(), "repo")
+	fixture(t, seed, map[string]string{"a.txt": "a0", "data/seed.sql": "insert\n"})
+	for _, args := range [][]string{{"-C", seed, "init", "-q"}, {"-C", seed, "add", "-A"},
+		{"-C", seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"}, {"clone", "-q", seed, repo}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	age(t, repo)
+	var b Backend
+	var s *Space
+	if fromSnapshot {
+		b, s = openFromSnapshotOn(t, backend, repo)
+	} else {
+		b, s = open(t, backend, repo)
+	}
+	data := filepath.Join(s.Dir, "data")
+	if err := os.RemoveAll(data); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Checkpoint(s, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, s.Dir, map[string]string{"a.txt": "a1", "data/seed.sql": "made again\n"})
+	if err := os.Chmod(data, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(data, 0o755)
+	var c Checkpoint
+	var err error
+	asReader(t, func() {
+		if _, err := os.ReadDir(data); err == nil {
+			t.Skip("this process lists every folder")
+		}
+		c, err = b.Checkpoint(s, "t2")
+	})
+	os.Chmod(data, 0o755)
+	if err == nil {
+		if _, aerr := applyIn(t, s, repo, Base, c.Name); aerr == nil {
+			if _, serr := os.Stat(filepath.Join(repo, "data", "seed.sql")); serr != nil {
+				t.Errorf("an apply removed data/seed.sql from the person's folder, while the copy holds %q", read(t, filepath.Join(s.Dir, "data", "seed.sql")))
+			}
+		}
+		t.Fatalf("a checkpoint over a folder that could not be listed: %+v, want an error", c)
+	}
+	if !s.hasShadow() && !errors.Is(err, errNotRead) {
+		t.Fatalf("checkpoint: %v, want %v", err, errNotRead)
+	}
+	// Once it can be listed, the turn's file is recorded and applied.
+	c, err = b.Checkpoint(s, "t3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyIn(t, s, repo, Base, c.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(repo, "data", "seed.sql")); got != "made again\n" {
+		t.Fatalf("data/seed.sql in the person's folder after the apply: %q, want the turn's", got)
+	}
+}

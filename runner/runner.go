@@ -762,12 +762,22 @@ const ReasonChangesNotKept = "changes_not_kept"
 // changes are not in control's store: a turn never ends finished unless
 // control holds its changeset.
 func notKept(f *queue.Finish, why string) {
+	failNotKept(f, "The turn's changes could not be sent to control ("+why+"), so they cannot be applied; send the turn again.")
+}
+
+// endNotRead is the plain reason a turn's end checkpoint failed for: fixed
+// wording, as the checkpoint's own error can name a path.
+const endNotRead = "The turn's changes could not be recorded: a file or a folder in its copy could not be read at the end of the turn. They are still in the copy, so do not close it; make what the turn locked readable, then send a turn again."
+
+// failNotKept makes a finish that would say finished say failed, as changes
+// not kept, with message as its error.
+func failNotKept(f *queue.Finish, message string) {
 	if f.Status != queue.Finished {
 		return
 	}
 	res, _ := queue.ReadResult(f.Result)
 	res.State = "failed"
-	res.Error = "The turn's changes could not be sent to control (" + why + "), so they cannot be applied; send the turn again."
+	res.Error = message
 	f.Status, f.Reason, f.Result = queue.Failed, ReasonChangesNotKept, mustJSON(res)
 }
 
@@ -1027,9 +1037,15 @@ func (at *attempt) addChanges(ctx context.Context, f *queue.Finish) (answered bo
 		}
 		return true
 	}
-	res, _ := queue.ReadResult(f.Result)
 	at.localChanges()
 	c, ok := *at.endChanges, at.endOK
+	if !ok && at.job.Kind == queue.KindTurn {
+		// The copy could not be recorded at the end: the turn's work is in
+		// it but in no checkpoint, so the record says so, never an empty
+		// diff a person might take as nothing done.
+		failNotKept(f, endNotRead)
+	}
+	res, _ := queue.ReadResult(f.Result)
 	// What the copy holds now goes to the control plane's store, so an
 	// apply reads it there, not from this runner. A turn never ends finished
 	// unless control holds its changeset: a send that fails is tried again,
@@ -1049,11 +1065,13 @@ func (at *attempt) addChanges(ctx context.Context, f *queue.Finish) (answered bo
 		}
 		var local *localError
 		switch {
+		case !ok:
+			// Not read at the end: failed above, with its own reason.
 		case err == nil:
 			res.Changeset, res.Updates = h, ups
 		case errors.Is(err, blobs.ErrUnreachable):
 			return false // control did not answer, or not whole (deliver)
-		case !errors.As(err, &local) && ok:
+		case !errors.As(err, &local):
 			// Control answered, and refused: tried again a few times, then
 			// the turn ends failed.
 			if at.refusedSends++; at.refusedSends < maxRefusedSends {
@@ -1118,6 +1136,7 @@ func (at *attempt) changes() (workspace.Changes, bool) {
 	}
 	end, err := b.Checkpoint(s, at.job.Turn)
 	if err != nil {
+		at.r.cfg.Logf("job %s: the end checkpoint failed: %s", at.job.ID, err)
 		return workspace.Changes{}, false
 	}
 	// Without the merges its agent asked for (turnupdate.go).

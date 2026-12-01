@@ -411,8 +411,14 @@ func checkpoint(s *Space, name string, k keeper) (Checkpoint, error) {
 //     read (save's error is errNotRead) fails the checkpoint, whatever the
 //     backend made of the error;
 //   - a take may not visit a file at all, such as one in a folder it could
-//     not list. removedOnly checks each file the checkpoint would record
-//     as removed against the copy itself.
+//     not list. What the Base could not list is opaque (Space.Opaque):
+//     left out of the Base and every later checkpoint, whatever is put
+//     there, so no apply touches it. Any other folder a later walk cannot
+//     list was seen before, and fails the checkpoint (Space.walk): a file
+//     in it that no checkpoint saw since is a removal from the Base's side,
+//     which removedOnly cannot catch, as it compares with the previous
+//     checkpoint only. removedOnly checks each file the checkpoint would
+//     record as removed against the copy itself.
 //
 // A Base (no prev) removes nothing, so neither applies there. After a
 // truncated checkpoint, removals are checked against the latest whole one

@@ -265,6 +265,14 @@ type Space struct {
 	// older than this (workspace.Keeps). 0 for a copy made before 0.6.7, or
 	// one whose Base hashed every file.
 	BaseTaken int64 `json:"base_taken,omitempty"`
+	// Opaque are the folders, by slash path from the copy's top, its Base
+	// could not list: in the person's folder (left out of the copy) or in
+	// the copy. What the Base could not see is never touched: every later
+	// checkpoint leaves each one out with all it holds, whatever a turn
+	// puts there, so no apply writes or removes anything in it. Any other
+	// folder a checkpoint cannot list fails it (errNotRead). Fixed when the
+	// copy is made.
+	Opaque []string `json:"opaque,omitempty"`
 	// From and FromCheckpoint, for a copy made from another copy (fork.go):
 	// the source space's id and the checkpoint the copy's Base holds.
 	From           string `json:"from,omitempty"`
