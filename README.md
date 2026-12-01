@@ -131,7 +131,7 @@ An agent reaches its model in one of three ways, its **access**:
 - `api`: the vendor's own API key set in Settings (Anthropic for Claude Code, OpenAI for Codex, Gemini
   for Antigravity). The model is optional.
 
-OpenCode 2 or later (`curl -fsSL https://opencode.ai/v2/install | bash`) runs on `openrouter` only.
+OpenCode 2 or later (`curl -fsSL https://opencode.ai/v2/install | bash`) runs on an OpenRouter key (`openrouter`) or an xAI key; its own sign-in is not used yet.
 
 ### Use any model
 
@@ -206,16 +206,17 @@ so Connect's sign-in is used.
 
 ### What each agent gets
 
-<!-- CHECK before release: cells that read "check" need a live run (the coordinator confirms them). -->
 | | Claude Code | Codex | OpenCode | Antigravity (agy) | Shell |
 |---|---|---|---|---|---|
 | Sign-in | Claude subscription, or an Anthropic API key | ChatGPT sign-in, or an OpenAI API key | OpenRouter or xAI key (its own sign-in: not yet) | a Gemini API key; its Google sign-in does not work yet on macOS (kept in the Keychain) | none: it runs no model |
-| Copy: AgentBus's wall around the whole turn | yes, checked live | yes, checked live | yes, checked live | yes, but not measured live: agy cannot sign in on macOS yet | yes, in a fork of the asker's copy |
-| Sandbox: the permission rules apply | all | all | all | tool and API rules; shell forbid rules are refused, since the gateway cannot read Gemini's format | command rules |
-| Every model call recorded | yes | yes | yes | check | no model calls |
+| Copy: AgentBus's wall around the whole turn | yes, checked live | yes, checked live | yes, checked live | yes, but not measured live: agy cannot sign in on macOS yet | yes: run_command's in a fork of the asker's copy, a "!" line in the session's own copy |
+| Sandbox: the permission rules apply | all | all | all | tool and API rules; shell forbid rules are refused, since the gateway cannot read Gemini's format | command rules for run_command; none for a "!" line (the mode's wall still holds) |
+| Every model call recorded | yes | yes | yes | yes | no model calls |
 | AgentBus builds each turn's history (own replay) | yes | yes | yes | no: the vendor's own resume | not needed |
 | A note reaches a running turn | yes | yes | yes | at the next turn's start | no |
 | Can ask other agents, review, run_command | yes | yes | yes | yes | no |
+| Can be the reviewer (review_turn) | yes | yes | yes | yes | no: it has no model to read a turn |
+| Known limits | chained commands can be blocked by its own rules in Sandbox; its Chrome browser does not run | a Sandbox turn whose rules forbid edits is refused | gets no instructions or AgentBus tools; a turn with forbidden or asked commands is refused | gets no instructions; a turn with forbidden commands is refused | runs one command line; an agent starts one with run_command, you with a "!" line |
 
 ### Review, apply, discard
 
@@ -334,9 +335,9 @@ with `agentbus runner -capacity N`.
   work through AgentBus yet: before any work it checks your account with Google directly, outside
   AgentBus, and that check fails. It gets no instructions from AgentBus, a turn with forbidden
   commands set is refused on it, and it cannot turn off its own subagents.
-- OpenCode runs on an OpenRouter key only; its own provider sign-ins are not used yet. It gets no
+- OpenCode runs on an OpenRouter or xAI key only; its own provider sign-ins are not used yet. It gets no
   instructions and no AgentBus tools from AgentBus (it reaches the API through `agentbus-api`), and
-  its sessions continue by its own resume. A turn with forbidden or asked commands set is refused on
+  its sessions continue by AgentBus's own replay. A turn with forbidden or asked commands set is refused on
   it, and a command on none of the lists is refused rather than held for you. In a folder below the
   root of a git repository it runs without edits, since OpenCode would edit the whole repository.
 
