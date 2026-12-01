@@ -99,6 +99,9 @@ func TestTurnFolders(t *testing.T) {
 	if n := names(homes); len(n) != 1 || n[0] != "s_a" || kept(filepath.Join(home, "homes")) {
 		t.Fatalf("the homes folder holds %v, want the moved home s_a alone", n)
 	}
+	if n := names(filepath.Join(home, homesMadeDir)); len(n) != 1 || n[0] != "s_a" {
+		t.Fatalf("homes recorded %v, want the moved home s_a", n)
+	}
 	if n := names(home + copiesSuffix); len(n) != 2 {
 		t.Fatalf("the copies folder holds %v, want what was set aside removed", n)
 	}

@@ -191,6 +191,11 @@ type Config struct {
 	// elsewhere, as on a runner that holds no secrets. Empty runs every turn
 	// in the service's own HOME, with the harness's own sign-in.
 	Homes string
+	// HomesMade is where the runner records each home it makes in Homes,
+	// one empty file per session, in a folder no Copy turn can read or
+	// write (the data folder). A home in Homes without its record is never
+	// used (ownHome). Empty uses every home in Homes.
+	HomesMade string
 	// Personal is agentbus up, the personal runner: an ordinary turn runs in
 	// the person's real home (the service's own HOME), so their setup comes
 	// along, and only a turn that needs a clean home — a whole-process wall, a
@@ -940,9 +945,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		needNew := len(l.HomeFiles) > 0
 		existingClean := false
 		if e.cfg.Homes != "" && t.continuity != "" {
-			if _, err := os.Stat(filepath.Join(e.cfg.Homes, t.session)); err == nil {
-				existingClean = true
-			}
+			_, existingClean = e.ownHome(t.session)
 		}
 		needsCleanHome = needNew || existingClean
 		makeClean = makeClean || needNew
@@ -1358,8 +1361,8 @@ func (e *Engine) copyHomeFiles(p settings.Policy, session string) string {
 		}
 		return ""
 	}
-	home := filepath.Join(e.cfg.Homes, session)
-	if info, err := os.Lstat(home); err != nil || !info.IsDir() {
+	home, ok := e.ownHome(session)
+	if !ok {
 		if len(p.HomeFiles) > 0 {
 			e.cfg.Logf("run.home_files session=%s left_out=no_home", session)
 		}

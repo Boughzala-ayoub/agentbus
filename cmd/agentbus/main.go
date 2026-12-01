@@ -910,7 +910,7 @@ func start(c config) (*service, error) {
 			workdir, _ := copyDirs(c.home)
 			return deny, []string{workdir}, c.home, nil
 		}
-		eng, err = engine.New(engine.Config{Store: st, BaseURL: baseURL, ReplayBase: replayBase, AgentName: agentName, Homes: homes, Personal: c.builtin != nil,
+		eng, err = engine.New(engine.Config{Store: st, BaseURL: baseURL, ReplayBase: replayBase, AgentName: agentName, Homes: homes, HomesMade: filepath.Join(c.home, homesMadeDir), Personal: c.builtin != nil,
 			Wall: copyWall(c.lookPath), WallEnv: wall.Environ, WallDeny: wallDeny, WallFiles: filepath.Join(c.home, wallFilesDir),
 			Settings: cfgStore, Protect: protect, APIDir: apiLink(apiDirOf(c.home), c.self, svcLog), Wire: runWire(c.getenv, c.environ, c.lookPath), RunGrace: c.runGrace, Logf: svcLog.Printf,
 			RunLog: func(session string, data []byte) {
@@ -1696,6 +1696,11 @@ const (
 // the copies folder, which a Copy turn's wall reads.
 const apiDir = ".bin"
 
+// homesMadeDir is where, in the data folder, the runner records each
+// session's home it made (run.Config.HomesMade). A Copy turn's wall hides
+// the data folder whole, so no turn can record a home it made.
+const homesMadeDir = "homes-made"
+
 // homesOf and apiDirOf are in the copies folder of data folder home.
 func homesOf(home string) string {
 	workdir, _ := copyDirs(home)
@@ -1738,6 +1743,11 @@ func turnFolders(home string, logf func(string, ...any)) (string, error) {
 		return "", fmt.Errorf("%s could not be made", homes)
 	}
 	if _, err := os.Lstat(old); err == nil {
+		// The homes moved in are this runner's: each is recorded before it
+		// moves, so none is ever used unrecorded.
+		if recordHomes(old, filepath.Join(home, homesMadeDir)) != nil {
+			return "", fmt.Errorf("the sessions' homes in %s could not be recorded in %s", old, filepath.Join(home, homesMadeDir))
+		}
 		if err := moveInto(old, homes); err != nil {
 			return "", fmt.Errorf("the sessions' homes in %s could not be moved to %s: move them there, then start again", old, homes)
 		}
@@ -1749,6 +1759,26 @@ func turnFolders(home string, logf func(string, ...any)) (string, error) {
 		}
 	}
 	return homes, nil
+}
+
+// recordHomes records each session's home in old, a folder each, in made
+// (run.Config.HomesMade).
+func recordHomes(old, made string) error {
+	entries, err := os.ReadDir(old)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(made, 0o700); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			if err := os.WriteFile(filepath.Join(made, e.Name()), nil, 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // turnFoldersMade is the marker, in the data folder, that this build set
