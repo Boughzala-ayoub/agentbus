@@ -22,6 +22,7 @@ import (
 
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/harness"
+	"github.com/staysup/agentbus/homefiles"
 )
 
 // FolderDoc is the file of a turn's folder every turn is given.
@@ -124,7 +125,8 @@ func (e *Engine) home(session string, first bool, h harness.Harness, env []strin
 			if err := os.MkdirAll(e.cfg.HomesMade, 0o700); err != nil {
 				return nil, made, err
 			}
-			if err := os.WriteFile(filepath.Join(e.cfg.HomesMade, session), nil, 0o600); err != nil {
+			// A new home's record lists no home_files yet (grantsRecord).
+			if err := homefiles.StartRecord(filepath.Join(e.cfg.HomesMade, session)); err != nil {
 				return nil, made, err
 			}
 		}
@@ -149,8 +151,10 @@ func (e *Engine) home(session string, first bool, h harness.Harness, env []strin
 // turn's wall leaves new names in Homes writable (srt cannot allow a folder
 // inside a denied one), so a turn could make another session's home before
 // it is made, with a shell's startup file in it. One there without a record
-// is removed, with its grants record, and never used (found in review
-// 2026-12-01). With no HomesMade, every folder there is used, as before.
+// is removed and never used (found in review 2026-12-01), and so is one
+// whose record is a link or anything but a regular file: the runner makes
+// its records as files, so it did not make that one. With no HomesMade,
+// every folder there is used, as before.
 func (e *Engine) ownHome(session string) (string, bool) {
 	dir := filepath.Join(e.cfg.Homes, session)
 	fi, err := os.Lstat(dir)
@@ -158,10 +162,12 @@ func (e *Engine) ownHome(session string) (string, bool) {
 		return dir, false
 	}
 	if e.cfg.HomesMade != "" {
-		if _, err := os.Lstat(filepath.Join(e.cfg.HomesMade, session)); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				_ = e.RemoveHome(session)
-			}
+		rec, err := os.Lstat(filepath.Join(e.cfg.HomesMade, session))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return dir, false
+		}
+		if err != nil || !rec.Mode().IsRegular() {
+			_ = e.RemoveHome(session)
 			return dir, false
 		}
 	}
@@ -204,10 +210,7 @@ func (e *Engine) RemoveHome(session string) error {
 		return nil
 	}
 	dir := filepath.Join(e.cfg.Homes, session)
-	if e.cfg.HomesMade != "" {
-		_ = os.Remove(filepath.Join(e.cfg.HomesMade, session))
-	}
-	_ = os.Remove(dir + grantsRecord)
+	_ = os.Remove(e.grantsRecord(session))
 	if err := os.RemoveAll(dir); err == nil {
 		return nil
 	}

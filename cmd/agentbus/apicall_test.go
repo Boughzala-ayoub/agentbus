@@ -94,6 +94,11 @@ func TestAPILink(t *testing.T) {
 	if got, err := os.Readlink(filepath.Join(dir, "agentbus-api")); err != nil || got != "/opt/one/agentbus" {
 		t.Fatalf("link: %q %v", got, err)
 	}
+	// The link is protected where it is (found in review 2026-12-01: the
+	// data folder's list still named bin/agentbus-api there).
+	if apiLinkOf(home) != filepath.Join(dir, "agentbus-api") {
+		t.Fatalf("protected %q, the link is in %q", apiLinkOf(home), dir)
+	}
 	apiLink(dir, "/opt/two/agentbus", quiet)
 	if got, _ := os.Readlink(filepath.Join(dir, "agentbus-api")); got != "/opt/two/agentbus" {
 		t.Fatalf("replaced link: %q", got)

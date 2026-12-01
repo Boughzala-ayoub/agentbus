@@ -60,6 +60,7 @@ import (
 	"github.com/staysup/agentbus/folders"
 	"github.com/staysup/agentbus/gateway"
 	"github.com/staysup/agentbus/harness"
+	"github.com/staysup/agentbus/homefiles"
 	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/isolation"
 	"github.com/staysup/agentbus/jobs"
@@ -520,6 +521,7 @@ func start(c config) (*service, error) {
 	// The data folder's own files, which no turn may edit: a turn that could
 	// would raise its own limits, or read a token.
 	protect := cfgStore.Protected()
+	protect = append(protect, apiLinkOf(c.home))
 	// Control keeps the person's connected subscriptions there: no turn
 	// edits them either.
 	subs := subscriptionStore(c.home)
@@ -1712,16 +1714,25 @@ func apiDirOf(home string) string {
 	return filepath.Join(workdir, apiDir)
 }
 
+// apiLinkOf is the API client's link apiLink makes for data folder home. It
+// is protected as the data folder's own files are: it is on every turn's
+// PATH, and a turn that edited it would write through it into the program it
+// names. It is beside the data folder, not in it, so the settings' list of
+// the data folder's files does not hold it.
+func apiLinkOf(home string) string { return filepath.Join(apiDirOf(home), engine.APIClient) }
+
 // turnFolders makes the folders beside the copies that a turn uses, the
 // sessions' homes and the API client's folder, before any turn runs, moves
 // in the homes an earlier build kept in the data folder (which the wall
 // hides whole), and answers where the homes are. A turn of an earlier build
 // could make names there: a program on every turn's PATH, a home a Direct
-// turn would run in, a link a home is written through. Only this build makes
-// them, so its first start sets aside whatever is at either name, with a
-// marker in the data folder written before any home moves, so a later start
-// never sets aside a home; from then on both are there before any turn runs,
-// and every turn's wall denies them (found in review 2026-11-30). Homes that
+// turn would run in, a link a home is written through, and, in the data
+// folder, a record that says a home is the runner's (homesMadeDir, found in
+// review 2026-12-01). Only this build makes them, so its first start sets
+// aside whatever is at those three names, with a marker in the data folder
+// written before any home moves, so a later start never sets aside a home;
+// from then on they are there before any turn runs, and every turn's wall
+// denies them (found in review 2026-11-30). Homes that
 // cannot move stop the start: their sessions would go on in new, empty homes.
 func turnFolders(home string, logf func(string, ...any)) (string, error) {
 	homes, bin := homesOf(home), apiDirOf(home)
@@ -1730,7 +1741,7 @@ func turnFolders(home string, logf func(string, ...any)) (string, error) {
 		return "", fmt.Errorf("the copies folder %s could not be made", filepath.Dir(homes))
 	}
 	if _, err := os.Lstat(marker); err != nil {
-		for _, dir := range []string{bin, homes} {
+		for _, dir := range []string{bin, homes, filepath.Join(home, homesMadeDir)} {
 			if err := setAside(dir); err != nil {
 				return "", fmt.Errorf("%s could not be moved aside: move it away, then start again", dir)
 			}
@@ -1758,11 +1769,25 @@ func turnFolders(home string, logf func(string, ...any)) (string, error) {
 			return "", fmt.Errorf("%s could not be made", dir)
 		}
 	}
+	// Lists of home_files a build kept beside the homes in the copies folder
+	// go too, unread, for the reason recordHomes gives.
+	if removeGrants(homes) != nil {
+		return "", fmt.Errorf("the old lists of home_files in %s could not be removed", homes)
+	}
 	return homes, nil
 }
 
 // recordHomes records each session's home in old, a folder each, in made
-// (run.Config.HomesMade).
+// (run.Config.HomesMade), and removes, unread, the lists of home_files
+// earlier builds kept beside each home (<session>.grants). A turn could
+// write there: a list could be a link to the data folder's token, which the
+// runner would write through, or name another session's files, which the
+// runner would remove (found in review 2026-12-01). So none is taken in:
+// each home's record is made new and empty (homefiles.StartRecord), never
+// kept from what was there, and what was copied into a home before stays
+// there until the session is removed. The first start of this build sets
+// aside whatever was at made (turnFolders), since a turn of a released
+// build could make names in the data folder.
 func recordHomes(old, made string) error {
 	entries, err := os.ReadDir(old)
 	if err != nil {
@@ -1773,7 +1798,30 @@ func recordHomes(old, made string) error {
 	}
 	for _, e := range entries {
 		if e.IsDir() {
-			if err := os.WriteFile(filepath.Join(made, e.Name()), nil, 0o600); err != nil {
+			if err := homefiles.StartRecord(filepath.Join(made, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return removeGrants(old)
+}
+
+// oldGrantsSuffix ends the name of the list of home_files earlier builds
+// kept beside each home (recordHomes).
+const oldGrantsSuffix = ".grants"
+
+// removeGrants removes, unread, each name in dir that ends in
+// oldGrantsSuffix and is not a folder: a list of home_files an earlier build
+// kept beside a home, or a name a turn planted there. Remove never follows a
+// link. The runner keeps no list there now (run.Engine.grantsRecord).
+func removeGrants(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), oldGrantsSuffix) {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}

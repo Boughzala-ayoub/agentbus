@@ -29,6 +29,142 @@ func TestCopyDirsBesideTheDataFolder(t *testing.T) {
 	}
 }
 
+// The lists of home_files earlier builds kept beside each home, in the data
+// folder or in the copies folder, are removed unread, never taken in: a turn
+// could write there, a link to the data folder's token or a list naming
+// another session's files (found in review 2026-12-01). Each home's record
+// is made new and empty, also by a start that runs again after one that
+// stopped: what is at a record's place is never kept.
+func TestTurnFoldersStartGrantsFresh(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "agentbus")
+	old, made, homes := filepath.Join(home, "homes"), filepath.Join(home, homesMadeDir), homesOf(home)
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token := filepath.Join(home, "token")
+	write(token, "secret\n")
+	for _, s := range []string{"s_a", "s_b"} {
+		write(filepath.Join(old, s, ".gitconfig"), "[user]\n")
+	}
+	write(filepath.Join(old, "s_a.grants"), ".gitconfig")
+	if err := os.Symlink(token, filepath.Join(old, "s_b.grants")); err != nil {
+		t.Fatal(err)
+	}
+	// A start that stops before the homes move (one is in the way), then
+	// one that runs again: the record is made new, not kept.
+	write(filepath.Join(homes, "s_b"), "in the way")
+	if err := os.WriteFile(filepath.Join(home, turnFoldersMade), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turnFolders(home, func(string, ...any) {}); err == nil {
+		t.Fatal("a home in the way did not stop the start")
+	}
+	write(filepath.Join(made, "s_b"), ".gitconfig")
+	if err := os.Remove(filepath.Join(homes, "s_b")); err != nil {
+		t.Fatal(err)
+	}
+	// A build that kept lists beside the homes in the copies folder.
+	if err := os.Symlink(token, filepath.Join(homes, "s_c.grants")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turnFolders(home, func(string, ...any) {}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"s_a", "s_b"} {
+		if b, err := os.ReadFile(filepath.Join(made, s)); err != nil || len(b) != 0 {
+			t.Errorf("%s's record: %q %v, want it empty", s, b, err)
+		}
+	}
+	entries, _ := os.ReadDir(homes)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".grants") {
+			t.Errorf("%s is still beside the homes", e.Name())
+		}
+	}
+	if b, err := os.ReadFile(token); err != nil || string(b) != "secret\n" {
+		t.Fatalf("the token: %q %v", b, err)
+	}
+}
+
+// A turn of a released build could make names in the data folder, so
+// homes-made, and a session's record in it, may be there before this
+// build's first start: a link to the token, a file listing files for the
+// runner to remove, or homes-made itself a link (found in review
+// 2026-12-01). The first start sets homes-made aside, follows no link in
+// it, and makes each moved home's record new and empty.
+func TestTurnFoldersPlantedRecords(t *testing.T) {
+	quiet := func(string, ...any) {}
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup := func() (home, token, made string) {
+		home = filepath.Join(t.TempDir(), "agentbus")
+		token, made = filepath.Join(home, "token"), filepath.Join(home, homesMadeDir)
+		write(token, "secret\n")
+		for _, s := range []string{"s_a", "s_b"} {
+			write(filepath.Join(home, "homes", s, ".gitconfig"), "[user]\n")
+		}
+		return home, token, made
+	}
+	check := func(home, token, made string) {
+		t.Helper()
+		if _, err := turnFolders(home, quiet); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{"s_a", "s_b"} {
+			fi, err := os.Lstat(filepath.Join(made, s))
+			if err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 {
+				t.Errorf("%s's record is not a new, empty file: %v %v", s, fi, err)
+			}
+		}
+		if fi, err := os.Lstat(made); err != nil || !fi.IsDir() {
+			t.Errorf("homes-made is not a folder of its own: %v", err)
+		}
+		if n, _ := os.ReadDir(made); len(n) != 2 {
+			t.Errorf("homes-made holds %d names, want the two records", len(n))
+		}
+		if b, err := os.ReadFile(token); err != nil || string(b) != "secret\n" {
+			t.Fatalf("the token: %q %v", b, err)
+		}
+	}
+
+	// A link to the token and a list of files, at two sessions' records,
+	// and a record for a session with no home.
+	home, token, made := setup()
+	if err := os.MkdirAll(made, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(token, filepath.Join(made, "s_a")); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(made, "s_b"), ".gitconfig")
+	write(filepath.Join(made, "s_x"), "")
+	check(home, token, made)
+
+	// homes-made itself a link to a folder of the person's.
+	home, token, made = setup()
+	theirs := t.TempDir()
+	if err := os.Symlink(theirs, made); err != nil {
+		t.Fatal(err)
+	}
+	check(home, token, made)
+	if n, _ := os.ReadDir(theirs); len(n) != 0 {
+		t.Fatalf("records were written through the link: %d", len(n))
+	}
+}
+
 // The folders a turn uses beside the copies, its home and the API client's
 // folder, are made at start, and the homes an earlier build kept in the data
 // folder move in: the wall hides the data folder whole (found in review

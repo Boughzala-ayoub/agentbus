@@ -192,9 +192,11 @@ type Config struct {
 	// in the service's own HOME, with the harness's own sign-in.
 	Homes string
 	// HomesMade is where the runner records each home it makes in Homes,
-	// one empty file per session, in a folder no Copy turn can read or
-	// write (the data folder). A home in Homes without its record is never
-	// used (ownHome). Empty uses every home in Homes.
+	// one file per session, in a folder no Copy turn can read or write (the
+	// data folder). A home in Homes without its record is never used
+	// (ownHome). The record also lists the home_files the runner copied into
+	// the home (grantsRecord), so nothing the runner reads or writes for a
+	// home sits where a turn can write. Empty uses every home in Homes.
 	HomesMade string
 	// Personal is agentbus up, the personal runner: an ordinary turn runs in
 	// the person's real home (the service's own HOME), so their setup comes
@@ -1369,16 +1371,26 @@ func (e *Engine) copyHomeFiles(p settings.Policy, session string) string {
 		return ""
 	}
 	userHome, _ := os.UserHomeDir()
-	if err := homefiles.CopyGrants(home, home+grantsRecord, userHome, p.HomeFiles, settings.SignInFile); err != nil {
+	if err := homefiles.CopyGrants(home, e.grantsRecord(session), userHome, p.HomeFiles, settings.SignInFile); err != nil {
 		return err.Error()
 	}
 	return ""
 }
 
-// grantsRecord ends the name of the file beside a session's home that
-// records the home_files copied into it (homefiles.CopyGrants).
-// The session cannot write it: it is not in its home.
-const grantsRecord = ".grants"
+// grantsRecord is the file that records the home_files copied into
+// session's home (homefiles.CopyGrants): the home's record in HomesMade,
+// which says the runner made the home, and holds what it copied in. No turn
+// can reach it. A record beside the home, in Homes, could be a link a Copy
+// turn planted there (it can make new names in Homes), which the runner
+// would read and write through (found in review 2026-12-01). With no
+// HomesMade, every name in Homes is used as the runner's (ownHome), and the
+// record goes beside the home, as before.
+func (e *Engine) grantsRecord(session string) string {
+	if e.cfg.HomesMade != "" {
+		return filepath.Join(e.cfg.HomesMade, session)
+	}
+	return filepath.Join(e.cfg.Homes, session) + ".grants"
+}
 
 // apiProgram is what a turn reads to run agentbus-api: the link and the
 // program it names, one file, never the folder that holds it (which may
