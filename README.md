@@ -283,6 +283,10 @@ with `agentbus runner -capacity N`.
   The profile is `packaging/apparmor/agentbus`, also in each release archive. The fallback is
   `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`, which turns the rule off for every
   program, so the profile is the better choice.
+- In a copy of a git worktree (a folder whose `.git` is a file pointing at another repository), git
+  commands see no repository, and so do reviewers that read a git diff, such as CodeRabbit. The copy
+  leaves that link out on purpose, so nothing in it can reach your repository. Use a normal clone of
+  the repository for now.
 - **Copy does not hide your secrets.** Reads across your disk stay open, so `~/.aws`, `~/.ssh` and
   git credentials work as in your terminal, and a `.env` in a folder you read is visible. Only the
   agents' own login files and AgentBus's data folder are hidden, so Connect's sign-in is used and
