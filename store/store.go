@@ -677,6 +677,23 @@ func (s *Store) Continuation(id string) (Continuation, error) {
 	return c, nil
 }
 
+// madeHere is a session.created that names a workspace: AgentBus made the
+// session (POST /api/v0/sessions), so it builds every turn's context from its
+// own record and the session takes its next turn whatever its turns ran. A
+// session first seen from a terminal has none. The session list's resumable
+// and POST /api/v0/turns (Made) both read this one test. Only control's record
+// holds session.created; a runner's never does.
+const madeHere = `kind = 'session.created' AND COALESCE(json_extract(data, '$.workspace'), '') <> ''`
+
+// Made says AgentBus made the session (madeHere). Read it on control only.
+func (s *Store) Made(session string) (bool, error) {
+	var made bool
+	if err := s.r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE session = ?1 AND `+madeHere+`)`, session).Scan(&made); err != nil {
+		return false, fmt.Errorf("store: session made: %w", err)
+	}
+	return made, nil
+}
+
 // SessionHarness returns the harness of the session's latest run turn, such as
 // claude, read from the record. It is "" when no run started the session (one
 // pointed at the gateway by hand). Control shows it as the agent that asked for

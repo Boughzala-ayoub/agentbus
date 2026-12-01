@@ -664,20 +664,28 @@ func (e *Engine) next(req Request) (*Turn, error) {
 			return fail(storeFailed)
 		}
 	}
-	if continuity == ByResume && c.ResumeID == "" {
-		return fail(refuse(http.StatusConflict, "this session cannot be continued from here"))
-	}
-	// A session continued by own replay cannot go back to the vendor's
-	// resume, as after a restart with -replay=false: its resume_id names only
-	// its last turn's own fresh process, so every earlier turn would be lost
-	// without a sign.
+	// The vendor's resume carries the conversation only with a resume_id,
+	// and only for a session that never used own replay: after it, as after
+	// a restart with -replay=false, the resume_id names only the last
+	// turn's own fresh process. When it cannot carry on, the turn gets the
+	// earlier turns as text: AgentBus builds a turn's context from its own
+	// record, so a session that is not open always takes its next turn
+	// (store.Session.Resumable). Control refuses a session first seen from
+	// a terminal with no resume_id before it is queued (POST /api/v0/turns),
+	// and one seen only through the gateway names no agent and is refused
+	// above.
 	if continuity == ByResume {
-		used, err := e.cfg.Store.UsedReplay(session)
-		if err != nil {
-			return fail(storeFailed)
+		used := false
+		if c.ResumeID != "" {
+			if used, err = e.cfg.Store.UsedReplay(session); err != nil {
+				return fail(storeFailed)
+			}
 		}
-		if used {
-			return fail(refuse(http.StatusConflict, replayOnly))
+		if c.ResumeID == "" || used {
+			continuity = ByTranscript
+			if context, err = e.transcript(session, len(req.Prompt), transcriptRanHead); err != nil {
+				return fail(storeFailed)
+			}
 		}
 	}
 	// The session decides its folder. One sent that differs is refused,
@@ -711,8 +719,9 @@ const (
 	ByResume = "resume"
 	// ByTranscript: the turn runs on another harness than the session's
 	// latest turn, that turn's history can never be rebuilt for replay, the
-	// vendor's resume would miss a turn that ran no model (RanSinceResume),
-	// or it is an agent's first turn after turns that ran no model.
+	// vendor's resume would miss a turn that ran no model (RanSinceResume)
+	// or cannot carry on at all (no resume_id, or the session used own
+	// replay), or it is an agent's first turn after turns that ran no model.
 	// The child starts fresh, and its prompt is the earlier turns as plain
 	// text (transcript.go), then the person's words. The turn's turn.started
 	// keeps that text in context.
@@ -754,9 +763,6 @@ func replayLayout(agent, access string) bool {
 
 // TurnRunning is the refusal of a turn sent to a session whose turn runs.
 const TurnRunning = "a turn is already running in this session"
-
-// replayOnly refuses a vendor resume for a session that used own replay.
-const replayOnly = "this session cannot be continued from here: it was continued by own replay, and its resume_id holds only its last turn; start agentbus with replay on (the default) to continue it"
 
 // turn is one start of an agent: a new session's first, or a session's next.
 type turn struct {
