@@ -4,10 +4,13 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -17,7 +20,8 @@ import (
 // agent's turn. It is a turn of that same session, in that session's copy: it
 // sees the agent's edit, what it writes is the workspace's work to review and
 // apply (and not yet in the person's folder), and its output and exit code are
-// on its turn in control's record. The session's next agent turn runs after it.
+// on its turn in control's record. The session's next agent turn runs after it,
+// and its request to the vendor holds the line, its exit code and its output.
 // An agent's turn token gets none of this: asked for in another session, its
 // shell turn is refused.
 func TestXProcPersonsLineRunsInTheSessionsCopy(t *testing.T) {
@@ -26,7 +30,24 @@ func TestXProcPersonsLineRunsInTheSessionsCopy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "a.txt"), []byte("base\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	x := startServer(t)
+	// The vendor, at control: every model request the agent's turns make.
+	var mu sync.Mutex
+	var bodies []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, opencodeStreamedReply)
+	}))
+	t.Cleanup(upstream.Close)
+	seen := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string{}, bodies...)
+	}
+	x := startServerEnv(t, []string{"AGENTBUS_TEST_OPENROUTER_UPSTREAM=" + upstream.URL})
 	code, raw := x.post("/api/v0/agents", map[string]any{"name": "GLM", "harness": "opencode",
 		"access": "openrouter", "model": "z-ai/glm-5.3-flash", "key_env": "AB_TEST_OR_KEY"})
 	var ag struct {
@@ -39,7 +60,7 @@ func TestXProcPersonsLineRunsInTheSessionsCopy(t *testing.T) {
 	// of another workspace, as a person's "!" would be sent.
 	target := filepath.Join(t.TempDir(), "target-session")
 	postOut := filepath.Join(t.TempDir(), "post-out")
-	x.setAgentEnv("AGENTBUS_FAKE_WRITE=a.txt=by the agent\n",
+	x.setAgentEnv("AGENTBUS_FAKE_WRITE=a.txt=by the agent\n", "AGENTBUS_FAKE_OPENCODE_BODY="+freshOpencodeBody("@PROMPT@"),
 		`AGENTBUS_FAKE_POST=/api/v0/turns {"session":"@session@","agent":"shell","prompt":"echo from-an-agent > agent.txt"}`,
 		"AGENTBUS_FAKE_POST_SESSION="+target, "AGENTBUS_FAKE_POST_OUT="+postOut)
 	x.addRunner("far", folder, other)
@@ -149,6 +170,27 @@ func TestXProcPersonsLineRunsInTheSessionsCopy(t *testing.T) {
 	if v := ended(next.Turn); v.Turn.State != "finished" {
 		t.Fatalf("the agent's turn after the line: %+v", v)
 	}
+	// Its request carries the line, its exit code and its output, after the
+	// first turn's, before its own prompt.
+	var carried string
+	for _, b := range seen() {
+		if strings.Contains(b, `"go on"`) {
+			carried = b
+		}
+	}
+	for _, want := range []string{"agentbus vars: 0", "by the agent", "exit code: 0", "echo made > b.txt", "turn " + bang.Turn} {
+		if !strings.Contains(carried, want) {
+			t.Fatalf("the agent's request after the line lacks %q: %s", want, carried)
+		}
+	}
+	// By own replay: the first turn's reply is its own assistant message
+	// there, not text of a transcript.
+	if !strings.Contains(carried, `{"role":"assistant","content":"Noted: kiwi."}`) {
+		t.Fatalf("the agent's request after the line is not a replay: %s", carried)
+	}
+	if i, j := strings.Index(carried, "agentbus vars: 0"), strings.Index(carried, `"go on"`); i > j {
+		t.Fatalf("the line's output is not before the new prompt: %s", carried)
+	}
 	// The session's row names its agent, not the shell.
 	code, raw = x.get("/api/v0/sessions")
 	var rows struct {
@@ -182,5 +224,15 @@ func TestXProcPersonsLineRunsInTheSessionsCopy(t *testing.T) {
 	}
 	if v := ended(after.Turn); v.Turn.State != "finished" {
 		t.Fatalf("the agent's turn after a first line: %+v", v)
+	}
+	// It is shown the line, before its own prompt.
+	carried = ""
+	for _, b := range seen() {
+		if strings.Contains(b, "after the line") {
+			carried = b
+		}
+	}
+	if i, j := strings.Index(carried, `$ echo first \u003e first.txt`), strings.Index(carried, "after the line"); i < 0 || i > j {
+		t.Fatalf("the agent's first turn after a line does not show it first: %s", carried)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,10 +19,10 @@ import (
 // A shell turn runs its own line and nothing else. Continuing a session with
 // an earlier turn on another harness, the engine once handed it the earlier
 // conversation as context (review P1, 2026-11-28: the shell ran an earlier
-// prompt as commands and exited 2). A turn with no model now takes no part in
-// the conversation (continuity none): it reads none, and the session's next
-// turn continues from the turn before it, so a person's "!" line between two
-// turns of an agent leaves its replay as it was.
+// prompt as commands and exited 2). A turn with no model reads no
+// conversation (continuity none). It is still one of the session's turns: the
+// session's next turn continues from it, and sees what it ran (store.RanText),
+// while the session's agent stays the turn before it's.
 func TestShellTurnRunsOnlyItsOwnPrompt(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -100,7 +101,7 @@ func TestShellTurnRunsOnlyItsOwnPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(turns) != 1 || turns[0] != "t_1" {
+	if len(turns) != 2 || turns[0] != "t_2" || turns[1] != "t_1" {
 		t.Fatalf("the turns own replay chains: %v", turns)
 	}
 	// The list carries how much it wrote; the single turn, what.
@@ -111,10 +112,42 @@ func TestShellTurnRunsOnlyItsOwnPrompt(t *testing.T) {
 	if out, err := st.TurnOutput("s1", "t_2"); err != nil || out != "only-this\n" {
 		t.Fatalf("the shell turn's output: %q %v", out, err)
 	}
+	// The next turn of the agent, which would resume the vendor's
+	// conversation (no own replay here): that conversation lacks the shell
+	// turn, so it gets the earlier turns as text, the line's among them.
+	if c.ResumeID == "" {
+		t.Fatalf("the first turn left no resume id: %+v", c)
+	}
+	next, err := eng.Start(engine.Request{Session: "s1", Turn: "t_3", Harness: "claude", Prompt: "what did it print?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-next.Done()
+	if s := ranStarted(t, st, "t_3"); s.Continuity != engine.ByTranscript ||
+		!strings.Contains(s.Context, "$ echo only-this") || !strings.Contains(s.Context, "only-this\n") {
+		t.Fatalf("the agent's turn after the shell turn: continuity %q, context %q", s.Continuity, s.Context)
+	}
+}
+
+// ranStarted is the turn.started of turn in st.
+func ranStarted(t *testing.T, st *store.Store, turn string) event.Event {
+	t.Helper()
+	recs, err := st.After(0, store.Filter{Turn: turn}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		var ev event.Event
+		if json.Unmarshal(r.Data, &ev) == nil && ev.Kind == event.TurnStarted {
+			return ev
+		}
+	}
+	t.Fatalf("no turn.started of %s", turn)
+	return event.Event{}
 }
 
 // A session whose only turns had no model has not run: its next turn on an
-// agent is its first, with no conversation to continue.
+// agent is its first, and it gets those turns as text.
 func TestShellTurnsAloneLeaveASessionUnrun(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -144,6 +177,17 @@ func TestShellTurnsAloneLeaveASessionUnrun(t *testing.T) {
 	}
 	if !c.Known || c.Ran || c.Harness != "" {
 		t.Fatalf("a session with only a shell turn: %+v", c)
+	}
+	// The agent's first turn is still shown the line, as text before its
+	// prompt.
+	first, err := eng.Start(engine.Request{Harness: "claude", NewSession: "s1", Turn: "t_2", Folder: folder, Prompt: "what ran?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-first.Done()
+	if s := ranStarted(t, st, "t_2"); s.Continuity != engine.ByTranscript ||
+		!strings.Contains(s.Context, "$ echo hi") || !strings.Contains(s.Context, "hi\n") {
+		t.Fatalf("the agent's first turn after a line: continuity %q, context %q", s.Continuity, s.Context)
 	}
 }
 

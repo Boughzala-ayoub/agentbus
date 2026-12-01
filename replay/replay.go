@@ -35,6 +35,7 @@ package replay
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,7 @@ type Source interface {
 	TurnClosed(session, turn string) (bool, error)
 	TurnNotes(session, turn string) ([]store.GivenNote, error)
 	TurnEnd(session, turn string) (store.TurnEnd, error)
+	TurnRan(session, turn string) (store.Ran, error)
 	CallContext(exchange string, full bool) (store.CallContext, bool, error)
 	Reply(exchange string) (body.Reply, bool, error)
 }
@@ -135,6 +137,9 @@ type format interface {
 	// prompt is the person's message; note is AgentBus's note.
 	prompt(text string) json.RawMessage
 	note(text string) json.RawMessage
+	// ran lays out what a turn that ran no model ran (store.RanText) as
+	// history: messages with no tool call, so no pairing rule applies.
+	ran(text string) []json.RawMessage
 	// refusal answers the agent in its vendor's error format.
 	refusal(msg string) *gateway.Refusal
 	// conversation is the request's field that holds its conversation;
@@ -238,6 +243,9 @@ type history struct {
 	// failed, when set, says how the turn ended without finishing: the
 	// history then ends with a note saying so (endUnfinished).
 	failed string
+	// failedTurn: in the history of a turn that ran no model, the model
+	// turn before it that did not finish; failed then says how it ended.
+	failedTurn string
 	// model is the model the turn's last request asked for, or "".
 	model string
 	// tools are the tool definitions of the turn's last request (Claude
@@ -284,6 +292,9 @@ func (e *NoBase) Unwrap() error { return e.err }
 type Plan struct {
 	Turn   string
 	Failed string
+	// FailedTurn names the turn that did not finish when it is not Turn:
+	// the last model turn before turns that ran no model (ranHistory).
+	FailedTurn string
 }
 
 // Base names the turn a new turn of session continues: always the session's
@@ -318,7 +329,7 @@ func (r *Replayer) Base(session string) (Plan, error) {
 		}
 		return Plan{}, &NoBase{Why: miss.why, err: sentinel}
 	}
-	return Plan{Turn: turns[0], Failed: h.failed}, nil
+	return Plan{Turn: turns[0], Failed: h.failed, FailedTurn: h.failedTurn}, nil
 }
 
 // missing is a turn without a usable history: not a store failure.
@@ -406,6 +417,19 @@ func (r *Replayer) history(session, turn string, keep bool) (*history, error) {
 	}
 	if !ti.found {
 		return nil, &missing{why: "turn " + turn + " has no turn.started"}
+	}
+	// A turn that ran no model has no call of its own: its history is the
+	// turn before it and what it ran.
+	ran, err := r.src.TurnRan(session, turn)
+	if err != nil {
+		return nil, err
+	}
+	if ran.NoModel {
+		h, err = r.ranHistory(session, turn, ran, keep)
+		if err != nil {
+			return nil, err
+		}
+		return r.keep(k, h, keep), nil
 	}
 	// A turn that may be missing events cannot say which call was its last.
 	incomplete, err := r.src.TurnIncomplete(session, turn)
@@ -791,6 +815,42 @@ func (r *Replayer) notReached(session, turn string, ti turnInfo, keep bool) (*hi
 	h.failed = "it was not acted on: " + why
 	h.messages = append(h.messages, r.f.prompt(ti.prompt),
 		r.f.note(notePrefix+"The message above was not acted on: "+why+"."))
+	return h, nil
+}
+
+// ranHistory is the history of a turn that ran no model, such as a shell
+// turn, whoever asked for it: the previous turn's history, then what the
+// turn ran, as store.RanText writes it and the format lays it out
+// (format.ran). So the session's next turn sees it as the person would have
+// told it. A turn with nothing to add (RanText is "") leaves the previous
+// turn's history as it is; a session's first turn has no previous one.
+// A previous model turn that did not finish stays so (failed, failedTurn):
+// its note is in its own messages, and the next model turn is still told it
+// recovers from that turn.
+func (r *Replayer) ranHistory(session, turn string, ran store.Ran, keep bool) (*history, error) {
+	turns, err := r.src.SessionTurns(session)
+	if err != nil {
+		return nil, err
+	}
+	h := &history{}
+	for i, t := range turns {
+		if t != turn || i+1 >= len(turns) {
+			continue
+		}
+		ph, err := r.history(session, turns[i+1], keep)
+		if err != nil {
+			return nil, err
+		}
+		h.messages = append(h.messages, ph.messages...)
+		h.src = append(h.src, ph.src...)
+		h.prior, h.thread, h.model, h.tools = ph.prior, ph.thread, ph.model, ph.tools
+		if h.failed = ph.failed; h.failed != "" {
+			h.failedTurn = cmp.Or(ph.failedTurn, turns[i+1])
+		}
+	}
+	if text := store.RanText(turn, ran); text != "" {
+		h.add("", "", -2, r.f.ran(text)...)
+	}
 	return h, nil
 }
 
@@ -1471,6 +1531,17 @@ func (claude) prompt(text string) json.RawMessage {
 }
 
 func (claude) note(text string) json.RawMessage { return noteMessage(text) }
+
+// ran: a user message, then AgentBus's note as an assistant message, so the
+// history alternates as Claude Code's own does and the next turn's message
+// follows an assistant one (as after notReached).
+func (claude) ran(text string) []json.RawMessage {
+	return []json.RawMessage{claude{}.userNote(text), noteMessage(notePrefix + ranSeen)}
+}
+
+// ranSeen is the note that follows what a turn with no model ran, where a
+// format needs an assistant message after it.
+const ranSeen = "The command line above ran in this session's folder, and its output is shown above."
 
 func (claude) refusal(msg string) *gateway.Refusal {
 	b, _ := json.Marshal(map[string]any{"type": "error",

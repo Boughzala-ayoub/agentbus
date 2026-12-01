@@ -131,6 +131,10 @@ type ReplayPlan struct {
 	// Failed, with Turn, says how that turn ended without finishing, as the
 	// history's note tells the model. Empty when it finished.
 	Failed string
+	// FailedTurn, with Failed, names the turn that did not finish when it is
+	// not Turn: the last model turn before Turn, when Turn and the turns
+	// between ran no model.
+	FailedTurn string
 	// Refused, without Turn, says why the session cannot be continued by
 	// replay, naming the turn.
 	Refused string
@@ -505,7 +509,22 @@ func (e *Engine) Start(req Request) (*Turn, error) {
 	if model == "" {
 		model = req.AgentModel
 	}
-	return e.start(turn{harness: req.Harness, folder: req.Folder, folderRef: req.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, sandbox: req.Copy && req.Sandbox, cache: req.Cache, session: id, id: req.Turn,
+	// A session whose turns so far ran no model (a "!" line before any
+	// agent's turn) has not run, so this turn is its first. It is still shown
+	// those turns, as text in front of its prompt, as every model turn of a
+	// session is shown its earlier turns.
+	continuity, context := "", ""
+	if h, ok := harness.Get(req.Harness); ok && !h.Info().NoModel {
+		var err error
+		if context, err = e.transcript(id, len(req.Prompt), transcriptRanHead); err != nil {
+			e.runs.release(nil, id)
+			return nil, storeFailed
+		}
+		if context != "" {
+			continuity = ByTranscript
+		}
+	}
+	return e.start(turn{harness: req.Harness, folder: req.Folder, continuity: continuity, context: context, folderRef: req.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, sandbox: req.Copy && req.Sandbox, cache: req.Cache, session: id, id: req.Turn,
 		model: model, prompt: req.Prompt, key: req.IdempotencyKey,
 		agentID: req.AgentID, access: req.Access, keyEnv: req.KeyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
 		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
@@ -575,8 +594,8 @@ func (e *Engine) next(req Request) (*Turn, error) {
 	lost := false
 	continuity := e.Continuity(agent)
 	if h, ok := harness.Get(agent); ok && h.Info().NoModel {
-		// A turn with no model runs its own line: it takes no part in the
-		// conversation (ByNone), so none is read for it.
+		// A turn with no model runs its own line and reads no conversation
+		// (ByNone).
 		continuity = ByNone
 	} else if agent != c.Harness || (continuity == ByReplay && !(replayLayout(agent, access) && replayLayout(c.Harness, c.Access))) {
 		continuity = ByTranscript
@@ -592,9 +611,13 @@ func (e *Engine) next(req Request) (*Turn, error) {
 		if plan.Turn != "" {
 			from = plan.Turn
 			if plan.Failed != "" {
-				// The newest turn did not finish. The turn continues after it
-				// anyway, and its history ends with a note saying how.
+				// A model turn did not finish (the newest, or the last before
+				// turns that ran no model). The turn continues after it
+				// anyway, and its history says how.
 				recovered, recoveredWhy = plan.Turn, plan.Failed
+				if plan.FailedTurn != "" {
+					recovered = plan.FailedTurn
+				}
 			}
 		} else {
 			// The newest turn's history cannot be rebuilt. A session that
@@ -629,11 +652,16 @@ func (e *Engine) next(req Request) (*Turn, error) {
 	// One from before a switch to another harness (the turns since left
 	// none) lacks the turns since, and may be the other vendor's: the turn
 	// gets the earlier turns as text instead.
-	if continuity == ByResume && c.ResumeID != "" && c.ResumeStale {
+	// Nor does it hold a turn that ran no model since (RanSinceResume): the
+	// turn gets the earlier turns as text too, where that one is shown.
+	if continuity == ByResume && c.ResumeID != "" && (c.ResumeStale || c.RanSinceResume) {
 		continuity = ByTranscript
 		head := transcriptHead
-		if lost {
+		switch {
+		case lost:
 			head = transcriptLostHead
+		case !c.ResumeStale:
+			head = transcriptRanHead
 		}
 		if context, err = e.transcript(session, len(req.Prompt), head); err != nil {
 			return fail(storeFailed)
@@ -685,18 +713,21 @@ const (
 	// ByResume: the vendor's own resume, from the session's resume_id.
 	ByResume = "resume"
 	// ByTranscript: the turn runs on another harness than the session's
-	// latest turn, or that turn's history can never be rebuilt for replay.
+	// latest turn, that turn's history can never be rebuilt for replay, the
+	// vendor's resume would miss a turn that ran no model (RanSinceResume),
+	// or it is an agent's first turn after turns that ran no model.
 	// The child starts fresh, and its prompt is the earlier turns as plain
 	// text (transcript.go), then the person's words. The turn's turn.started
 	// keeps that text in context.
 	ByTranscript = "transcript"
-	// ByNone: the turn has no model (harness.Info.NoModel), such as a
-	// person's "!" line in the session's chat. It runs its own line, gets no
-	// earlier turn, and leaves no conversation: the session's next turn
-	// continues from the turn before it, as if it were not there (the store's
-	// Continuation, SessionTurns and Transcript pass over it). What it wrote
-	// is in the folder, where the next turn sees it. Its turn.started and
-	// run.started both say so, so the record alone tells it apart.
+	// ByNone: the turn has no model (harness.Info.NoModel), such as a shell
+	// turn. It runs its own line and gets no earlier turn. It is still one of
+	// the session's turns: the next model turn sees what it ran
+	// (store.RanText), in its replayed history, or as text before its prompt
+	// when it is the agent's first turn or would resume. The
+	// session's agent stays the one its model turns ran on (the store's
+	// Continuation passes over it). Its turn.started and run.started both say
+	// so, so the record alone tells it apart.
 	ByNone = "none"
 )
 
@@ -773,8 +804,8 @@ type turn struct {
 func (e *Engine) start(t turn) (*Turn, error) {
 	h, _ := harness.Get(t.harness) // Start and next checked it (KnownHarness)
 	if h.Info().NoModel {
-		// A first turn too: the record says it took no part in the
-		// conversation, so a later turn of the session passes over it.
+		// A first turn too: the record says it ran no model, so the
+		// session's agent is never read from it.
 		t.continuity = ByNone
 	}
 	// run.started names the continuity only for ByNone: the store's

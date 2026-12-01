@@ -589,11 +589,11 @@ func (s *Store) Page(after int64, f Filter, limit, maxBytes int) (recs []Record,
 // still running.
 type Continuation struct {
 	Known bool // the store has events of the session (session.created included)
-	// Ran is true when the session has a prior run (a turn.started or
-	// run.started) of a turn with a model, so a next turn continues it. A session with only a
-	// session.created and no run has not run: its next turn is its first. It
-	// tells a continuation from a first turn without reading the agent, which a
-	// gateway session leaves empty.
+	// Ran is true when the session has a prior run of a model (a turn.started
+	// or run.started, withModel), so a next turn continues it. A session with
+	// only a session.created, or only turns that ran no model, has not run:
+	// its next turn is its first. It tells a continuation from a first turn
+	// without reading the agent, which a gateway session leaves empty.
 	Ran     bool
 	Harness string // the harness, such as claude
 	Folder  string
@@ -615,27 +615,32 @@ type Continuation struct {
 	// id names a conversation from before the switch, without the turns
 	// since, and maybe another vendor's.
 	ResumeStale bool
+	// RanSinceResume: a turn that ran no model (continuity none) started
+	// after the run.ended that gave ResumeID. The vendor's conversation
+	// does not hold it, so a turn that would resume gets the earlier turns
+	// as text instead, where it is shown.
+	RanSinceResume bool
 }
 
-// inConversation passes over the events of a turn with no model (continuity
-// none, run.ByNone), such as a person's "!" line: it takes no part in the
-// conversation, so the next turn continues from the turn before it, and a
-// session whose only turns had no model has not run. Every reader of "the
-// session's agent" uses it (Continuation, SessionHarness, the snapshot's
-// agent and first_agent), and so do SessionTurns and Transcript, so replay,
-// the transcript, the first turn and the session's row all agree. The
-// folder (sessionFolder) needs none: a turn's folder is its session's.
-const inConversation = `COALESCE(json_extract(data, '$.continuity'), '') <> 'none'`
+// withModel passes over the events of a turn that ran no model (continuity
+// none, run.ByNone), such as a shell turn: it has no agent of its own, so
+// every reader of "the session's agent" uses it (Continuation,
+// SessionHarness, the snapshot's agent and first_agent), and the session's
+// agent stays the one its model turns ran on. Such a turn is still part of
+// the session's history: SessionTurns and Transcript list it, and own
+// replay shows what it ran (RanText). The folder (sessionFolder) needs none:
+// a turn's folder is its session's.
+const withModel = `COALESCE(json_extract(data, '$.continuity'), '') <> 'none'`
 
 // Continuation reads what the session's next turn needs, as of now.
 func (s *Store) Continuation(id string) (Continuation, error) {
 	var c Continuation
 	var agent, folder, folderRef, resume, agentID, access, keyEnv, model sql.NullString
 	err := s.r.QueryRow(`WITH latest AS (SELECT data FROM events
-				WHERE session = ?1 AND `+agentFrom+` AND `+inConversation+` ORDER BY seq DESC LIMIT 1)
+				WHERE session = ?1 AND `+agentFrom+` AND `+withModel+` ORDER BY seq DESC LIMIT 1)
 		SELECT
 			EXISTS(SELECT 1 FROM events WHERE session = ?1),
-			EXISTS(SELECT 1 FROM events WHERE session = ?1 AND kind IN ('turn.started', 'run.started') AND `+inConversation+`),
+			EXISTS(SELECT 1 FROM events WHERE session = ?1 AND kind IN ('turn.started', 'run.started') AND `+withModel+`),
 			(SELECT json_extract(data, '$.agent') FROM latest),
 			(SELECT json_extract(data, '$.folder') FROM latest),
 			(SELECT json_extract(data, '$.folder_ref') FROM latest),
@@ -649,8 +654,12 @@ func (s *Store) Continuation(id string) (Continuation, error) {
 			EXISTS(SELECT 1 FROM events t WHERE t.session = ?1 AND t.kind = 'turn.started'
 				AND json_extract(t.data, '$.continuity') = 'transcript'
 				AND t.seq > (SELECT seq FROM events WHERE session = ?1 AND kind = 'run.ended'
+					AND json_extract(data, '$.resume_id') IS NOT NULL ORDER BY seq DESC LIMIT 1)),
+			EXISTS(SELECT 1 FROM events t WHERE t.session = ?1 AND t.kind = 'turn.started'
+				AND json_extract(t.data, '$.continuity') = 'none'
+				AND t.seq > (SELECT seq FROM events WHERE session = ?1 AND kind = 'run.ended'
 					AND json_extract(data, '$.resume_id') IS NOT NULL ORDER BY seq DESC LIMIT 1))`,
-		id).Scan(&c.Known, &c.Ran, &agent, &folder, &folderRef, &agentID, &access, &keyEnv, &model, &resume, &c.ResumeStale)
+		id).Scan(&c.Known, &c.Ran, &agent, &folder, &folderRef, &agentID, &access, &keyEnv, &model, &resume, &c.ResumeStale, &c.RanSinceResume)
 	if err != nil {
 		return c, fmt.Errorf("store: read session: %w", err)
 	}
@@ -675,7 +684,7 @@ func (s *Store) Continuation(id string) (Continuation, error) {
 func (s *Store) SessionHarness(session string) (string, error) {
 	var agent sql.NullString
 	err := s.r.QueryRow(`SELECT json_extract(data, '$.agent') FROM events
-		WHERE session = ?1 AND `+agentFrom+` AND `+inConversation+` ORDER BY seq DESC LIMIT 1`, session).Scan(&agent)
+		WHERE session = ?1 AND `+agentFrom+` AND `+withModel+` ORDER BY seq DESC LIMIT 1`, session).Scan(&agent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

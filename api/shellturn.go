@@ -92,8 +92,8 @@ func (a *API) shellTurn(w http.ResponseWriter, c *caller, body *TurnRequest) (in
 	}
 	if c.Turn == "" {
 		// The person's own line, in any session the grant reaches, after its
-		// earlier turns: a turn with no model takes no part in the
-		// conversation (run: ByNone), so none of it reaches the line. No
+		// earlier turns: a turn with no model reads no conversation (run:
+		// ByNone), so none of it reaches the line. No
 		// command rule decides it, so only a grant that may change those
 		// rules (run.ActAdmin) may send one: the main token, never the turns
 		// token.
