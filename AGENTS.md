@@ -49,6 +49,9 @@ may hold other projects' Go code. Go's own tools skip folders that start with `_
 
 ## Rules of the code
 
+The principles behind these rules, one line each, are in `DESIGN_PRINCIPLES.md`. Every design
+and every review checks against it. The rules below say how they apply to this code.
+
 - **The record on control is the only source of truth.** Anything one part needs to know about
   another (pending approvals, a turn's state, costs, who decided what) it reads from the events
   recorded on control. A gateway or runner keeps in memory only its own work in progress, and no
