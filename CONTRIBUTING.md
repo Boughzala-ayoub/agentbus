@@ -87,6 +87,11 @@ AGENTBUS_INSTALL_SH=$PWD/install.sh AGENTBUS_RELEASE_URL=file:///tmp/dist \
 Copy and Sandbox need srt's wall, which cannot start inside another wall: run the check from your
 own terminal, not from an agent's Copy or Sandbox turn.
 
+## Releases
+
+A release is made by GitHub Actions when a maintainer pushes a `v*` tag.
+[RELEASING.md](RELEASING.md) has the steps.
+
 ## House rules
 
 - One change per pull request. Keep it small.
