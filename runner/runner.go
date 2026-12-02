@@ -1555,6 +1555,9 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 	switch {
 	case sp.Session != "" && ran:
 		req.Session = string(sp.Session)
+		// Whether AgentBus made the session is control's to say: only its
+		// record holds session.created.
+		req.Made = sp.Made
 		req.Harness, req.AgentID, req.Access, req.KeyEnv, req.AgentModel = sp.Harness, sp.AgentID, sp.Access, sp.KeyEnv, sp.AgentModel
 	default:
 		req.Harness, req.Folder, req.FolderRef = sp.Harness, at.folder, at.ref

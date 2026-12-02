@@ -611,9 +611,11 @@ type Continuation struct {
 	// it.
 	Model string
 	// ResumeStale: a turn that got the earlier turns as text (continuity
-	// transcript) started after the run.ended that gave ResumeID. That
-	// id names a conversation from before the switch, without the turns
-	// since, and maybe another vendor's.
+	// transcript) started after the run.ended that gave ResumeID, or the
+	// run that gave it ran another harness than Harness. That id names a
+	// conversation from before the switch, without the turns since, and
+	// maybe another vendor's. The second test holds when the switch's turn
+	// had nothing to show as text, so it says no continuity (run.asText).
 	ResumeStale bool
 	// RanSinceResume: a turn that ran no model (continuity none) started
 	// after the run.ended that gave ResumeID. The vendor's conversation
@@ -654,7 +656,11 @@ func (s *Store) Continuation(id string) (Continuation, error) {
 			EXISTS(SELECT 1 FROM events t WHERE t.session = ?1 AND t.kind = 'turn.started'
 				AND json_extract(t.data, '$.continuity') = 'transcript'
 				AND t.seq > (SELECT seq FROM events WHERE session = ?1 AND kind = 'run.ended'
-					AND json_extract(data, '$.resume_id') IS NOT NULL ORDER BY seq DESC LIMIT 1)),
+					AND json_extract(data, '$.resume_id') IS NOT NULL ORDER BY seq DESC LIMIT 1))
+			OR COALESCE(COALESCE((SELECT json_extract(r.data, '$.agent') FROM events r WHERE r.session = ?1 AND r.kind = 'run.started'
+				AND json_extract(r.data, '$.hold') = (SELECT json_extract(data, '$.hold') FROM events WHERE session = ?1 AND kind = 'run.ended'
+					AND json_extract(data, '$.resume_id') IS NOT NULL ORDER BY seq DESC LIMIT 1)
+				ORDER BY r.seq LIMIT 1), (SELECT json_extract(data, '$.agent') FROM latest)) <> (SELECT json_extract(data, '$.agent') FROM latest), 0),
 			EXISTS(SELECT 1 FROM events t WHERE t.session = ?1 AND t.kind = 'turn.started'
 				AND json_extract(t.data, '$.continuity') = 'none'
 				AND t.seq > (SELECT seq FROM events WHERE session = ?1 AND kind = 'run.ended'
@@ -681,8 +687,9 @@ func (s *Store) Continuation(id string) (Continuation, error) {
 // session (POST /api/v0/sessions), so it builds every turn's context from its
 // own record and the session takes its next turn whatever its turns ran. A
 // session first seen from a terminal has none. The session list's resumable
-// and POST /api/v0/turns (Made) both read this one test. Only control's record
-// holds session.created; a runner's never does.
+// and the queue (Made, for every turn job's queue.Spec.Made, which the
+// runner's engine reads) both read this one test. Only control's record holds
+// session.created; a runner's never does.
 const madeHere = `kind = 'session.created' AND COALESCE(json_extract(data, '$.workspace'), '') <> ''`
 
 // Made says AgentBus made the session (madeHere). Read it on control only.

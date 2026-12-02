@@ -191,19 +191,6 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 		a.internal(w)
 		return
 	}
-	// The session list's rule (store.Session.Resumable): a session AgentBus
-	// made always takes its next turn; one first seen from a terminal only
-	// once a run gave it the vendor's resume id. Only control knows which
-	// (session.created is in its record alone), so it is decided here.
-	made, err := a.cfg.Store.Made(body.Session)
-	if err != nil {
-		a.internal(w)
-		return
-	}
-	if !made && c.ResumeID == "" {
-		writeError(w, http.StatusConflict, "this session cannot be continued from here")
-		return
-	}
 	if c.Open {
 		busy, err := a.cfg.Queue.SessionHasWork(queue.DefaultTeam, body.Session)
 		if err != nil {

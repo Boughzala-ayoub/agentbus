@@ -229,7 +229,8 @@ func TestSingleTurnWholePromptAndReply(t *testing.T) {
 // line) is resumable, and POST /api/v0/turns takes its next turn: AgentBus
 // builds each turn's context from its own record, so no vendor resume id is
 // needed (0.6.10: every session started with "!" was stuck). A session first
-// seen from a terminal, with no session.created and no resume id, is not.
+// seen from a terminal, with no session.created and no resume id, is not
+// resumable, and its turn is still queued.
 func TestSessionWhoseOnlyTurnIsAShellLineTakesTheNext(t *testing.T) {
 	folder := t.TempDir()
 	e := stackEnv(t, stack{wire: func(agent, baseURL string, _ run.Access) (run.Launch, error) { return run.Launch{}, run.ErrNotFound },
@@ -274,10 +275,11 @@ func TestSessionWhoseOnlyTurnIsAShellLineTakesTheNext(t *testing.T) {
 	if code, body := postNext(t, e); code != http.StatusAccepted {
 		t.Fatalf("the next turn after a shell line: %d %s", code, body)
 	}
-	// POST /api/v0/turns follows the same rule: the terminal session is
-	// refused before anything is queued.
+	// POST /api/v0/turns queues the terminal session's turn too: a turn that
+	// cannot start ends failed with its reason, on the record
+	// (notmade_integration_test.go), never refused before it is queued.
 	resp, body := do(t, e.req(t, "POST", "/api/v0/turns", strings.NewReader(`{"agent":"claude","session":"term","prompt":"next"}`)))
-	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, "cannot be continued from here") {
-		t.Fatalf("a terminal session with no resume id: %d %s, want 409", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("a terminal session with no resume id: %d %s, want 202", resp.StatusCode, body)
 	}
 }

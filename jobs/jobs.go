@@ -149,8 +149,13 @@ const (
 // (copy_closed); a runner never makes a copy again under an id whose copy the
 // record holds open, and fails the turn instead (#197). A runner of protocol 6
 // would remake a missing copy, and one of 7 under a control of 6 would refuse
-// every turn after a close, so each is refused.
-const ProtocolVersion = 7
+// every turn after a close, so each is refused. 8: a turn job says whether
+// AgentBus made its session (made), and the runner's engine ends a turn of a
+// session it did not make, with no resume id, failed with its reason. A
+// runner of 7 would run that turn with no history and say nothing, and one
+// of 8 under a control of 7 would read every session as not made, so each is
+// refused.
+const ProtocolVersion = 8
 
 // Config is what the server needs.
 type Config struct {
@@ -250,6 +255,9 @@ func New(cfg Config) (*Server, error) {
 		// Whether a workspace was used since the event that queued its
 		// put-away is the record's too (queue/putaway.go).
 		cfg.Queue.ReadActivityWith(rec.WorkspaceUsedAfter)
+		// Whether AgentBus made a session is in control's record alone: the
+		// queue reads it there for every turn job it makes in a session.
+		cfg.Queue.ReadMadeWith(rec.Made)
 	}
 	// Whether putting copies away is on is read when a put-away comes due,
 	// so turning it off holds for one already queued. Installed here, before
