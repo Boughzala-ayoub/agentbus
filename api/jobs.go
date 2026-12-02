@@ -69,6 +69,7 @@ var runnerRoutes = []route{
 		tag:     "Runners",
 		summary: "Take work",
 		doc: "Long poll, up to 30 seconds, for a job (with its new attempt and lease) or a cleanup (a copy to remove). " +
+			"A runner of another runner protocol gets 400 saying so; an older one has the refusal kept on its row. " +
 			"A job of a session goes to the runner that holds its workspace, and a job that names a machine (spec.machine) to that machine's runner only. " +
 			"The body's lane says which of the runner's places the take is for: folders, a folder job of the runner's own machine (an apply, a preview, a typed folder's check), in one of its 4 folder places of their own, so an apply never waits behind running turns; " +
 			"delegated, a turn an agent started, within the settings' limit; interactive, the person's own turns and the workspace jobs. " +
@@ -84,10 +85,17 @@ var runnerRoutes = []route{
 	{method: "POST", path: "/api/v0/runner/heartbeat", op: "runnerHeartbeat",
 		tag:     "Runners",
 		summary: "Send an idle heartbeat",
-		doc:     "Mark the runner seen and set its capacity. A restarted runner sends it to check the identity it saved.",
-		body:    jobs.RunnerBeat{},
-		replies: []reply{ok(200, queue.Runner{}, "The runner."), badRequest, noAttempt, storeFailed},
-		self:    true, serve: jobsRoute},
+		doc: "Mark the runner seen and set its capacity, and say which report generation it holds. A restarted runner sends it with generation 0 to check the identity it saved, and counts on from the generation in the reply. " +
+			"The runner probes its CLIs every probe_ms (from register and from every reply) and beats after each probe. It sends capabilities, its whole report, when the report changed, when the reply asks (report), and at least every 5 probe intervals; each whole report is a new generation, 1 more than the last, and a report the reply asked for is the body of the generation its beat named. " +
+			"A restarted runner sends its first report, with no wall and no CLIs yet, before it takes any work. " +
+			"A report replaces the one control holds; control stamps it reported by its own clock, and moves each row's since only when its login changed. Only a beat marked probed, sent right after the runner probed its CLIs, stamps the report reported; a report the wall loop or a folder job sends replaces it and leaves its age, so a stuck probe goes stale. " +
+			"A report not newer than control's, or a beat of an older generation, gets 409 with the generation control holds, and nothing of it is kept. " +
+			"A row named neither from the harness registry nor CUSTOM_ gets 400, and so does a known login (yes or no) for a harness whose entry has no status command. " +
+			"A runner of an older protocol is answered 200 and kept seen; its take and register are refused, and the take keeps the refusal on its row (GET /api/v0/runners older_protocol).",
+		body: jobs.RunnerBeat{Protocol: jobs.ProtocolVersion},
+		replies: []reply{ok(200, jobs.RunnerBeatReply{}, "The runner, and what control holds of its report."), badRequest,
+			fail(409, "Control holds a newer report generation: send the report again as a newer one."), noAttempt, storeFailed},
+		self: true, serve: jobsRoute},
 	{method: "GET", path: "/api/v0/runner/settings", op: "runnerSettings",
 		tag:     "Runners",
 		summary: "Read a turn's settings",

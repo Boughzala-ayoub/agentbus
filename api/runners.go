@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/queue"
 )
 
@@ -32,8 +33,14 @@ type RunnerInfo struct {
 	OS        string          `json:"os,omitempty" doc:"Its operating system, as Go names it, such as linux or darwin. Absent before its first report."`
 	Arch      string          `json:"arch,omitempty" doc:"Its processor, as Go names it, such as amd64 or arm64. Absent before its first report."`
 	// Harnesses: the runner's last probe of each harness.
-	Harnesses []RunnerProbe `json:"harnesses" doc:"Its last probe of each harness, in the order it reported them. Empty for a connector, and before its first probe ends."`
+	Harnesses []RunnerProbe `json:"harnesses" doc:"Its last report of each CLI, in the order it reported them: one row per harness in the registry, and from 0.7.1 per custom agent. Empty for a connector, and before its first report."`
 	Wall      *RunnerWall   `json:"wall,omitempty" doc:"Its last probe of the wall it can put around a turn's processes. Absent before its first wall probe ends, and from a runner of a build before 0.6.9: such a runner takes no turn that must run in a wall."`
+	// The report's own facts (queue/report.go).
+	ReportedAt *time.Time       `json:"reported_at,omitempty" doc:"When control last heard that its report still stands, by control's clock: a report, or a beat naming the report's generation. The runner probes its CLIs every interval (a minute by default) and beats after each probe. Once this is 3 intervals old every row's login reads unknown with reason stale, though online may still be true: online says the machine asks for work, this says its report is fresh. Absent before its first report."`
+	Inventory  *queue.Inventory `json:"inventory,omitempty" doc:"What it can run at once, per class, as it reported. How many are used is counted by control (delegated). Absent before its first report, and from a runner of a build before 0.6.11."`
+	Traits     []string         `json:"traits" doc:"Its yes-or-no qualities now, worked out from its report: OS_<GOOS>, ARCH_<GOARCH>, WALL_COPY and WALL_SANDBOX for the walls it can build, CLI_<NAME> for each CLI installed (NAME is the registry name in upper case) and CLI_<NAME>_LOGGED_IN for each whose login reads yes. A custom agent's row is named CUSTOM_<NAME>, and stands for CLI_<NAME>. Sorted. Empty while its report is not fresh: a trait is never read from a report too old to trust."`
+	// OlderProtocol: the refusal control keeps on the runner.
+	OlderProtocol int `json:"older_protocol,omitempty" doc:"Set when its last call was refused for speaking an older runner protocol: this machine runs an older AgentBus, and takes no work until it is updated there. Its rows then read unknown with reason older_agentbus. Absent when it speaks control's."`
 }
 
 // RunnerWall is a runner's last probe of its wall.
@@ -62,7 +69,35 @@ type RunnerProbe struct {
 	Name     string `json:"name" doc:"The harness, such as claude."`
 	Found    bool   `json:"found" doc:"The binary is on that runner's PATH."`
 	Version  string `json:"version,omitempty" doc:"From <bin> --version there. Absent when not found or not shaped like a version."`
-	SignedIn *bool  `json:"signed_in,omitempty" doc:"From the harness's own offline status command there. Absent when it gave no clear answer."`
+	SignedIn *bool  `json:"signed_in,omitempty" doc:"Login as a yes or no: true for yes, false for no, absent for unknown. Kept beside login through 0.6.x; it goes in 0.7.0."`
+	LoginReading
+}
+
+// LoginReading is one CLI's login on one runner, as control reads it now
+// (queue.Runner.ReadCLI).
+type LoginReading struct {
+	Login  string     `json:"login" doc:"yes, no or unknown: whether the CLI is logged in there, from its own offline status command, by its exit code alone. unknown says reason. A turn is refused only on a known no."`
+	Since  *time.Time `json:"since,omitempty" doc:"When login last took this value, by control's clock: when the report first said it, or when it went unknown because the report went stale or the machine was refused. Absent when control cannot say."`
+	Reason string     `json:"reason,omitempty" doc:"Why login is unknown: not_reported (no report of this machine yet, or no row of this CLI in it), stale (its report is 3 probe intervals old), older_agentbus (the machine runs an older AgentBus; update it there), not_installed, no_status_command (the CLI has no offline status command), or no_answer (its status command gave no clear answer). Absent for yes and no."`
+}
+
+// loginReading is rd for the API, and signed_in for the compat field.
+func loginReading(rd queue.Reading) (LoginReading, *bool) {
+	v := LoginReading{Login: string(rd.Login), Reason: rd.Reason}
+	if !rd.Since.IsZero() {
+		t := rd.Since.UTC()
+		v.Since = &t
+	}
+	var signedIn *bool
+	switch rd.Login {
+	case harness.LoginYes:
+		t := true
+		signedIn = &t
+	case harness.LoginNo:
+		f := false
+		signedIn = &f
+	}
+	return v, signedIn
 }
 
 // RunnerDelegated is one runner's delegated turns.
@@ -145,9 +180,14 @@ func (a *API) listRunners(w http.ResponseWriter, r *http.Request) {
 // queue.RunnerFresh of now.
 func runnerInfo(rn queue.Runner, now time.Time) RunnerInfo {
 	v := RunnerInfo{ID: rn.ID, Name: rn.Name, Role: "runner", Online: now.Sub(rn.Seen) <= queue.RunnerFresh,
-		LastSeen: rn.Seen.UTC(), Enrolled: rn.Created.UTC(), Capacity: rn.Capacity, Labels: rn.Labels, Harnesses: []RunnerProbe{}}
+		LastSeen: rn.Seen.UTC(), Enrolled: rn.Created.UTC(), Capacity: rn.Capacity, Labels: rn.Labels, Harnesses: []RunnerProbe{},
+		Traits: rn.Traits(now), OlderProtocol: rn.Protocol}
 	if v.Labels == nil {
 		v.Labels = []string{}
+	}
+	if !rn.Reported.IsZero() {
+		t := rn.Reported.UTC()
+		v.ReportedAt = &t
 	}
 	c := rn.Caps
 	if c == nil {
@@ -157,8 +197,10 @@ func runnerInfo(rn queue.Runner, now time.Time) RunnerInfo {
 		v.Role = queue.RoleConnector
 	}
 	v.OS, v.Arch, v.Machine = c.OS, c.Arch, c.MachineID()
-	for _, rep := range c.Harnesses {
-		v.Harnesses = append(v.Harnesses, RunnerProbe{Name: rep.Name, Found: rep.Found, Version: rep.Version, SignedIn: rep.SignedIn})
+	v.Inventory = c.Inventory
+	for _, row := range c.CLIs {
+		rd, signedIn := loginReading(rn.ReadCLI(row.Name, now))
+		v.Harnesses = append(v.Harnesses, RunnerProbe{Name: row.Name, Found: row.Installed, Version: row.Version, SignedIn: signedIn, LoginReading: rd})
 	}
 	if w := c.Wall; w != nil {
 		v.Wall = &RunnerWall{Engine: w.Engine, Version: w.Version, Levels: append([]string{}, w.Levels...), Problem: w.Problem, NoSockets: w.NoSockets}

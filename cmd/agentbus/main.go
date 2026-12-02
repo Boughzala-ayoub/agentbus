@@ -202,6 +202,17 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		}
 		c.startDelay = time.Duration(n) * time.Millisecond
 	}
+	// Env only, like the start delay: a cross-process test shortens the probe
+	// interval control gives its runners, so a report goes stale in seconds,
+	// not 3 minutes.
+	if ms := getenv("AGENTBUS_TEST_PROBE_MS"); ms != "" {
+		n, err := strconv.Atoi(ms)
+		if err != nil || n <= 0 {
+			own.Printf("AGENTBUS_TEST_PROBE_MS must be a positive number of milliseconds")
+			return 1
+		}
+		c.probeEvery = time.Duration(n) * time.Millisecond
+	}
 	// Env only, like the start delay: a cross-process test holds a copy part
 	// made until the runner hears the stop, so it always stops a copy that is
 	// not whole.
@@ -330,6 +341,9 @@ type config struct {
 	// For tests: how often a runner heartbeats, and how long POST
 	// /api/v0/turns waits for a turn to start. Zero means the defaults.
 	heartbeat, turnWait time.Duration
+	// probeEvery, test only (AGENTBUS_TEST_PROBE_MS): the probe interval
+	// control gives its runners. Zero is harness.ProbeEvery.
+	probeEvery time.Duration
 
 	// mode is up (the zero value), server or runner (modes.go).
 	mode string
@@ -736,7 +750,7 @@ func start(c config) (*service, error) {
 			creds[p.Name] = credentials.ProviderKey{Kept: subs, Key: p.Key, Label: p.KeyLabel}
 		}
 		js, err := jobs.New(jobs.Config{Queue: q, Token: token, EnrollToken: enrollToken, Version: build(debug.ReadBuildInfo()).Version,
-			Heartbeat: c.heartbeat, Agents: saved, Settings: cfgStore,
+			Heartbeat: c.heartbeat, ProbeEvery: c.probeEvery, Agents: saved, Settings: cfgStore,
 			Folders: issuer, Blobs: bs, Sweeper: blobSweep, Record: st, Relay: relay, Credentials: creds})
 		if err != nil {
 			closeQ()

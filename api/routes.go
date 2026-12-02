@@ -740,7 +740,9 @@ var routes = slices.Concat([]route{
 		tag:     "Agents",
 		summary: "List runners",
 		doc: "The runners control knows, one per machine, for a person: each one's name, id, machine, role, labels, whether it is online, " +
-			"when it was last seen, its last probe of each harness with its version. Online means it asked for work in the last minute. " +
+			"when it was last seen, and its report: each CLI installed or not, its version and its login (yes, no or unknown, with since and, for unknown, reason), its inventory, and its traits. Online means it asked for work in the last minute. " +
+			"The report's age is read by control's clock: once reported_at is 3 probe intervals old, every login reads unknown (reason stale) and the runner has no traits, whatever it said last. " +
+			"A machine that runs an older AgentBus is listed with older_protocol, and its logins read unknown (reason older_agentbus): update AgentBus there. " +
 			"pending lists the machines that ran agentbus login and wait for the person's approval. " +
 			"delegated says how the limit on delegated turns stands: how many one runner runs at once ([limits] max_delegated_at_once), how many are busy and how many wait for a place, and each runner's own. " +
 			"Turns the person sends are not counted and start at once; only a turn running in their workspace, or their session's own earlier turn, holds one back. " +

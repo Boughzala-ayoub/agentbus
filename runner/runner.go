@@ -174,6 +174,17 @@ type Runner struct {
 	probed  []harness.Report
 	// walled is the last wall probe, under probeMu: nil before the first.
 	walled *wall.Result
+	// The report's state, under beatMu (caps.go): gen is the report
+	// generation, sentKey the report control last took and sentAt when, and
+	// ask that control wants the whole report with the next beat.
+	gen     int64
+	sentKey string
+	sentAt  time.Time
+	ask     bool
+	// probeEvery is the probe interval control gave, in nanoseconds; kick
+	// asks the probe loop to probe at once (probeNow).
+	probeEvery atomic.Int64
+	kick       chan struct{}
 	// busy counts the jobs this runner runs now (Busy), and agents the
 	// agents it runs now (Agents): a job's agent ends before its end is sent.
 	busy, agents atomic.Int32
@@ -230,14 +241,16 @@ func Enroll(ctx context.Context, cfg Config) (*Runner, error) {
 	if cfg.Labels == nil {
 		cfg.Labels = []string{"agentbus"}
 	}
-	r := &Runner{cfg: cfg,
+	r := &Runner{cfg: cfg, kick: make(chan struct{}, 1),
 		// Shorter than a lease, so one slow call cannot outlast it.
 		short: &http.Client{Timeout: 10 * time.Second, Transport: cfg.HTTP.Transport}}
 	// A saved identity is used again when the control plane still knows it.
 	if st, ok := loadState(cfg.StateFile); ok {
 		var rn jobs.RunnerBeatReply
+		// Generation 0 names no report: the identity check alone. Control
+		// answers the generation it holds, which this process counts on from.
 		status, err := call(ctx, r.short, cfg.Queue+"/api/v0/runner/heartbeat", st.Token,
-			jobs.RunnerBeat{Capacity: cfg.Capacity, Labels: cfg.Labels, Capabilities: r.caps(nil, nil)}, &rn)
+			jobs.RunnerBeat{Capacity: cfg.Capacity, Labels: cfg.Labels, Protocol: jobs.ProtocolVersion}, &rn)
 		if err != nil {
 			return nil, err
 		}
@@ -249,6 +262,17 @@ func Enroll(ctx context.Context, cfg Config) (*Runner, error) {
 			}
 			r.id, r.token = st.Runner, st.Token
 			r.heartbeat, r.lease = time.Duration(st.HeartbeatMS)*time.Millisecond, time.Duration(st.LeaseMS)*time.Millisecond
+			r.gen = rn.Generation
+			r.setInterval(rn.ProbeMS)
+			// What control holds is the last process's report. This one has
+			// probed nothing yet, so before it takes any work it replaces it
+			// with what it knows now: no wall, so control hands it no walled
+			// turn before its own wall probe, as a fresh enroll does (found in
+			// review 2026-12-02: a restart kept the old wall report, and a
+			// Copy turn taken at once failed with no probe yet).
+			if !r.beat(ctx, false) {
+				return nil, errors.New("runner: control did not take this runner's first report")
+			}
 			return r, nil
 		}
 		if status != http.StatusUnauthorized && status != http.StatusNotFound {
@@ -280,6 +304,7 @@ func Enroll(ctx context.Context, cfg Config) (*Runner, error) {
 	}
 	r.id, r.token = e.Runner.ID, e.Token
 	r.heartbeat, r.lease = time.Duration(e.Heartbeat)*time.Millisecond, time.Duration(e.Lease)*time.Millisecond
+	r.setInterval(e.ProbeMS)
 	if cfg.StateFile != "" {
 		if err := saveState(cfg.StateFile, state{e.Runner.ID, e.Token, e.Heartbeat, e.Lease}); err != nil {
 			return nil, err
@@ -979,6 +1004,11 @@ func (at *attempt) lastSeq() int64 {
 // again. Once the attempt is gone (control said it is not current, or its
 // lease ran out) control ends it, and nothing is kept.
 func (at *attempt) finish(ctx context.Context, f queue.Finish) {
+	// A turn that ended failed is when a login most often went away: the
+	// report says so at once, not at the next interval.
+	if f.Status == queue.Failed {
+		at.r.probeNow()
+	}
 	// Its agent, if any, has ended: a runner may leave while the end is
 	// sent, which waits for control and is kept on disk meanwhile.
 	at.agentEnded()
@@ -2334,7 +2364,7 @@ wait:
 	// may have just written it: control hears of it now, not at the next
 	// probe (run.Engine.Models).
 	if h, ok := harness.Get(at.job.Spec.Harness); ok && h.Info().ModelsCache != "" {
-		go r.beat(ctx)
+		go r.beat(ctx, false)
 	}
 	end := turn.Ended()
 	res := queue.Result{Session: turn.Session, ExitCode: &end.ExitCode, Stopped: end.Stopped, Unsettled: end.Unsettled, State: "failed"}

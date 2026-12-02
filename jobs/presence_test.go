@@ -40,7 +40,7 @@ func TestPresence(t *testing.T) {
 		t.Fatalf("again: %v %v", g, b)
 	}
 	now = later
-	if _, err := q.RunnerBeat(rn.ID, 1, nil, nil); err != nil {
+	if _, err := q.RunnerBeat(rn.ID, queue.Beat{Capacity: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if g, b := check(now); len(g) != 0 || len(b) != 1 || b[0].ID != rn.ID {

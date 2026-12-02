@@ -769,6 +769,24 @@ type Runner struct {
 	Seen     time.Time `json:"seen"`
 	// Caps: what the runner reported it can do; nil before its first report.
 	Caps *Capabilities `json:"capabilities,omitempty"`
+	// The rest is control's own, stamped by control's clock as reports
+	// arrive (report.go), never sent by a runner and never in a reply.
+	//
+	// Generation is the report generation control holds; 0 for none.
+	Generation int64 `json:"-"`
+	// Reported is when control last heard that Generation still stands: a
+	// report, or a beat naming it. Zero before the first.
+	Reported time.Time `json:"-"`
+	// ProbeEvery is the probe interval control gave the runner, which its
+	// report's age is measured in (Stale).
+	ProbeEvery time.Duration `json:"-"`
+	// Since is when each CLI row's login value last changed, by row name.
+	Since map[string]time.Time `json:"-"`
+	// Protocol is the runner protocol of its last call refused for speaking
+	// another one, and ProtocolAt when control first saw that; 0 when its
+	// last call spoke control's.
+	Protocol   int       `json:"-"`
+	ProtocolAt time.Time `json:"-"`
 }
 
 // AttemptEvent is one runner event of an attempt.
@@ -1130,16 +1148,26 @@ func (q *Queue) runner(where string, arg string) (Runner, error) {
 	return r, nil
 }
 
-const runnerCols = `id, team, name, labels, capacity, created, seen, caps`
+const runnerCols = `id, team, name, labels, capacity, created, seen, caps, generation, reported, probe_ms, since, protocol, protocol_at`
 
 func scanRunner(s scanner) (Runner, error) {
 	var r Runner
 	var labels string
-	var caps sql.NullString
-	var created, seen int64
-	if err := s.Scan(&r.ID, &r.Team, &r.Name, &labels, &r.Capacity, &created, &seen, &caps); err != nil {
+	var caps, since sql.NullString
+	var created, seen, probeMS int64
+	var reported, protocolAt sql.NullInt64
+	if err := s.Scan(&r.ID, &r.Team, &r.Name, &labels, &r.Capacity, &created, &seen, &caps,
+		&r.Generation, &reported, &probeMS, &since, &r.Protocol, &protocolAt); err != nil {
 		return r, err
 	}
+	if reported.Valid {
+		r.Reported = fromNanos(reported.Int64)
+	}
+	if protocolAt.Valid {
+		r.ProtocolAt = fromNanos(protocolAt.Int64)
+	}
+	r.ProbeEvery = time.Duration(probeMS) * time.Millisecond
+	r.Since = sinceOf(since)
 	_ = json.Unmarshal([]byte(labels), &r.Labels)
 	if caps.Valid {
 		var c Capabilities
@@ -1790,7 +1818,9 @@ func (q *Queue) Take(runnerID string, lease time.Duration, lane Lane) (job Job, 
 		if err != nil {
 			return fmt.Errorf("queue: read runner: %w", err)
 		}
-		if _, err := tx.Exec(`UPDATE runners SET seen = ? WHERE id = ?`, nanos(now), runnerID); err != nil {
+		// A take that got here spoke control's protocol: any refusal kept on
+		// the runner (RunnerRefused) is over.
+		if _, err := tx.Exec(`UPDATE runners SET seen = ?, protocol = 0, protocol_at = NULL WHERE id = ?`, nanos(now), runnerID); err != nil {
 			return fmt.Errorf("queue: write runner: %w", err)
 		}
 		// Delete-on-close was retired (B14): closing a session no longer
@@ -2805,29 +2835,6 @@ func (q *Queue) CloseSession(team string, id ids.WorkspaceID) (Workspace, error)
 		q.wake() // its runner has a cleanup to take
 	}
 	return w, err
-}
-
-// RunnerBeat is a runner's idle heartbeat: it marks the runner seen and sets
-// its capacity and, when not nil, its labels and its capabilities, and
-// answers the runner. A runner restarted with other labels keeps its id.
-func (q *Queue) RunnerBeat(runnerID string, capacity int, labels []string, caps *Capabilities) (Runner, error) {
-	if _, err := q.db.Exec(`UPDATE runners SET seen = ?, capacity = ? WHERE id = ?`, nanos(q.now()), capacity, runnerID); err != nil {
-		return Runner{}, fmt.Errorf("queue: write runner: %w", err)
-	}
-	if labels != nil {
-		lb, _ := json.Marshal(labels)
-		if _, err := q.db.Exec(`UPDATE runners SET labels = ? WHERE id = ?`, string(lb), runnerID); err != nil {
-			return Runner{}, fmt.Errorf("queue: write runner: %w", err)
-		}
-	}
-	if caps != nil {
-		cb, _ := json.Marshal(caps)
-		if _, err := q.db.Exec(`UPDATE runners SET caps = ? WHERE id = ?`, string(cb), runnerID); err != nil {
-			return Runner{}, fmt.Errorf("queue: write runner: %w", err)
-		}
-	}
-	q.wake()
-	return q.runner(`id = ?`, runnerID)
 }
 
 // Removed records that the runner dealt with a closed session's workspace:

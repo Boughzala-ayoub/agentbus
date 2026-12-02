@@ -98,7 +98,7 @@ func checkName(name string) bool {
 func (s *Server) loginStart(w http.ResponseWriter, r *http.Request) {
 	// No token is read: a machine signing in has none yet.
 	var b EnrollRequest
-	if !decode(r, &b) {
+	if _, ok := decodeRunner(r, &b); !ok {
 		fail(w, http.StatusBadRequest, "the body must be one JSON object with name, capacity, protocol and optionally labels")
 		return
 	}

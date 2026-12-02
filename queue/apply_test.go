@@ -596,9 +596,11 @@ func TestApplyAtOnce(t *testing.T) {
 // to install the program.
 func TestTakeIsolatedStaysOnItsMachine(t *testing.T) {
 	q, _ := open(t)
-	found := func(name string) []harness.Report { return []harness.Report{{Name: name, Found: true}} }
-	here := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Connector: conA, Harnesses: found("claude")})
-	away := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Connector: conB, Harnesses: found("codex")})
+	found := func(name string) []harness.Report {
+		return []harness.Report{{Name: name, Installed: true, Login: harness.LoginUnknown}}
+	}
+	here := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Connector: conA, CLIs: found("claude")})
+	away := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Connector: conB, CLIs: found("codex")})
 	j := makeJob(t, q, Spec{Harness: "codex", FolderRef: refX, Machine: conA, Isolate: true})
 	if got := takes(t, q, away); got != "" {
 		t.Fatalf("the runner of another machine took %s", got)
@@ -634,7 +636,7 @@ func TestApplyNeedsItsMachine(t *testing.T) {
 	if applies, _ := q.sessionApplies(DefaultTeam, ids.WorkspaceID(j.Session)); len(applies) != 0 {
 		t.Fatalf("%d applies made", len(applies))
 	}
-	if _, err := q.RunnerBeat(rn.ID, 1, nil, nil); err != nil {
+	if _, err := q.RunnerBeat(rn.ID, Beat{Capacity: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, created, err := q.Apply(DefaultTeam, j.Turn); err != nil || !created {

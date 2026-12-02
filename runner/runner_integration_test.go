@@ -1174,3 +1174,52 @@ func TestUnstampedContinuationRunsInTheClosedWall(t *testing.T) {
 		t.Error("the continuation ran with no wall")
 	}
 }
+
+// A restarted runner (a saved identity) has probed nothing yet: before it
+// takes work, control's report of the process before it is replaced, so no
+// walled turn goes to it on the old wall report (found in review
+// 2026-12-02). It counts its generation on from control's.
+func TestSavedIdentityReplacesTheOldReport(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := run.New(run.Config{Store: st, BaseURL: "http://127.0.0.1:1", RunGrace: time.Second,
+		Wire: func(string, string, run.Access) (run.Launch, error) { return run.Launch{}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := queue.Open(filepath.Join(dir, "jobs.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := queue.NewID("abr_")
+	rn, err := q.RegisterRunner(queue.DefaultTeam, "saved", nil, 1, queue.HashToken(tok), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The last process's report: a wall, generation 7.
+	if _, err := q.RunnerBeat(rn.ID, queue.Beat{Capacity: 1, Generation: 7, Probed: true,
+		Report: &queue.Capabilities{Wall: &queue.WallReport{Engine: "srt", Levels: []string{queue.WallCopy}}}}); err != nil {
+		t.Fatal(err)
+	}
+	stateFile := filepath.Join(dir, "runner.state")
+	if err := SaveIdentity(stateFile, rn, tok, int64(50), int64(2000)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := jobs.New(jobs.Config{Queue: q, Token: mainTok, EnrollToken: enrollTok})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plane := httptest.NewServer(s)
+	defer plane.Close()
+	if _, err := Enroll(context.Background(), Config{Queue: plane.URL, EnrollToken: enrollTok, Name: "saved", Capacity: 1,
+		StateFile: stateFile, Engine: eng, Store: st, Workdir: filepath.Join(dir, "wt")}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.GetRunner(queue.DefaultTeam, rn.ID)
+	if err != nil || got.Caps == nil || got.Caps.Wall != nil || got.Generation != 8 {
+		t.Fatalf("after the restart control holds %+v (generation %d), want no wall at generation 8: %v", got.Caps, got.Generation, err)
+	}
+}
