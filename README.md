@@ -222,8 +222,6 @@ upgrade them too: control refuses a runner on an older protocol.
 - **Ubuntu 24.04 and later:** Copy is slow until AgentBus's AppArmor profile is installed. This
   install puts it in place:
   `curl -fsSL https://raw.githubusercontent.com/staysup/agentbus/main/install.sh | sudo AGENTBUS_INSTALL_DIR=/usr/local/bin sh`
-- **A copy of a git worktree has no repository.** Git, and reviewers that read a git diff such as
-  CodeRabbit, see none in it. Use a normal clone.
 - **Copy protects your project folders, not your secrets.** Agents read what your terminal reads:
   `~/.aws`, `~/.ssh`, git credentials, a `.env`.
 - **Docker can write your folder from Copy and Sandbox.** That change skips Review and Apply. Use

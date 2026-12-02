@@ -105,10 +105,17 @@ vulnerability. Sandbox's wall is the same as Copy's throughout.
   the API client live beside the data folder (`~/.local/share/agentbus-copies`), so the wall hides
   and denies the data folder whole. An older copy is inside it, so its next turn is refused: close
   that session and start a new one.
-- **A copy of a git worktree** (a folder whose `.git` is a file pointing at another repository) has
-  no repository: git commands see none, and so do reviewers that read a git diff, such as
-  CodeRabbit. The copy leaves that link out on purpose, so nothing in it can reach your repository.
-  Use a normal clone of the repository for now.
+- **A copy of a git worktree or a submodule** (a folder whose `.git` is a file pointing at another
+  repository) gets a repository of its own, and so does each submodule checked out inside it
+  (on Linux's overlay copies, a submodule inside gets none). It
+  has the folder's branch, commit, refs, uncommitted changes, and commit name and email, and its
+  own copy of the objects. That repository has no link back to yours, no hooks, and none of your
+  repository's other config or remotes, so `git push` from it fails and branches show no
+  upstream. Not carried: filters (each runs a program of yours, so a file git-crypt or Git LFS
+  filters shows as changed), stash history, and a merge or rebase in progress. A repository
+  whose objects are linked or borrowed from elsewhere (`objects/info/alternates`, a symbolic link
+  in `.git/objects`), or that git cannot read whole, gets no repository in the copy. On a disk
+  with no copy-on-write clones, each copy holds a full copy of the objects.
 
 ### Permission rules in Sandbox
 
