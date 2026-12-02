@@ -952,6 +952,12 @@ func Open(path string, now func() time.Time) (*Queue, error) {
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "foreign_keys(1)")
+	// Every transaction takes the write lock when it begins. A deferred one
+	// reads, then asks to write, and in WAL another process that wrote in
+	// between makes SQLite answer SQLITE_BUSY at once, past busy_timeout.
+	// One process holds one connection, so this costs nothing there; a
+	// second process on the same file (a test, a tool) now waits its turn.
+	q.Add("_txlock", "immediate")
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
