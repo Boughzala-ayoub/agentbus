@@ -62,7 +62,9 @@ var keptFields = map[string][]string{
 		"Added.Kind", "Access", "Mode", "State", "Continuity", "Unkept", "CommandLimit", "Wall.Level", "Wall.Engine",
 		"Changes.Files.Change", "Applied.Result", "Applied.By.Kind", "PutAway.Kept", "Discarded.By.Kind",
 		"Failed.Action", "Failed.By.Kind", "Updated.Result", "Updated.By.Kind", "Previewed.Files.Change",
-		"Origin.Kind", "Origin.TurnKind"},
+		"Origin.Kind", "Origin.TurnKind",
+		// Permission bits AgentBus writes as four octal digits.
+		"Previewed.Files.OldMode", "Previewed.Files.NewMode"},
 	// A vendor's own words, copied from its reply or the fixed list of its
 	// headers in its harness's registry entry (harness.Plan): matched like
 	// names.

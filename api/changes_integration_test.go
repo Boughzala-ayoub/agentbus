@@ -452,6 +452,33 @@ func TestSessionChangesAnswers(t *testing.T) {
 			t.Fatalf("the read preview's job: %v", err)
 		}
 	})
+	// A change of mode the folder side found reaches the page, old and new
+	// (#214), through the stored changes.previewed event.
+	t.Run("mode", func(t *testing.T) {
+		e, q, r, session, _, _ := changesQueue(t)
+		got := make(chan string, 1)
+		go func() {
+			_, out := as(t, e, token, "GET", "/api/v0/workspaces/"+session+"/changes", "")
+			got <- out
+		}()
+		p := queue.PreviewResult{Files: []queue.PreviewFile{{Path: "run.sh", Change: "modified", OldMode: "0644", NewMode: "0755"}}, Count: 1}
+		res, _ := json.Marshal(queue.Result{Preview: &p})
+		for deadline, done := time.Now().Add(5*time.Second), false; !done && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if js, _ := q.List(queue.DefaultTeam, queue.Filter{Kind: queue.KindPreview}, 1); len(js) == 1 {
+				endJob(t, q, r, true, queue.Finish{Status: queue.Finished, Result: res})
+				done = true
+			}
+		}
+		out := <-got
+		var c WorkspaceChangesPage
+		if json.Unmarshal([]byte(out), &c) != nil || len(c.Files) != 1 || c.Files[0].OldMode != "0644" || c.Files[0].NewMode != "0755" {
+			t.Fatalf("a mode change: %s", out)
+		}
+		_, again := as(t, e, token, "GET", "/api/v0/workspaces/"+session+"/changes?event="+c.Event, "")
+		if !strings.Contains(again, `"old_mode":"0644","new_mode":"0755"`) {
+			t.Fatalf("the stored preview lost the mode: %s", again)
+		}
+	})
 }
 
 // When a re-run cannot run because the runner is offline, the last stored

@@ -238,6 +238,11 @@ type PreviewFile struct {
 	// write, for a small text file on both sides.
 	Diff        *string `json:"diff,omitempty"`
 	DiffLeftOut bool    `json:"diff_left_out,omitempty"`
+	// OldMode and NewMode: the file's permission bits in the folder now and
+	// as the apply leaves them, in octal ("0644"), when the apply changes
+	// them. Empty when the mode stays, and for a file added or removed.
+	OldMode string `json:"old_mode,omitempty"`
+	NewMode string `json:"new_mode,omitempty"`
 }
 
 // Fit shrinks p so that its JSON is at most max bytes: first every diff
