@@ -57,8 +57,9 @@ const codexRelayArgs = `-c model_provider=agentbus_chatgpt -c model_providers.ag
 	`-c model_providers.agentbus_chatgpt.base_url="BASE/backend-api/codex" -c model_providers.agentbus_chatgpt.env_key="AGENTBUS_CODEX_TOKEN" ` +
 	`-c model_providers.agentbus_chatgpt.wire_api="responses" -c model_providers.agentbus_chatgpt.supports_websockets=false`
 
-// fakeSubscription is connectFake's token.
-const fakeSubscription = "fake-subscription-token-for-tests"
+// fakeSubscription is connectFake's token. It has digits and capitals, as a
+// real token does, so AgentBus remembers it (redact.Known) as it would one.
+const fakeSubscription = "FAKE-subscription-token-0123456789"
 
 func readToken(t *testing.T, home string) string {
 	t.Helper()

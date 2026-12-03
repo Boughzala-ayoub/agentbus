@@ -25,6 +25,7 @@ import (
 
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/queue"
+	"github.com/staysup/agentbus/redact"
 )
 
 // LoginPoll is how often a machine asks how its sign-in stands.
@@ -121,6 +122,10 @@ func (s *Server) loginStart(w http.ResponseWriter, r *http.Request) {
 		s.internal(w)
 		return
 	}
+	// A known value of control's from now on (redact.Known). Not pinned: a
+	// sign-in needs no token, and one never approved expires. Once it is
+	// approved, its runner's token is pinned (knownRunnerToken).
+	redact.Known.Remember(rt)
 	if s.Logf != nil {
 		s.Logf("runner.login id=%s name=%q", l.ID, l.Name)
 	}
@@ -144,7 +149,7 @@ func (s *Server) loginState(w http.ResponseWriter, r *http.Request) {
 	}
 	out := LoginState{State: l.State}
 	if l.State == queue.LoginApproved {
-		rn, err := s.cfg.Queue.RunnerByToken(queue.HashToken(tok))
+		rn, err := s.runnerByToken(tok)
 		switch {
 		case errors.Is(err, queue.ErrNotFound):
 			out.State = "removed"

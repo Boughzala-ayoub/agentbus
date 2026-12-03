@@ -124,6 +124,7 @@ func (g *Gateway) ServeRelayed(w http.ResponseWriter, r *http.Request, rl Relaye
 		if rl.Prepare != nil {
 			rl.Prepare(&rl)
 		}
+		rememberSet(r, rl.Header)
 	})()
 	if refused != "" {
 		g.refuseCall(w, r, rl.Session, rl.Turn, true, refused)

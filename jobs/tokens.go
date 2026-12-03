@@ -39,6 +39,7 @@ import (
 	"strings"
 
 	"github.com/staysup/agentbus/queue"
+	"github.com/staysup/agentbus/redact"
 	"github.com/staysup/agentbus/run"
 	"github.com/staysup/agentbus/settings"
 )
@@ -55,7 +56,9 @@ func (s *Server) sign(msg string) string {
 // mint is the token of attempt number of attemptID, taken by runnerID.
 func (s *Server) mint(runnerID, attemptID string, number int) string {
 	msg := runnerID + "." + attemptID + "." + strconv.Itoa(number)
-	return TokenPrefix + msg + "." + s.sign(msg)
+	tok := TokenPrefix + msg + "." + s.sign(msg)
+	redact.Known.Remember(tok)
+	return tok
 }
 
 // turnJob is the job of a token's attempt while it is current, and what the
@@ -146,7 +149,9 @@ func (s *Server) standIn(runnerID, attemptID string, number int) string {
 		return ""
 	}
 	msg := runnerID + "." + attemptID + "." + strconv.Itoa(number)
-	return StandInPrefix + hex.EncodeToString(s.sealer.Seal(nonce, nonce, []byte(msg), []byte(StandInPrefix)))
+	tok := StandInPrefix + hex.EncodeToString(s.sealer.Seal(nonce, nonce, []byte(msg), []byte(StandInPrefix)))
+	redact.Known.Remember(tok)
+	return tok
 }
 
 // standInJob is the job of a stand-in's attempt while it is current and the

@@ -189,6 +189,9 @@ All notable changes to AgentBus. Full notes for each release are on the
   use up its tree. A delivery past a cap is not made; `delivery.refused` in its session says why.
 
 ### Fixed
+- A vendor's refusal can quote the key it was sent. AgentBus now hides known keys in the error
+  text and other vendor and tool text it writes to its record and kept request bodies. SECURITY.md,
+  "How keys are hidden in the record", lists the exact rules. Reported privately by umar418.
 - agentbus server no longer serves model calls on control's own address; a model call no longer
   starts a turn of its own. Your own `claude` or `codex` pointed at agentbus server's address now
   gets 404: send it as a turn, which a runner runs, instead. Reported privately by Junaid Mehmood.

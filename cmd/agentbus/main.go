@@ -69,6 +69,7 @@ import (
 	"github.com/staysup/agentbus/logfile"
 	"github.com/staysup/agentbus/models"
 	"github.com/staysup/agentbus/queue"
+	"github.com/staysup/agentbus/redact"
 	"github.com/staysup/agentbus/replay"
 	engine "github.com/staysup/agentbus/run"
 	"github.com/staysup/agentbus/runner"
@@ -501,6 +502,9 @@ func start(c config) (*service, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The main token has no prefix to know it by: only its value finds it
+	// in text, so the store hides both wherever they appear.
+	redact.Known.Pin(token, turnsToken)
 	// The settings: the policy, the instructions every turn gets and the
 	// saved agents. up and server keep them in settings.db in the data
 	// folder, reached only through the API. The first start of this build
@@ -555,6 +559,7 @@ func start(c config) (*service, error) {
 		if enrollToken, err = newToken(enrollTokenPrefix); err != nil {
 			return nil, err
 		}
+		redact.Known.Pin(enrollToken)
 	case c.builtin != nil:
 		// up's built-in runner: up's token, handed over at its start
 		// (builtin.go). A runner that enrolled keeps its identity.
@@ -1467,6 +1472,7 @@ func (s *service) startRunner(c config, self, enrollToken string, svcLog *logfil
 	for _, g := range s.guardedGws {
 		g.SetApprovalScope(rn.ScopeApproval)
 	}
+	redact.Known.Pin(rn.Token())
 	client := blobClient(self, rn.Token())
 	fs.Remote = client
 	rn.UseBlobs(blobs.Local{Store: store, From: client}, client)

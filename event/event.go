@@ -437,7 +437,7 @@ type Event struct {
 	Usage        *Usage   `json:"usage,omitempty" doc:"On model.responded: absent when the vendor sent none, never zeros."`
 	LatencyMS    *int64   `json:"latency_ms,omitempty"`
 	Status       int      `json:"status,omitempty" doc:"The HTTP status of the vendor's reply. Absent on a call the agent closed before the vendor replied, as when its turn is stopped."`
-	Error        string   `json:"error,omitempty"`
+	Error        string   `json:"error,omitempty" doc:"Why it failed or was refused, such as the vendor's own error message. Anything in it shaped like a credential (an API key, a token, a value named as a secret) is replaced by [hidden], as in every field that says why something ended. A credential AgentBus handled (a key or token it sent, got or gave a turn) is replaced by [hidden] in the vendor and tool text of every event too, the conversation included. A file's content and diff in a turn's changes are the person's own and may keep one (SECURITY.md)."`
 	// Probe marks every event of an exchange that is the harness's own check,
 	// not a person's request, such as Claude Code's startup quota check. Such
 	// an exchange starts no turn and has no turn id. A cockpit may hide it.
@@ -966,7 +966,12 @@ func NewJSONLines(w io.Writer) *JSONLines {
 func (j *JSONLines) Emit(e Event) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if err := j.enc.Encode(e); err != nil {
+	// A line written is a record: no credential reaches it (Clean).
+	e, err := e.Clean()
+	if err == nil {
+		err = j.enc.Encode(e)
+	}
+	if err != nil {
 		_ = j.enc.Encode(Event{ID: e.ID, Kind: e.Kind, Time: e.Time, Session: e.Session,
 			Exchange: e.Exchange, Vendor: e.Vendor, Error: "this event could not be encoded"})
 	}

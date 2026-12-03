@@ -106,6 +106,7 @@ import (
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/queue"
+	"github.com/staysup/agentbus/redact"
 	"github.com/staysup/agentbus/settings"
 	"github.com/staysup/agentbus/workspace"
 )
@@ -413,7 +414,7 @@ func (s *Server) runner(h func(http.ResponseWriter, *http.Request, queue.Runner)
 			fail(w, http.StatusUnauthorized, "a runner token is required")
 			return
 		}
-		rn, err := s.cfg.Queue.RunnerByToken(queue.HashToken(tok))
+		rn, err := s.runnerByToken(tok)
 		if errors.Is(err, queue.ErrNotFound) {
 			fail(w, http.StatusUnauthorized, "a runner token is required")
 			return
@@ -425,6 +426,23 @@ func (s *Server) runner(h func(http.ResponseWriter, *http.Request, queue.Runner)
 		h(w, r, rn)
 	}
 }
+
+// runnerByToken is the runner whose token tok is. A token that names one is
+// a known value of control's from then on (knownRunnerToken): after a
+// restart, control learns each runner's token again at its next call.
+func (s *Server) runnerByToken(tok string) (queue.Runner, error) {
+	rn, err := s.cfg.Queue.RunnerByToken(queue.HashToken(tok))
+	if err == nil {
+		knownRunnerToken(tok)
+	}
+	return rn, err
+}
+
+// knownRunnerToken is the one way a runner's token becomes a known value of
+// control's, never forgotten (redact.Known): when control enrolls a runner,
+// and whenever it finds a runner by its token (an approved sign-in, every
+// runner call). Control keeps only its hash.
+func knownRunnerToken(tok string) { redact.Known.Pin(tok) }
 
 func (s *Server) internal(w http.ResponseWriter) {
 	fail(w, http.StatusInternalServerError, "the queue could not be read or written")
@@ -755,6 +773,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		s.internal(w)
 		return
 	}
+	knownRunnerToken(rt)
 	s.enrolled(rn)
 	writeJSON(w, http.StatusCreated, Enrolled{Runner: rn, Token: rt, Heartbeat: s.cfg.Heartbeat.Milliseconds(),
 		Lease: s.cfg.Lease.Milliseconds(), ProbeMS: s.cfg.ProbeEvery.Milliseconds(), ControlVersion: s.cfg.Version})

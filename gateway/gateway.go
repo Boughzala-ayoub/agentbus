@@ -38,6 +38,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +48,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/staysup/agentbus/adapter"
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/redact"
 )
 
 type Gateway struct {
@@ -118,6 +120,57 @@ var forwarded = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-
 // (adapter.Call NoCredential) goes without them.
 var credentialHeaders = []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key"}
 
+// secretName says a header or query parameter's name carries a credential:
+// one of credentialHeaders, or a name redact.SecretName says carries one.
+func secretName(name string) bool {
+	return slices.Contains(credentialHeaders, name) || redact.SecretName(name)
+}
+
+// rememberCredentials adds each credential h and u carry, in a header or a
+// query parameter whose name says it is one (secretName), to this process's
+// known values (redact.Known), in memory only, so what it records has them
+// hidden. Every credential a call carries is remembered before anything of
+// the call is kept or recorded: serve does what the agent sent first, and
+// rememberSet what control's credential puts in its place as soon as it is
+// read. Rewrite does what goes on to the vendor again, at no cost.
+func rememberCredentials(h http.Header, u *url.URL) {
+	for name, vals := range h {
+		if !secretName(name) {
+			continue
+		}
+		for _, v := range vals {
+			if strings.EqualFold(name, "Cookie") {
+				for _, c := range strings.Split(v, ";") {
+					_, cv, _ := strings.Cut(c, "=")
+					// A cookie's value may be quoted (RFC 6265).
+					redact.Known.Remember(strings.Trim(strings.TrimSpace(cv), `"`))
+				}
+				continue
+			}
+			redact.Known.RememberHeader(v)
+		}
+	}
+	if u != nil {
+		for name, vals := range u.Query() {
+			if secretName(name) {
+				redact.Known.Remember(vals...)
+			}
+		}
+	}
+}
+
+// rememberSet remembers the credential set puts on a call (control's, in the
+// agent's placeholder's place), on a copy of the call's headers, so it is
+// known before the call is kept or recorded.
+func rememberSet(r *http.Request, set func(http.Header)) {
+	if set == nil {
+		return
+	}
+	h := r.Header.Clone()
+	set(h)
+	rememberCredentials(h, nil)
+}
+
 // New returns a gateway that forwards to upstream, such as https://api.anthropic.com.
 func New(upstream *url.URL, a adapter.Adapter, sink event.Sink) *Gateway {
 	g := &Gateway{adapter: a, run: runID(), now: time.Now, open: map[turnKey]int{},
@@ -187,6 +240,7 @@ func New(upstream *url.URL, a adapter.Adapter, sink event.Sink) *Gateway {
 			if ok && g.sendExchange && rl == nil {
 				r.Out.Header.Set(ExchangeHeader, ex.id)
 			}
+			rememberCredentials(r.Out.Header, r.Out.URL)
 		},
 		Transport:      refuser{waitUp{g: g, next: transport}},
 		FlushInterval:  -1,
@@ -501,6 +555,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // serve records and forwards a call of session, and of the run turn runTurn
 // when it is set; r's path is the vendor's.
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, session, runTurn string) {
+	// Before anything of the call is read, kept or recorded.
+	rememberCredentials(r.Header, r.URL)
 	rl := relayedOf(r.Context())
 	if g.credential.Read != nil && rl == nil {
 		// The call is the token's turn's, or it is answered here and goes
@@ -524,6 +580,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, session, runTurn
 				return
 			}
 			c.header, c.signin, c.refuse = g.credential.Read(r)
+			rememberSet(r, c.header)
 		})()
 		if refused != "" {
 			g.refuseCall(w, r, session, runTurn, false, refused)

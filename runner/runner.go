@@ -32,6 +32,7 @@ import (
 	"github.com/staysup/agentbus/isolation"
 	"github.com/staysup/agentbus/jobs"
 	"github.com/staysup/agentbus/queue"
+	"github.com/staysup/agentbus/redact"
 	"github.com/staysup/agentbus/run"
 	"github.com/staysup/agentbus/settings"
 	"github.com/staysup/agentbus/store"
@@ -2442,6 +2443,10 @@ func call(ctx context.Context, c *http.Client, u, token string, body, out any) (
 }
 
 // callErr is call that also decodes an error reply into errOut.
+// wireJSON is the rule a message to control is matched by: every string
+// value, no key.
+var wireJSON = &redact.JSONRule{}
+
 func callErr(ctx context.Context, c *http.Client, u, token string, body, out, errOut any) (int, error) {
 	method, rd := http.MethodGet, io.Reader(nil)
 	if body != nil {
@@ -2449,6 +2454,13 @@ func callErr(ctx context.Context, c *http.Client, u, token string, body, out, er
 		if err != nil {
 			return 0, err
 		}
+		// Everything a runner sends control leaves this process here: every
+		// credential this runner handled is hidden in it (redact.Known), as in
+		// its own record. Control never learns the value; only its place.
+		// Every string value is matched, never a key: a message here is the
+		// runner protocol's, not an event, so the event's own fields mean
+		// nothing in it (a finish's result holds a command's output).
+		b, _ = redact.Known.HideJSON(b, wireJSON)
 		method, rd = http.MethodPost, bytes.NewReader(b)
 	} else if out == nil {
 		method = http.MethodPost // a POST with no body, such as a stop

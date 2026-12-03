@@ -398,6 +398,12 @@ func (s *Store) appendLocked(e event.Event) (out event.Event, stored bool, err e
 	// sent on from another store (a runner's) gets this record's owner: the
 	// owner is control's fact, never a sender's claim.
 	e.Owner = s.owner
+	// Every event reaches the record through here, so no credential does
+	// (event.Event.Clean). The event handed back is the one stored.
+	e, err = e.Clean()
+	if err != nil {
+		return e, false, fmt.Errorf("store: encode %s: %w", e.Kind, err)
+	}
 	data, err := json.Marshal(e)
 	if err != nil {
 		return e, false, fmt.Errorf("store: encode %s: %w", e.Kind, err)
