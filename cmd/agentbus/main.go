@@ -214,6 +214,17 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		}
 		c.probeEvery = time.Duration(n) * time.Millisecond
 	}
+	// Env only, like the probe interval: a cross-process test shortens the
+	// waits before a turn whose vendor could not be reached is continued
+	// (queue/retry.go), so its tries take seconds, not most of an hour.
+	if ms := getenv("AGENTBUS_TEST_RETRY_MS"); ms != "" {
+		n, err := strconv.Atoi(ms)
+		if err != nil || n <= 0 {
+			own.Printf("AGENTBUS_TEST_RETRY_MS must be a positive number of milliseconds")
+			return 1
+		}
+		c.retryFirst = time.Duration(n) * time.Millisecond
+	}
 	// Env only, like the start delay: a cross-process test holds a copy part
 	// made until the runner hears the stop, so it always stops a copy that is
 	// not whole.
@@ -350,6 +361,10 @@ type config struct {
 	// probeEvery, test only (AGENTBUS_TEST_PROBE_MS): the probe interval
 	// control gives its runners. Zero is harness.ProbeEvery.
 	probeEvery time.Duration
+	// retryFirst, test only (AGENTBUS_TEST_RETRY_MS): the first wait before
+	// a turn whose vendor could not be reached is continued, the most being
+	// eight times it. Zero is queue.DefaultRetry.
+	retryFirst time.Duration
 
 	// mode is up (the zero value), server or runner (modes.go).
 	mode string
@@ -639,6 +654,9 @@ func start(c config) (*service, error) {
 		if q, err = queue.Open(filepath.Join(c.home, "jobs.db"), nil); err != nil {
 			st.Close()
 			return nil, err
+		}
+		if c.retryFirst > 0 {
+			q.SetRetry(queue.RetryPolicy{First: c.retryFirst, Most: 8 * c.retryFirst, Tries: queue.DefaultRetry.Tries})
 		}
 		// Turns at once moved from the settings to each machine's row
 		// (0.6.11): the one step that carries a value set before, once.

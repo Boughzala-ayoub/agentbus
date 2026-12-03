@@ -616,6 +616,9 @@ type Links struct {
 	// Because: for a job an on queued (a put-away), the on and the record
 	// event that fired it. The record's outcome of the job repeats it.
 	Because *Because `json:"because,omitempty"`
+	// Retry: AgentBus made this turn job to continue its session after a
+	// turn whose vendor could not be reached (retry.go).
+	Retry *Retry `json:"retry,omitempty"`
 }
 
 // Because is why an on queued a job: the on, and the record event it fired on,
@@ -836,6 +839,10 @@ type Finish struct {
 	// named here (the Result.*Event pointers). It is not part of the
 	// finish's hash, so a finish sent again still matches the first.
 	Kept json.RawMessage `json:"-"`
+	// Unreached, set by control from its record and never by a runner: the
+	// turn failed while its newest model call never reached the vendor.
+	// End then continues the turn (retry.go). Not part of the hash either.
+	Unreached bool `json:"-"`
 }
 
 // CheckFinish says whether f can end job j, before anything is written:
@@ -898,6 +905,10 @@ type Queue struct {
 	// made reads whether AgentBus made a session (ReadMadeWith), for a
 	// turn job's Spec.Made.
 	made MadeReader
+	// retry is how a turn whose vendor could not be reached is continued
+	// (retry.go).
+	retry       RetryPolicy
+	retryLimits func() (Limits, error)
 }
 
 // By says who asked for a job, by the kind of token it came with (the
@@ -1032,7 +1043,7 @@ func Open(path string, now func() time.Time) (*Queue, error) {
 		db.Close()
 		return nil, fmt.Errorf("queue: make the default team: %w", err)
 	}
-	return &Queue{db: db, now: now, subs: map[chan struct{}]struct{}{}}, nil
+	return &Queue{db: db, now: now, subs: map[chan struct{}]struct{}{}, retry: DefaultRetry}, nil
 }
 
 // Close closes the file.
@@ -2590,12 +2601,21 @@ func (q *Queue) End(runnerID, attemptID string, number int, f Finish) (Job, erro
 		case f.Result != nil:
 			result = string(f.Result)
 		}
+		// A turn whose vendor could not be reached is continued by a next turn
+		// made in this same write, so no reader ever sees it ended with
+		// nothing after it (retry.go).
+		reason := f.Reason
+		if f.Unreached && j.Kind == KindTurn && f.Status == Failed {
+			if reason, err = q.continueTurn(tx, j, now); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(`UPDATE attempts SET state = ?, ended = ?, reason = ?, finish_hash = ?, result = ?, expected_seq = ?
 			WHERE id = ?`, f.Status, nanos(now), f.Reason, hash, result, f.LastSeq, a.ID); err != nil {
 			return fmt.Errorf("queue: write attempt: %w", err)
 		}
 		if _, err := tx.Exec(`UPDATE jobs SET state = ?, reason = ?, result = ?, updated = ?, ended = ? WHERE id = ?`,
-			f.Status, f.Reason, result, nanos(now), nanos(now), j.ID); err != nil {
+			f.Status, reason, result, nanos(now), nanos(now), j.ID); err != nil {
 			return fmt.Errorf("queue: write job: %w", err)
 		}
 		// A turn that ran in a copy records the copy for its WORKSPACE (one row

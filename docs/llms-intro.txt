@@ -68,6 +68,9 @@ Your token may do what the person may, narrowed by three things only:
 Do not wait for work you ask for. Start it, say so, and end your turn. **Each result comes back
 to your session as a later turn**, whose prompt starts `[AgentBus] This message is from AgentBus`.
 It names the agent, the turn, its state, the changed files, and the reply. A review's findings are in its reply.
+A turn that fails because the model's vendor could not be reached is continued in its own session
+when it can be (origin `retry`), up to a limit, and you hear once: the result when it is done, or a
+line saying the tries stopped.
 
 `ask_agent` and `review_turn` set this up for you. Without them it is three calls: open a session
 (`POST /api/v0/sessions`), register an on over it (`POST /api/v0/ons`), then start the turn there.

@@ -6,6 +6,13 @@ All notable changes to AgentBus. Full notes for each release are on the
 ## Unreleased
 
 ### Added
+- **A turn whose model's vendor could not be reached goes on once it can be.** When a turn fails
+  and its last model call made no connection to the vendor (a DNS outage, no route), AgentBus starts
+  a turn in the same session that goes on with the work, after 1 minute, then 2, 4 and 8, then every
+  8 minutes, up to 8 tries. Its model reads what the failed turn was asked and did, so a delivered
+  result it never read is read then. Its origin is `retry`. An agent that asked for the work hears
+  once: the result once the vendor is back, or, after the last try, that the tries stopped. Before,
+  the 2026-12-03 outage stopped every agent's work until a person noticed.
 - **A running turn can take in its folder's changes.** When another workspace applies into the
   same folder, each turn running in a copy of it gets a note at its next model call: "Your folder
   changed: N files (...). Call update_files when you are ready." Nothing is written into the copy

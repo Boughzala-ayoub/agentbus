@@ -109,6 +109,8 @@ func (a *API) waiting(j queue.Job) Turn {
 	// Who asked for it, as its turn.started will say once it starts. The
 	// job id stays out: it is the queue's, not the API's.
 	switch l := j.Links; {
+	case l.Retry != nil:
+		t.Origin = &event.Origin{Kind: event.OriginRetry, Session: turnSession(j), Turn: l.Retry.Of}
 	case l.ResultOf != nil:
 		t.Origin = &event.Origin{Kind: event.OriginResult, Session: l.ResultOf.Session, Turn: l.ResultOf.Turn,
 			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent}

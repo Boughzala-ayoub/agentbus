@@ -1639,6 +1639,8 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 		req.Root, req.Depth = l.Chain.Root, l.Chain.Depth
 	}
 	switch {
+	case l.Retry != nil:
+		req.Origin = &event.Origin{Kind: event.OriginRetry, Session: at.job.Session, Turn: l.Retry.Of}
 	case l.ResultOf != nil:
 		req.Origin = &event.Origin{Kind: event.OriginResult, Session: l.ResultOf.Session, Turn: l.ResultOf.Turn,
 			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent}

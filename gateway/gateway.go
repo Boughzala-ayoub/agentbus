@@ -904,11 +904,21 @@ func upstreamFailure(err error) (msg string, status int) {
 		return AgentClosed, 0
 	}
 	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return Unreached, http.StatusBadGateway
+	}
 	if errors.As(err, &op) {
 		return "the vendor could not be reached (" + op.Op + ")", http.StatusBadGateway
 	}
 	return "the vendor's reply could not be read", http.StatusBadGateway
 }
+
+// Unreached is the error a model call's model.responded carries when no
+// connection to its vendor could be made (a failed dial: no address, the
+// connection refused, no route), so nothing of the call was sent. Control
+// reads it from the record: a turn that failed on such a call is continued
+// once the vendor is back (queue/retry.go).
+const Unreached = "the vendor could not be reached (dial)"
 
 func (g *Gateway) errorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	ex, ok := r.Context().Value(exchangeKey{}).(*exchange)

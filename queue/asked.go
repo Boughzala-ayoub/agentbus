@@ -455,6 +455,7 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	if msg := firstOf(r.Refused, r.Error); msg != "" {
 		fmt.Fprintf(&b, "Error: %s\n", short(msg))
 	}
+	b.WriteString(unreachedLine(j))
 	if c != nil {
 		fmt.Fprintf(&b, "Changed files: %d\n", c.Count)
 		for i, f := range c.Files {

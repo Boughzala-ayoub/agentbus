@@ -293,6 +293,21 @@ func New(cfg Config) (*Server, error) {
 	// a due put-away without it. No settings, or a policy that cannot be
 	// read, is off: nothing is put away on a guess.
 	putAwaySettings := cfg.Settings
+	// A turn of asked work whose vendor could not be reached is continued
+	// under the policy's caps as they are then (queue/retry.go).
+	cfg.Queue.ReadRetryLimitsWith(func() (queue.Limits, error) {
+		if putAwaySettings == nil {
+			return queue.Limits{}, errors.New("jobs: no settings")
+		}
+		p, _, err := putAwaySettings.Policy()
+		if err != nil {
+			return queue.Limits{}, err
+		}
+		if p.Limits.MaxCostUSDPerTree == nil {
+			return queue.Limits{}, nil
+		}
+		return queue.Limits{MaxCostUSD: *p.Limits.MaxCostUSDPerTree}, nil
+	})
 	cfg.Queue.ReadPutAwayWith(func() bool {
 		if putAwaySettings == nil {
 			return false

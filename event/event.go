@@ -940,11 +940,11 @@ func NotesGiven(e Event) []int64 {
 
 // Origin says who started a turn when the person did not.
 type Origin struct {
-	Kind string `json:"kind" doc:"asked: another agent's turn started this turn through the API with its turn token. result: AgentBus started this turn to deliver the result of work this session asked for; text is that result. Its prompt starts [AgentBus] This message is from AgentBus, not from the person, and names the agent, the turn, its state and session, the changed files (at most 50), and the reply (at most 8 KiB). A review's findings are in its reply."`
+	Kind string `json:"kind" doc:"asked: another agent's turn started this turn through the API with its turn token. result: AgentBus started this turn to deliver the result of work this session asked for; text is that result. Its prompt starts [AgentBus] This message is from AgentBus, not from the person, and names the agent, the turn, its state and session, the changed files (at most 50), and the reply (at most 8 KiB). A review's findings are in its reply. retry: AgentBus started this turn to go on with its session's turn that failed because the model's vendor could not be reached (no connection could be made); turn is that failed turn. It waits before it starts, longer each try, and a turn that fails the same way gets the next try, up to a limit; until the last of them ends, an asker of the session is not told."`
 	// For asked: the session and turn that asked. For result: the session
 	// and turn of the work whose result this is.
-	Session string `json:"session,omitempty" doc:"asked: the session of the turn that asked. result: the session the work ran in."`
-	Turn    string `json:"turn,omitempty" doc:"asked: the turn that asked. result: the work's turn."`
+	Session string `json:"session,omitempty" doc:"asked: the session of the turn that asked. result: the session the work ran in. retry: the turn's own session."`
+	Turn    string `json:"turn,omitempty" doc:"asked: the turn that asked. result: the work's turn. retry: the failed turn it goes on with."`
 	// TurnKind, for result: the kind of the work's turn. A turn.started
 	// stored before 0.4 holds job and job_kind instead.
 	TurnKind string `json:"turn_kind,omitempty" doc:"result: turn or review: the kind of the work's turn."`
@@ -955,6 +955,7 @@ type Origin struct {
 const (
 	OriginAsked  = "asked"
 	OriginResult = "result"
+	OriginRetry  = "retry"
 )
 
 // Sink receives events. Implementations must be safe for concurrent use.

@@ -66,6 +66,16 @@ func (l Lane) Known() bool {
 // Every reader uses it: Take, the lane order, TurnsAhead, the waiting counts,
 // GET /api/v0/runners and Queue.JobDelegated. There is no second copy.
 func delegatedJob(a string) string {
+	return `(` + delegatedOwn(a) + ` OR (` + a + `.kind = 'turn' AND json_extract(` + a + `.links, '$.retry') IS NOT NULL
+		AND EXISTS (SELECT 1 FROM jobs rf WHERE rf.team = ` + a + `.team AND rf.turn = json_extract(` + a + `.links, '$.retry.first')
+			AND ` + delegatedOwn("rf") + `)))`
+}
+
+// delegatedOwn is delegatedJob without its one inherited case: a turn that
+// continues another whose vendor could not be reached (retry.go) is
+// delegated when the first turn of its tries was, so a retry of a delivered
+// result keeps that result's lane.
+func delegatedOwn(a string) string {
 	return `(` + a + `.kind = 'turn' AND (COALESCE(json_extract(` + a + `.links, '$.chain.by'), '') != ''
 		OR (json_extract(` + a + `.links, '$.result_of') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM jobs rs
 			WHERE rs.team = ` + a + `.team AND rs.session = ` + a + `.session AND rs.kind = 'turn' AND rs.tree = rs.session))))`

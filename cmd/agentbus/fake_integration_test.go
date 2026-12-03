@@ -153,6 +153,7 @@ func fakeAgent() {
 			}
 		}
 	}
+	callFailed := false
 	for _, body := range calls {
 		req, _ := http.NewRequest("POST", claudeGatewayEnv("ANTHROPIC_BASE_URL")+"/v1/messages", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -171,6 +172,16 @@ func fakeAgent() {
 			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 		}
+		if err != nil || resp.StatusCode >= 500 {
+			callFailed = true
+		}
+	}
+	// With AGENTBUS_FAKE_FAIL_5XX=1, a model call above that got no reply or
+	// a 5xx ends the agent with exit 1 and an error line, as Claude Code
+	// ends once its own tries at a call run out (2026-12-03, the outage).
+	if callFailed && os.Getenv("AGENTBUS_FAKE_FAIL_5XX") == "1" {
+		fmt.Fprintln(os.Stderr, "API Error: 502 the model could not be reached")
+		os.Exit(1)
 	}
 	// With AGENTBUS_FAKE_CODEX_BODY, one model call as codex makes it: to the
 	// openai_base_url its -c argument names, or the base_url of the provider
