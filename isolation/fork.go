@@ -1,6 +1,7 @@
 package isolation
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,10 +61,12 @@ func openFork(r Request) (*Space, error) {
 	}
 	if s, err := Load(r.Workdir, filepath.Join(r.Workdir, r.ID)); err == nil {
 		return s, nil // a retry of the job that made it
+	} else if errors.Is(err, ErrOldGit) {
+		return nil, err // a copy of its own, never moved aside for a new one
 	}
 	ctx := ctxOf(r)
 	s := &Space{ID: r.ID, Backend: Copy, Ref: src.Ref, Root: filepath.Join(r.Workdir, r.ID), Workdir: r.Workdir,
-		Folders: append([]SpaceFolder(nil), src.Folders...), Nested: src.Nested,
+		Folders: append([]SpaceFolder(nil), src.Folders...), Nested: src.Nested, NoGitBelow: true,
 		From: src.ID, FromCheckpoint: r.FromCheckpoint, stop: ctx}
 	s.Dir = s.Root
 	// What a failed attempt or a failed close left, with no record, is this
@@ -92,6 +95,13 @@ func openFork(r Request) (*Space, error) {
 	s.Method, s.Opaque = method, append([]string(nil), src.Opaque...)
 	commit, err := cloneHistory(r, src, s)
 	if err != nil {
+		retire(s)
+		return nil, err
+	}
+	// No .git below the top, as a copy of the person's folder holds none: one
+	// a turn of the source made, or one a copy made before 0.6.11 kept
+	// (nestedgit.go). Its rules are kept, as a copy keeps the person's.
+	if err := leaveOutNestedGit(ctx, src.Root, s.Root, s.placeNames(), s.nestedGitDir); err != nil {
 		retire(s)
 		return nil, err
 	}
@@ -190,13 +200,32 @@ func forkAsItIs(r Request, src, s *Space) (*Space, error) {
 		return nil, err
 	}
 	s.Method, s.Opaque = method, append([]string(nil), src.Opaque...)
-	// A worktree's .git file names the person's own repo: git in the fork must
-	// never reach it, as a copy of the person's folder leaves it out.
-	if fi, err := os.Lstat(filepath.Join(s.Root, ".git")); err == nil && !fi.IsDir() {
-		if err := os.Remove(filepath.Join(s.Root, ".git")); err != nil {
+	// Each top gets a repo of its own, built from what the files hold there:
+	// frozen files of a copy made before 0.6.11 can hold the person's .git
+	// (a clone's, with its worktree records and remotes, or a worktree's .git
+	// file), and the fork holds none of it (standalone.go).
+	for _, top := range s.tops() {
+		if err := standaloneGit(ctxOf(r), top, top, s.gitScratch()); err != nil {
 			retire(s)
 			return nil, err
 		}
+	}
+	// Nor any .git below the top (nestedgit.go). The rules src kept for the
+	// repos below its top come with it, as a fork of a copy with private git
+	// clones them (cloneHistory), so those repos' files are the work here too.
+	if kept := filepath.Join(src.state(), "folder-git"); exists(kept) {
+		if err := os.MkdirAll(s.state(), 0o700); err != nil {
+			retire(s)
+			return nil, err
+		}
+		if _, _, err := cloneTree(ctxOf(r), kept, filepath.Join(s.state(), "folder-git")); err != nil {
+			retire(s)
+			return nil, err
+		}
+	}
+	if err := leaveOutNestedGit(ctxOf(r), from, s.Root, s.placeNames(), s.nestedGitDir); err != nil {
+		retire(s)
+		return nil, err
 	}
 	s.Nested = true
 	if err := s.initShadow(ctxOf(r)); err != nil {

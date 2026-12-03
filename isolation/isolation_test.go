@@ -149,9 +149,12 @@ func TestCopyRoundTrip(t *testing.T) {
 func TestCopyRestoreToViaGit(t *testing.T) {
 	src := t.TempDir()
 	fixture(t, src, map[string]string{
-		"a.txt": "a1", "keep.txt": "k", ".git/HEAD": "ref: refs/heads/main",
+		"a.txt": "a1", "keep.txt": "k",
 		"node_modules/pkg/i.js": "n1",
 	})
+	// A real repo with no commit: the copy's top gets a repo of its own
+	// built from it (standalone.go), and a repo git cannot read gets none.
+	gitDo(t, src, "init", "-q", "-b", "main")
 	b, s := open(t, Copy, src)
 
 	// Turn 1 -- the applied point.
@@ -171,12 +174,12 @@ func TestCopyRestoreToViaGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"a.txt":                 "a2",                   // reverted from a3
-		"new/c.txt":             "c1",                   // deleted in t2, back
-		"keep.txt":              "k",                    // a base file, back
-		"extra.txt":             "<missing>",            // added in t2, gone
-		".git/HEAD":             "ref: refs/heads/main", // the copy's git repo is kept
-		"node_modules/pkg/i.js": "n2",                   // ignored: a discard leaves it as it is
+		"a.txt":                 "a2",                     // reverted from a3
+		"new/c.txt":             "c1",                     // deleted in t2, back
+		"keep.txt":              "k",                      // a base file, back
+		"extra.txt":             "<missing>",              // added in t2, gone
+		".git/HEAD":             "ref: refs/heads/main\n", // the copy's git repo is kept
+		"node_modules/pkg/i.js": "n2",                     // ignored: a discard leaves it as it is
 	}
 	for p, w := range want {
 		if got := read(t, filepath.Join(s.Dir, filepath.FromSlash(p))); got != w {

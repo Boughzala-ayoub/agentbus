@@ -546,17 +546,26 @@ func (r *Runner) workdirs() []string {
 
 // loadIn loads the space load finds in the first of the runner's workdirs
 // that holds it. When none does, it is ErrNoSpace only if no workdir holds
-// it at all: a record found in any of them that cannot be read is that
-// error, never "no copy".
+// it at all: a record found in any of them that cannot be read, or a copy
+// that cannot be cleaned (isolation.ErrOldGit), is that error, never "no
+// copy". A path outside one workdir says nothing of the others, so it never
+// hides such an error.
 func (r *Runner) loadIn(load func(workdir string) (*isolation.Space, error)) (*isolation.Space, error) {
 	out := isolation.ErrNoSpace
 	for _, wd := range r.workdirs() {
 		s, err := load(wd)
-		if err == nil {
+		switch {
+		case err == nil:
 			return s, nil
-		}
-		if !errors.Is(err, isolation.ErrNoSpace) {
-			out = err
+		case errors.Is(err, isolation.ErrNoSpace):
+		case errors.Is(err, isolation.ErrOutside):
+			if errors.Is(out, isolation.ErrNoSpace) {
+				out = err
+			}
+		default:
+			if errors.Is(out, isolation.ErrNoSpace) || errors.Is(out, isolation.ErrOutside) {
+				out = err
+			}
 		}
 	}
 	return nil, out
@@ -1718,6 +1727,8 @@ func (r *Runner) prepare(ctx context.Context, at *attempt) *queue.Result {
 		switch {
 		case err == nil:
 			return res
+		case errors.Is(err, isolation.ErrOldGit):
+			return &queue.Result{Refused: copyOldGit, Status: http.StatusConflict}
 		case !errors.Is(err, isolation.ErrNoSpace):
 			r.logUnread(w.Space, "the turn of job "+at.job.ID)
 			return &queue.Result{Refused: copyUnread, Status: http.StatusInternalServerError}
@@ -2188,6 +2199,8 @@ func (r *Runner) isolate(ctx context.Context, at *attempt, b isolation.Backend, 
 	switch {
 	case err == nil:
 		return res
+	case errors.Is(err, isolation.ErrOldGit):
+		return &queue.Result{Refused: copyOldGit, Status: http.StatusConflict}
 	case !errors.Is(err, isolation.ErrNoSpace):
 		r.logUnread(req.ID, "the turn of job "+at.job.ID)
 		return &queue.Result{Refused: copyUnread, Status: http.StatusInternalServerError}
@@ -2252,6 +2265,11 @@ func (r *Runner) isolate(ctx context.Context, at *attempt, b isolation.Backend, 
 	return nil
 }
 
+// copyOldGit: the copy was made before 0.6.11, and loading it could not
+// clean it of a .git below its top that may lead to the person's repo
+// (isolation.ErrOldGit).
+const copyOldGit = "this workspace's copy was made by an older AgentBus and could not be brought up to date; close the session and start a new one"
+
 // checkpointStart names the checkpoint the turn's diff starts from: the
 // end of the session's latest turn whose changes control holds
 // (Workspace.DiffFrom), else the copy's Base. Whatever the copy holds since
@@ -2291,9 +2309,16 @@ func (r *Runner) checkpointStart(at *attempt) *queue.Result {
 // session, or a session that named such a folder, continues there. After a
 // restart the copy's mount is gone until then.
 func (r *Runner) remount(at *attempt, folder string) *queue.Result {
-	s, err := r.loadIn(func(wd string) (*isolation.Space, error) { return isolation.Load(wd, folder) })
-	if err != nil {
+	// The folder as the disk finds it: one that leads into a copy through a
+	// symbolic link is in that copy.
+	s, err := r.loadIn(func(wd string) (*isolation.Space, error) { return isolation.LoadFolder(wd, folder) })
+	switch {
+	case errors.Is(err, isolation.ErrNoSpace), errors.Is(err, isolation.ErrOutside):
 		return nil // not in a copy
+	case errors.Is(err, isolation.ErrOldGit):
+		return &queue.Result{Refused: copyOldGit}
+	case err != nil:
+		return &queue.Result{Refused: "the workspace could not be read"}
 	}
 	if err := isolation.Remount(s); err != nil {
 		r.cfg.Logf("the copy for job %s could not be mounted again: %s", at.job.ID, err)

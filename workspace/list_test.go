@@ -111,3 +111,38 @@ func rels(list []Entry) map[string]bool {
 	}
 	return out
 }
+
+// List with skipGit leaves out every .git, at any depth and in any case,
+// with all it holds.
+func TestListSkipsDotGitAtEveryDepth(t *testing.T) {
+	root := t.TempDir()
+	for _, p := range []string{".git/HEAD", "lib/.git/hooks/x", "a/b/.GIT/config", "sub/.git", "lib/a.go", "lib/.github/y"} {
+		full := filepath.Join(root, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, _, err := List(root, true, 100, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range list {
+		if InDotGit(e.Rel) {
+			t.Errorf("listed %s", e.Rel)
+		}
+	}
+	want := map[string]bool{"lib/a.go": false, "lib/.github/y": false}
+	for _, e := range list {
+		if _, ok := want[e.Rel]; ok {
+			want[e.Rel] = true
+		}
+	}
+	for p, ok := range want {
+		if !ok {
+			t.Errorf("did not list %s", p)
+		}
+	}
+}

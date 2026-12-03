@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -29,6 +30,25 @@ type NotListed struct{ Folders []string }
 func (e *NotListed) Error() string        { return ErrNotListed.Error() }
 func (e *NotListed) Is(target error) bool { return target == ErrNotListed }
 
+// IsDotGit says whether name is .git in any case. git never records a path
+// through such a name, at any depth and on every disk (its verify_path), so
+// none is ever a file of the work: a snapshot never holds one, and an apply
+// never writes or removes one (Between).
+func IsDotGit(name string) bool {
+	return strings.EqualFold(name, ".git")
+}
+
+// InDotGit says whether the slash path rel is a .git or under one, at any
+// depth.
+func InDotGit(rel string) bool {
+	for _, part := range strings.Split(rel, "/") {
+		if IsDotGit(part) {
+			return true
+		}
+	}
+	return false
+}
+
 // Leave is a set of paths, slash-separated from a walk's root, that the walk
 // leaves out with all they hold, never listing them: the folders a copy's
 // Base could not list (package isolation). A nil Leave leaves out nothing.
@@ -49,8 +69,9 @@ func LeaveOf(paths []string) Leave {
 // List finds every file and folder under root, in no set order, reading
 // several folders at once: a stat of each entry is most of a walk's cost,
 // and a disk answers several at once faster than one after another. A
-// symbolic link is listed, never followed. The root's .git is left out
-// when skipGit, and each path leave holds with all it holds. Past limit
+// symbolic link is listed, never followed. Every .git, at any depth and in
+// any case (IsDotGit), is left out with all it holds when skipGit, and each
+// path leave holds with all it holds. Past limit
 // files (not folders) it stops, and truncated is true. A folder or an
 // entry gone during the walk is left out.
 //
@@ -101,7 +122,7 @@ func List(root string, skipGit bool, limit int, leave Leave) (out []Entry, trunc
 				if rel != "" {
 					r = rel + "/" + name
 				}
-				if skipGit && rel == "" && name == ".git" || leave[r] {
+				if skipGit && IsDotGit(name) || leave[r] {
 					continue
 				}
 				p := filepath.Join(dir, name)

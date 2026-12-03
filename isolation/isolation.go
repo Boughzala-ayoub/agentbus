@@ -255,6 +255,10 @@ type Space struct {
 	// files of every committed repo inside it, as its own (nested.go). A copy
 	// made before records such a repo by its commit only, as it always has.
 	Nested bool `json:"nested,omitempty"`
+	// NoGitBelow: the copy holds no .git below its top (nestedgit.go), as
+	// every copy made since 0.6.11 does. A copy made before is cleaned once,
+	// the first time it is loaded (Load, leaveOutOldGit).
+	NoGitBelow bool `json:"no_git_below,omitempty"`
 	// Folders, for a copy of several folders: each folder, in order, by the
 	// name of the folder under the copy's top that holds it, and its
 	// reference. Empty for a copy of one folder, which is the copy's top.
@@ -357,6 +361,9 @@ var (
 	ErrOrder        = errors.New("isolation: from must be an earlier checkpoint than to")
 	ErrTruncated    = errors.New("isolation: the folder has more files than a checkpoint holds, so it cannot be applied")
 	ErrOutside      = errors.New("isolation: the folder is not under this runner's workdir")
+	// ErrOldGit: a copy made before 0.6.11 may hold a .git below its top that
+	// leads to the person's repo, and it could not be cleaned (nestedgit.go).
+	ErrOldGit = errors.New("isolation: the copy was made by an older version and could not be brought up to date")
 )
 
 var registry = map[string]Backend{Copy: copyBackend{}, Git: gitBackend{}, Overlay: overlayBackend{}}
@@ -507,11 +514,70 @@ func CacheDir(s *Space) string { return filepath.Join(s.Workdir, cachesFolder, s
 // record, such as a worktree made before this package kept one, is
 // ErrNoSpace. A record that is there but cannot be read, or names another
 // space, is ErrSpaceUnread.
+//
+// Every space is loaded here, so this is where the one rule for git below a
+// copy's top holds for a copy made before 0.6.11 (nestedgit.go): a copy not
+// marked clean (NoGitBelow) is cleaned first, or the load fails with
+// ErrOldGit and nothing runs in it.
 func Load(workdir, dir string) (*Space, error) {
 	id, err := spaceID(workdir, dir)
 	if err != nil {
 		return nil, err
 	}
+	s, err := loadRecord(workdir, id)
+	if err != nil || !s.oldGit() {
+		return s, err
+	}
+	cleanMu.Lock()
+	defer cleanMu.Unlock()
+	// Read again under the lock: another load may have cleaned it.
+	if s, err = loadRecord(workdir, id); err != nil || !s.oldGit() {
+		return s, err
+	}
+	if err := s.leaveOutOldGit(context.Background()); err != nil {
+		return nil, ErrOldGit
+	}
+	return s, nil
+}
+
+// LoadFolder is Load of the folder path as the disk finds it: a symbolic
+// link on the way, in path or in workdir, is followed first, so a folder that
+// leads into a copy through a link is that copy's. A path the disk does not
+// have yet (a folder inside an overlay copy not mounted since a restart) is
+// found through the deepest folder above it that the disk has.
+func LoadFolder(workdir, path string) (*Space, error) {
+	wd, err := filepath.EvalSymlinks(workdir)
+	if err != nil {
+		return nil, ErrNoSpace
+	}
+	s, err := Load(wd, realPath(path))
+	if err != nil {
+		return nil, err
+	}
+	s.Workdir = workdir
+	return s, nil
+}
+
+// realPath is p with every link on the way followed, as far as the disk has
+// it: the rest of p, past the deepest folder the disk finds, is kept as
+// written.
+func realPath(p string) string {
+	rest := ""
+	for {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, rest)
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
+}
+
+// loadRecord reads the record of the space id under workdir.
+func loadRecord(workdir, id string) (*Space, error) {
 	b, err := os.ReadFile(filepath.Join(stateDir(workdir, id), "space.json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoSpace

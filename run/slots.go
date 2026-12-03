@@ -212,7 +212,8 @@ func (e *Engine) LiveTokens() int { return e.turnTokens.live() }
 // value of either removed. apiDir, when set, goes first on PATH
 // (Config.APIDir). asked, for work another turn asked for, is the asking
 // session and turn (AGENTBUS_ASKED_BY_SESSION, AGENTBUS_ASKED_BY_TURN); an
-// earlier value of either is removed whether it is set or not.
+// earlier value of either is removed whether it is set or not. No GIT_*
+// variable passes (gitVar).
 func turnEnv(env, parent []string, base, tok, apiDir string, asked *event.Origin) []string {
 	if env == nil {
 		env = parent
@@ -226,7 +227,7 @@ func turnEnv(env, parent []string, base, tok, apiDir string, asked *event.Origin
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		switch {
-		case k == "AGENTBUS_URL" || k == "AGENTBUS_TOKEN" || k == "AGENTBUS_ASKED_BY_SESSION" || k == "AGENTBUS_ASKED_BY_TURN":
+		case k == "AGENTBUS_URL" || k == "AGENTBUS_TOKEN" || k == "AGENTBUS_ASKED_BY_SESSION" || k == "AGENTBUS_ASKED_BY_TURN", gitVar(k):
 			continue
 		case k == "PATH" && apiDir != "":
 			path = true

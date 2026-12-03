@@ -413,30 +413,26 @@ func TestWorktreeGitCannotReadOpensWithNoRepo(t *testing.T) {
 	}
 }
 
-// Fable review, P2: a worktree with a submodule checked out keeps, in the
+// Fable review, P2: a worktree with a submodule checked out kept, in the
 // copy, the submodule's .git file naming ../../main/.git/worktrees/wt/modules,
-// a path out that git status at the copy's top followed (and failed on). The
-// submodule gets a repo of its own, as the top does.
-func TestWorktreeWithASubmoduleHasOwnRepos(t *testing.T) {
+// a path out. Since 0.6.11 no .git is kept below the copy's top on any
+// backend (nestedgit.go): the submodule gets no repo, and its files are
+// still the work.
+func TestWorktreeWithASubmoduleHasNoRepoBelow(t *testing.T) {
 	main, wt, lib := worktreeWithSubmodule(t)
-	want := copyGit(t, wt, "status", "--porcelain")
-	wantSub := copyGit(t, filepath.Join(wt, "sub"), "status", "--porcelain")
 	b, s := open(t, Copy, wt)
-	if got := copyGit(t, s.Dir, "status", "--porcelain"); got != want {
-		t.Fatalf("status in the copy:\n%s\nwant:\n%s", got, want)
-	}
-	if got := copyGit(t, filepath.Join(s.Dir, "sub"), "status", "--porcelain"); got != wantSub {
-		t.Fatalf("status in the copy's submodule:\n%s\nwant:\n%s", got, wantSub)
+	if exists(filepath.Join(s.Dir, "sub", ".git")) {
+		t.Fatal("the copy's submodule keeps a .git")
 	}
 	noPathOut(t, s.Dir, main, wt, lib)
-	noPathOut(t, filepath.Join(s.Dir, "sub"), main, wt, lib)
 	before := stateUnder(t, filepath.Join(main, ".git"))
-	gitInCopy(t, filepath.Join(s.Dir, "sub"))
+	gitInCopy(t, s.Dir)
 	sameTree(t, "the person's repo", filepath.Join(main, ".git"), before)
+	fixture(t, filepath.Join(s.Dir, "sub"), map[string]string{"turn.txt": "turn\n"})
 	submoduleApplies(t, b, s, wt)
 }
 
-// submoduleApplies checkpoints a turn that committed in the copy's
+// submoduleApplies checkpoints a turn that wrote in the copy's
 // submodule, and applies it into the worktree wt: the turn's file reaches
 // wt/sub, no path under any .git is in the changeset, and the submodule's
 // .git file in wt is as it was.
