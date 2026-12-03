@@ -645,7 +645,7 @@ type Event struct {
 	RecoveredReason string `json:"recovered_reason,omitempty" doc:"With recovered_from: one sentence saying how that turn ended, such as its last model request getting status 529. The same words the model is told."`
 	// Unkept, only on a run's turn.started: settings its agent has no way to
 	// keep, which the turn runs without, each one plain sentence.
-	Unkept []string `json:"unkept,omitempty" doc:"On a run's turn.started: the settings this turn's agent has no way to keep, so it ran without them, each in one plain sentence, such as agy's subagents. Show it as a quiet warning. Absent when it kept them all."`
+	Unkept []string `json:"unkept,omitempty" doc:"On a run's turn.started: the settings this turn's agent has no way to keep, so it ran without them, each in one plain sentence, such as Antigravity's own subagents, which it cannot turn off. Show it as a quiet warning. Absent when it kept them all."`
 	// CommandsRun and CommandLimit, only on a run's turn.started: whether a
 	// command AgentBus runs for this turn (POST /api/v0/commands) may run, and
 	// why not (run's commandLimit), decided at launch from the turn's

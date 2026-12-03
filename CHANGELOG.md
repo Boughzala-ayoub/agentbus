@@ -114,6 +114,13 @@ Keys work as before. The Settings tab Subscriptions is now Keys. A machine joins
   bwrap, socat and ripgrep.
 
 ### Changed
+- **The tool's own subagents are off in Copy and Direct too.** They were already off in Sandbox.
+  Now Claude Code, Codex and OpenCode start no subagents of their own in any mode. To have an agent
+  ask another, use `ask_agent`. Antigravity has no way to turn its subagents off: each of its turns
+  says so on its `turn.started`. No setting changes this. A `tool:subagent` rule saved before is
+  taken out of the lists on upgrade; one typed later is kept and does nothing. Codex's ChatGPT apps
+  and plugins stay off, as before. `GET /api/v0/harnesses` lists what each tool has off
+  (`always_off`).
 - **Plan turns now use each tool's own login.** A turn on a plan (access `subscription`) uses the
   login of Claude Code, Codex or Antigravity on the machine that runs it, as the tool does in a
   terminal. Log in there the tool's way (`claude auth login`, `codex login`, or run `agy`), on each

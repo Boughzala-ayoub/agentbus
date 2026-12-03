@@ -43,6 +43,9 @@ func (claude) Info() Info {
 		// machine and SendMessage writes to them. A turn asked "list other
 		// agents" used ListAgents and answered there were none (2026-11-10).
 		ToolsHidden: slices.Clone(claudeHidden),
+		// Its own subagents are off on every turn, in every mode (his call,
+		// 2026-12-02): AgentBus is how agents ask agents (Args).
+		AlwaysOff: []Off{{Name: "subagents", Kept: true, Note: "Claude Code's own subagents are off, in every mode."}},
 		// claude 2.1.333 (claude auth --help, 2026-12-03). On macOS it keeps
 		// its login in the Keychain item "Claude Code-credentials" (one item
 		// per CLAUDE_CONFIG_DIR besides, so an own-login turn sets none of
@@ -363,15 +366,13 @@ func (claude) Args(t Turn) []string {
 	if len(t.Writes.Edit) == 0 {
 		denied = append(denied, "Edit", "Write", "NotebookEdit")
 	}
-	// Temporary glue: mapping tool:subagent to Claude Code tools Task, Agent, Workflow.
-	// subagents off: a deny on each tool that starts a subagent. Task
-	// is its name in Claude Code 2.1.319 (2026-11-09, read from the tool
-	// list a haiku turn prints, and gone from it with this deny); Agent is
-	// its name in newer versions. Workflow runs scripts that start
-	// subagents.
-	if t.NoSubagents {
-		denied = append(denied, "Task", "Agent", "Workflow")
-	}
+	// Its own subagents are off on every turn, in every mode
+	// (Info.AlwaysOff): a deny on each tool that starts a subagent. A deny
+	// wins under bypassPermissions too, so a Copy turn keeps it. Task is its
+	// name in Claude Code 2.1.319 (2026-11-09, read from the tool list a
+	// haiku turn prints, and gone from it with this deny); Agent is its name
+	// in newer versions. Workflow runs scripts that start subagents.
+	denied = append(denied, claudeSubagentTools...)
 	// With the tool server, the tools AgentBus tools replace are denied
 	// (Info.ToolsHidden).
 	if t.Tools != "" {
@@ -389,6 +390,10 @@ func (claude) Args(t Turn) []string {
 	}
 	return append(a, "--", t.Prompt)
 }
+
+// claudeSubagentTools are the tools that start Claude Code's own subagents,
+// denied on every turn (Info.AlwaysOff).
+var claudeSubagentTools = []string{"Task", "Agent", "Workflow"}
 
 // claudeHidden is claude's Info.ToolsHidden.
 var claudeHidden = []string{"Task", "Agent", "ListAgents", "SendMessage"}

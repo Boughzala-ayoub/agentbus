@@ -22,7 +22,8 @@ know when a fix is out.
 - **Keys.** How AgentBus stores API keys, and keeps keys and the agents' own logins out of events,
   logs and files.
 - **The walls.** Copy protects your code. Sandbox runs in Copy's srt wall with your permission
-  rules on. Copy and Direct apply no rules, so subagents run there. A Codex Sandbox turn whose
+  rules on. Copy and Direct apply no rules. The own subagents of Claude Code, Codex and OpenCode are off in
+  every mode; Antigravity cannot turn its own off, and each of its turns says so. A Codex Sandbox turn whose
   rules forbid edits is refused at its start.
   - **Copy.** The whole agent runs inside one srt wall. It may not write your project folders or
     AgentBus's data folder, nor read anything in the data folder (its token, keys and record),

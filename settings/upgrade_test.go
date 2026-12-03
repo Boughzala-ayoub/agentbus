@@ -1051,7 +1051,8 @@ func TestRetiredAgentAPISwitchesRead(t *testing.T) {
 
 // B16: A settings.db with 0.5 switches (agent_api.tools, subagents, edit)
 // converts them into rules (tool:*, tool:subagent, tool:edit) upon upgrading to 0.6.
-// agent_api.apply stays a platform switch.
+// agent_api.apply stays a platform switch. The tool:subagent a switch wrote
+// leaves the lists by the 0.6.11 step after it (TestUpgradeDropsSubagentRule).
 func TestUpgrade06SwitchesToRules(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -1094,7 +1095,7 @@ func TestUpgrade06SwitchesToRules(t *testing.T) {
 				if !slices.Contains(rep.Removed, "subagents") {
 					t.Fatalf("removed %v, want subagents", rep.Removed)
 				}
-				if !slices.Contains(p.Allow, "tool:subagent") || slices.Contains(p.Forbid, "tool:subagent") {
+				if slices.Contains(p.Allow, "tool:subagent") || slices.Contains(p.Forbid, "tool:subagent") {
 					t.Fatalf("subagents true: allow %v, forbid %v", p.Allow, p.Forbid)
 				}
 			},
@@ -1106,7 +1107,7 @@ func TestUpgrade06SwitchesToRules(t *testing.T) {
 				if !slices.Contains(rep.Removed, "subagents") {
 					t.Fatalf("removed %v, want subagents", rep.Removed)
 				}
-				if !slices.Contains(p.Forbid, "tool:subagent") || slices.Contains(p.Allow, "tool:subagent") {
+				if slices.Contains(p.Forbid, "tool:subagent") || slices.Contains(p.Allow, "tool:subagent") {
 					t.Fatalf("subagents false: allow %v, forbid %v", p.Allow, p.Forbid)
 				}
 			},
@@ -1205,5 +1206,80 @@ func TestB16UpgradeImplicitSwitchDefaults(t *testing.T) {
 		if !slices.Contains(p.Allow, rule) {
 			t.Errorf("implicit old default %s was not preserved in Allow: %v", rule, p.Allow)
 		}
+	}
+}
+
+// 0.6.11: a stored tool:subagent leaves allow, ask and forbid on the upgrade,
+// the person's other rules stay, and the change names the lists. The step
+// runs once: a tool:subagent saved after it is kept, and a later start
+// leaves it.
+func TestUpgradeDropsSubagentRule(t *testing.T) {
+	dir := home(t)
+	storedDB(t, dir, `{"allow":["go test","tool:subagent"],"ask":["tool:subagent","rm"],"forbid":["git push","tool:subagent"],"isolation":"copy"}`)
+	d, err := openDB(filepath.Join(dir, DBFile), fixedNow, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.db.Exec(`UPDATE meta SET value = ? WHERE key = 'upgrades'`, strconv.Itoa(len(upgradeSteps)-1)); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	d, _, err = upgrade(dir).Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := d.Policy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Allow, []string{"go test"}) || !slices.Equal(p.Ask, []string{"rm"}) ||
+		!slices.Equal(p.Forbid, []string{"git push"}) || p.Isolation != IsolationCopy {
+		t.Fatalf("after the step: allow %v, ask %v, forbid %v, isolation %s", p.Allow, p.Ask, p.Forbid, p.Isolation)
+	}
+	var keys string
+	if err := d.db.QueryRow(`SELECT keys FROM changes ORDER BY seq DESC LIMIT 1`).Scan(&keys); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"allow", "ask", "forbid"} {
+		if !strings.Contains(keys, `"`+k+`"`) {
+			t.Errorf("the change names %s, want %s among them", keys, k)
+		}
+	}
+	// Typed again after the upgrade: kept, and the next start leaves it.
+	p.Forbid = append(p.Forbid, "tool:subagent")
+	if _, _, err := d.SetPolicy(p, Any); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	d, _, err = upgrade(dir).Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if p, _, err := d.Policy(); err != nil || !slices.Equal(p.Forbid, []string{"git push", "tool:subagent"}) {
+		t.Fatalf("typed after the upgrade: forbid %v, %v", p.Forbid, err)
+	}
+}
+
+// A list the person never set holds the default, which has no
+// tool:subagent: the step writes nothing for it.
+func TestUpgradeDropsSubagentRuleLeavesDefaults(t *testing.T) {
+	dir := home(t)
+	storedDB(t, dir, `{"isolation":"copy"}`)
+	d, err := openDB(filepath.Join(dir, DBFile), fixedNow, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.db.Exec(`UPDATE meta SET value = ? WHERE key = 'upgrades'`, strconv.Itoa(len(upgradeSteps)-1)); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	d, _, err = upgrade(dir).Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if got := stored(t, d, SettingPermissions); got != `{"isolation":"copy"}` {
+		t.Errorf("stored %s, want only the person's isolation", got)
 	}
 }

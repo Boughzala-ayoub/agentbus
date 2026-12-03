@@ -68,8 +68,8 @@ func TestSandboxKeepsTheVendorsChecks(t *testing.T) {
 				t.Fatal(err)
 			}
 			if copyTurn {
-				if string(b) != `{"*":"allow"}` {
-					t.Errorf("a Copy turn's map %s, want every action allowed", b)
+				if string(b) != `{"*":"allow","task":"deny"}` {
+					t.Errorf("a Copy turn's map %s, want every action allowed but its own subagents", b)
 				}
 				continue
 			}

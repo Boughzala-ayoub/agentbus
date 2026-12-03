@@ -30,6 +30,13 @@ func (codex) Info() Info {
 		// 2026-12-02), and renews it itself while in use.
 		LoginCommand: "codex login",
 		OwnSandbox:   true,
+		// Off on every turn, in every mode (Args): its own subagents (his
+		// call, 2026-12-02: AgentBus is how agents ask agents), and the
+		// person's ChatGPT apps and plugins.
+		AlwaysOff: []Off{
+			{Name: "subagents", Kept: true, Note: "Codex's own subagents are off, in every mode."},
+			{Name: "ChatGPT apps and plugins", Kept: true, Note: "Codex's ChatGPT apps and plugins are off, in every mode."},
+		},
 		// codex-cli 0.164.0 reads no OPENAI_BASE_URL: with only it set at a
 		// local listener, codex called api.openai.com, and with -c
 		// openai_base_url too every call went to the -c one (2026-12-01).
@@ -303,11 +310,16 @@ func (codex) Args(t Turn) []string {
 	// read_folders never means (codex-cli 0.164.0, 2026-11-07, checked
 	// with codex sandbox). allow: codex has no per-command flag. forbid
 	// reaches codex through the gateway's guard (gateway/guard.go).
-	// subagents = false: both of codex's multi-agent features off for this
+	// Its own subagents are off on every turn, in every mode
+	// (Info.AlwaysOff): both of codex's multi-agent features off for this
 	// run. multi_agent is on by default, multi_agent_v2 off, and either
 	// lets a turn spawn agents (codex-cli 0.167.0, 2026-11-09, `codex
 	// features list`). Before resume, it reaches the resumed turn as
-	// --sandbox does.
+	// --sandbox does. agents.enabled=false too: with it on (the default) a
+	// model may still be given its multi-agent tools with both features
+	// off. OpenClaw's bounded Codex turns set all three (_references/openclaw
+	// bounded-turn.ts, 8d1e59c, 2026-11-22); codex-cli 0.164.0 takes it
+	// (2026-12-03, codex -c agents.enabled=false features list).
 	// The person's own ChatGPT apps and plugins are off on every turn: a
 	// signed-in turn, read-only too, got 54 app tools (mcp__codex_apps),
 	// remote writes among them, and ~22k more input tokens (codex-cli
@@ -317,10 +329,7 @@ func (codex) Args(t Turn) []string {
 	// Read-only turns retired in 0.6 (B12): a review loads the person's own
 	// MCP servers like any turn, as codex does, rather than turning each off
 	// for the run.
-	// Temporary glue: mapping tool:subagent to codex features multi_agent and multi_agent_v2.
-	if t.NoSubagents {
-		a = append(a, "--disable", "multi_agent", "--disable", "multi_agent_v2")
-	}
+	a = append(a, "-c", "agents.enabled=false", "--disable", "multi_agent", "--disable", "multi_agent_v2")
 	if t.ResumeID != "" {
 		a = append(a, "resume", "--json")
 	}

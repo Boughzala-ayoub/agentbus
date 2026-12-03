@@ -68,6 +68,10 @@ func TestUpgradeSteps(t *testing.T) {
 	for i, st := range upgradeSteps {
 		_, ok := now[st.Key]
 		switch {
+		case st.Drop != "":
+			if st.Key != "" || st.Retired || st.From != "" {
+				t.Errorf("drop step %s: it names a key too", st.Drop)
+			}
 		case st.Retired && (ok || strings.Count(st.Key, ".") > 1):
 			t.Errorf("retired step %s: the policy has the key, or it is deeper than one table", st.Key)
 		case !st.Retired && !ok && !slices.Contains(retiredKeys, st.Key):
@@ -332,13 +336,15 @@ func TestDBRetiredCommandsKey(t *testing.T) {
 	}
 }
 
-// Default policy has tool:* on and tool:subagent forbidden: a key the person
-// never set takes the new default, and rules they set are kept.
+// Default policy has tool:* on and an empty forbid: the agent's own
+// subagents are off without a rule (0.6.11). A key the person never set
+// takes the new default, and rules they set are kept, a tool:subagent saved
+// after the upgrade among them.
 func TestToolsOnSubagentsOffByDefault(t *testing.T) {
 	d := openTestDB(t, t.TempDir())
 	p, _, err := d.Policy()
-	if err != nil || !slices.Contains(p.Allow, "tool:*") || !slices.Contains(p.Forbid, "tool:subagent") {
-		t.Fatalf("untouched: allow %v, forbid %v, %v; want tool:* allowed and tool:subagent forbidden", p.Allow, p.Forbid, err)
+	if err != nil || !slices.Contains(p.Allow, "tool:*") || len(p.Forbid) != 0 {
+		t.Fatalf("untouched: allow %v, forbid %v, %v; want tool:* allowed and nothing forbidden", p.Allow, p.Forbid, err)
 	}
 	set := DefaultPolicy()
 	set.Allow = []string{"tool:subagent"}

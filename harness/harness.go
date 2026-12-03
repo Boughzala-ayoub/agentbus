@@ -114,6 +114,12 @@ type Info struct {
 	// flags (Turn.Tools). False: its turns call the API with agentbus-api
 	// only, and the instructions say so.
 	ToolServer bool
+	// AlwaysOff is what of the harness's own AgentBus turns off on every
+	// turn, in every mode (Direct, Copy and Sandbox alike), as data: the
+	// harness's Args carries the deny of each one it keeps, and one it
+	// cannot keep (Kept false) is said on each of its turns' turn.started
+	// (Unkept). No setting changes it. GET /api/v0/harnesses lists it.
+	AlwaysOff []Off
 	// ToolsHidden are the harness's own tools a turn with the tool server
 	// does not get, because AgentBus tools replace them (ToolsHiddenWhy).
 	// The harness's Args denies them; control names them in the turn's
@@ -151,6 +157,20 @@ type Info struct {
 	// Plan is how its vendor says plan usage, and how its status command
 	// names the account (plan.go). Nil: no plan usage is read.
 	Plan *Plan
+}
+
+// Off is one thing of a harness's own that AgentBus turns off on every turn
+// (Info.AlwaysOff).
+type Off struct {
+	// Name is what is off, in a few plain words, such as "subagents".
+	Name string
+	// Kept says the harness's Args turns it off. False: the harness has no
+	// way to, so its turns run with it on, and each says so (Unkept).
+	Kept bool
+	// Note is one plain sentence for a screen that names the harness, such
+	// as "Claude Code's own subagents are off, in every mode." For one not
+	// kept, it is the sentence each turn records.
+	Note string
 }
 
 // Failure is one known failure of a harness: an error line that holds Match
@@ -309,10 +329,6 @@ type Turn struct {
 	// gateway holds them (gateway/approvals.go), and claude lets them through
 	// its own rules as Allow does, so it does not refuse one after an allow.
 	Allow, Ask, Forbid []string
-	// NoSubagents turns the harness's own subagents off for the turn, on
-	// its command line (permissions.toml subagents = false). Its own config
-	// files are never edited.
-	NoSubagents bool
 	// Tools, when not empty, is the address of the turn's tool server:
 	// control's POST /api/v0/mcp, which serves the API as agentbus MCP tools
 	// ([agent_api] tools). The harness sends the turn's own token from
@@ -396,19 +412,17 @@ type Harness interface {
 	Refuse(t Turn) string
 }
 
-// Unkeeper is a harness that runs some turns without keeping a setting it
-// has no way to keep, rather than refusing them. Unkept says which, each in
-// one plain sentence, or none; the turn records them on its turn.started.
-type Unkeeper interface {
-	Unkept(t Turn) []string
-}
-
-// Unkept is what h cannot keep of t's settings (Unkeeper), or none.
-func Unkept(h Harness, t Turn) []string {
-	if u, ok := h.(Unkeeper); ok {
-		return u.Unkept(t)
+// Unkept is what a turn of h runs with on though AgentBus turns it off
+// everywhere: the Note of each of its Info.AlwaysOff not kept, or none. The
+// turn records them on its turn.started.
+func Unkept(h Harness) []string {
+	var out []string
+	for _, o := range h.Info().AlwaysOff {
+		if !o.Kept {
+			out = append(out, o.Note)
+		}
 	}
-	return nil
+	return out
 }
 
 // LoginFiler is a harness that keeps its own login in files. A turn on a key

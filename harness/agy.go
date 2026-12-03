@@ -23,6 +23,10 @@ func (agy) Info() Info {
 		// agy has no offline sign-in status command, so a runner reports
 		// it found but says nothing of its sign-in.
 		StatusArgs: nil,
+		// agy has no switch that turns its own subagents off: a deny rule on
+		// invoke_subagent did not stop one. Its turns run, and each says so
+		// on its turn.started (his call, 2026-11-13; Unkept).
+		AlwaysOff: []Off{{Name: "subagents", Kept: false, Note: AgySubagentsUnkept}},
 		// Where agy sends its Code Assist calls (Wire sets it). On a Gemini
 		// key agy called GOOGLE_GEMINI_BASE_URL only, never CLOUD_CODE_URL
 		// (agy 1.5.21, 2026-12-01, both at local listeners).
@@ -169,20 +173,9 @@ func (agy) Refuse(t Turn) string {
 	return ""
 }
 
-// AgySubagentsUnkept is what a turn with subagents off records on agy.
-// Temporary glue: mapping tool:subagent to agy subagents recording.
-const AgySubagentsUnkept = "agy cannot turn its own subagents off, so subagents = false does not apply to this turn"
-
-// Unkept: agy has no switch that turns its subagents off (a deny rule on
-// invoke_subagent did not stop one). With subagents off by default (0.5.2),
-// refusing would refuse every agy turn, so the turn runs and records that
-// the setting was not kept (his call, 2026-11-13).
-func (agy) Unkept(t Turn) []string {
-	if t.NoSubagents {
-		return []string{AgySubagentsUnkept}
-	}
-	return nil
-}
+// AgySubagentsUnkept is what each agy turn records on its turn.started
+// (Info.AlwaysOff, Unkept).
+const AgySubagentsUnkept = "Antigravity cannot turn its own subagents off, so they stay on."
 
 func (agy) Args(t Turn) []string {
 	a := []string{"--output-format", "json", "--settings", agySettings(t)}

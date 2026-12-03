@@ -268,6 +268,21 @@ func (d *DB) writeSteps() (kept, removed, moved []string, err error) {
 			st := upgradeSteps[idx]
 			_, set := o[st.Key]
 			switch {
+			case st.Drop != "":
+				// A list the person never set holds the default, which has
+				// no such rule.
+				for _, key := range ruleLists {
+					if _, ok := o[key]; !ok {
+						continue
+					}
+					list := getRuleList(o, key, nil)
+					if out := removeRule(slices.Clone(list), st.Drop); len(out) != len(list) {
+						putRuleList(o, key, out)
+						if !slices.Contains(modified, key) {
+							modified = append(modified, key)
+						}
+					}
+				}
 			case st.From != "":
 				// A value from another document: written unless the person
 				// set the key here, or the document holds none it can use.

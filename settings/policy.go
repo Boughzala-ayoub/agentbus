@@ -2,7 +2,7 @@ package settings
 
 // The policy says what a turn may do without a person to ask: folders it may
 // read beyond its own, commands it may run, commands it may never run, where
-// it may edit, whether it may start subagents, the limits on work agents ask
+// it may edit, the limits on work agents ask
 // for, and what a turn's own token may call. The file store keeps it in
 // permissions.toml. A key left out holds its default. run/permissions.go says
 // what each list becomes for each agent.
@@ -32,7 +32,7 @@ const PolicyStarter = `# What AgentBus turns may do. A key left out reads as its
 
 allow = ["*", "tool:*"]
 ask = []
-forbid = ["tool:subagent"]
+forbid = []
 
 # isolation: how a copy is made: "auto", "overlay", "copy" or "git".
 isolation = "auto"
@@ -56,10 +56,11 @@ put_away_after_minutes = 30  # minutes a settled copy stays quiet before it is p
 // command) and "tool:*" (every tool), so nothing is held by default. A person
 // narrows it to hold or refuse what they choose. A command or tool on none of
 // the lists is still held for a person, so emptying allow holds everything.
-// defaultForbid refuses subagents, the one thing off by default (his call,
-// 2026-11-23).
+// defaultForbid is empty: the harness's own subagents, the one thing it held
+// before 0.6.11, are off on every turn without a rule (harness.Info.AlwaysOff,
+// his call, 2026-12-02).
 var defaultAllow = []string{"*", "tool:*"}
-var defaultForbid = []string{"tool:subagent"}
+var defaultForbid = []string{}
 
 // Isolation values: how a runner makes a session's copy.
 const (
@@ -90,7 +91,7 @@ const (
 // Once read from a store every value is filled: a key left out holds its
 // default, and a list is empty, never null.
 type Policy struct {
-	Allow      []string   `toml:"allow" json:"allow" doc:"Commands and tools agents may run without asking, for claude and codex alike: a command or tool:<name>. Absent in a PUT: default allow rules."`
+	Allow      []string   `toml:"allow" json:"allow" doc:"Commands and tools agents may run without asking, for claude and codex alike: a command or tool:<name>. Absent in a PUT: default allow rules. The agent's own subagents are off in every mode whatever the lists say: a tool:subagent rule is kept and changes nothing."`
 	Ask        []string   `toml:"ask" json:"ask" doc:"Commands and tools that wait for a person before an agent runs them, for claude and codex alike. The gateway holds a matching call and records it for a person; an \"always\" moves the entry to allow and continues the session so the agent can run it, \"once\" lets it run that continuation turn only, a refusal records the decision. Forbid wins over ask; ask wins over allow."`
 	Forbid     []string   `toml:"forbid" json:"forbid" doc:"Commands and tools agents may never run. The gateway refuses them."`
 	Isolation  string     `toml:"isolation" json:"isolation,omitempty" doc:"How a runner makes a session's copy, for a session that runs in one: auto (copy on macOS; overlay on Linux where the runner can mount one, else copy), overlay, copy (a copy of its folder as it is now) or git (a git worktree with the folder's uncommitted edits, in a repo). Whether a session runs in a copy is its own mode, not this key. On ext4, copy and the overlay's snapshot copy every byte: use xfs, btrfs or git for a big folder. none is retired: a stored none reads as auto, and a new one is refused. Absent in a PUT: auto."`
@@ -167,7 +168,7 @@ func (p *Policy) fill() {
 		p.Allow = append([]string(nil), defaultAllow...)
 	}
 	if p.Forbid == nil {
-		p.Forbid = append([]string(nil), defaultForbid...)
+		p.Forbid = append([]string{}, defaultForbid...)
 	}
 	if p.Ask == nil {
 		p.Ask = []string{}

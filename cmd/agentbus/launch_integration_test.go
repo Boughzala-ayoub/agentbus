@@ -526,6 +526,11 @@ func runLaunchCase(t *testing.T, self string, c launchCase) string {
 				case event.TurnStarted:
 					fmt.Fprintf(&b, "turn.started agent=%q continuity=%q replay_from=%q model=%q context=%s\n",
 						ev.Harness, ev.Continuity, ev.ReplayFrom, ev.Model, strconv.Quote(ev.Context))
+					// What the agent cannot turn off of what every turn has off
+					// (harness.Info.AlwaysOff), on its own line.
+					for _, u := range ev.Unkept {
+						fmt.Fprintf(&b, "turn.started unkept %s\n", strconv.Quote(u))
+					}
 				case event.RunEnded:
 					fmt.Fprintf(&b, "run.ended resume_id=%q\n", ev.ResumeID)
 				case event.ContextAdded:

@@ -49,7 +49,7 @@ func TestReadPolicy(t *testing.T) {
 	if *def.Limits.MaxCostUSDPerTree != 0 || def.HistoryBudget() != 0.4 {
 		t.Fatalf("defaults: %+v", def.Limits)
 	}
-	if !slices.Equal(def.Allow, []string{"*", "tool:*"}) || !slices.Equal(def.Forbid, []string{"tool:subagent"}) {
+	if !slices.Equal(def.Allow, []string{"*", "tool:*"}) || def.Forbid == nil || len(def.Forbid) != 0 {
 		t.Fatalf("default rules: allow %v forbid %v", def.Allow, def.Forbid)
 	}
 	// The starter parses and writes out every default.

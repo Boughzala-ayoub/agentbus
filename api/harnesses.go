@@ -34,6 +34,24 @@ type Harness struct {
 	Runners []RunnerHarness `json:"runners" doc:"What each runner seen in the last minute reported of this harness, newest seen first. Empty when none did."`
 	// Access lists every kind of access, in the order a form shows them.
 	Access []AccessOption `json:"access" doc:"Each way the harness can reach a model, in the order a form shows them."`
+	// AlwaysOff is the registry's Info.AlwaysOff, as data for the Agents tab.
+	AlwaysOff []AlwaysOff `json:"always_off" doc:"What of the harness's own AgentBus turns off on every turn, in Direct, Copy and Sandbox alike. No setting changes it. Empty when it turns nothing off."`
+}
+
+// AlwaysOff is one thing of a harness's own that every turn has off.
+type AlwaysOff struct {
+	What string `json:"what" doc:"What is off, in a few plain words, such as subagents."`
+	Why  string `json:"why" doc:"One plain sentence for a screen that names the harness and says how it stands, such as that it cannot turn them off."`
+	Can  bool   `json:"can" doc:"True when the harness turns it off on each turn. False when it has no way to: its turns run with it on, and each turn.started says so in unkept."`
+}
+
+// alwaysOff is info's AlwaysOff for the API, never nil.
+func alwaysOff(info harness.Info) []AlwaysOff {
+	out := make([]AlwaysOff, len(info.AlwaysOff))
+	for i, o := range info.AlwaysOff {
+		out[i] = AlwaysOff{What: o.Name, Why: o.Note, Can: o.Kept}
+	}
+	return out
 }
 
 // AccessOption is one way a harness reaches a model.
@@ -74,7 +92,7 @@ func (a *API) listHarnesses(w http.ResponseWriter, r *http.Request) {
 	list := make([]Harness, 0, len(harness.All())+len(harness.Planned()))
 	for _, h := range harness.All() {
 		info := h.Info()
-		ag := Harness{Name: info.Name, Label: info.Label, Access: accessOptions(info), Runners: []RunnerHarness{}}
+		ag := Harness{Name: info.Name, Label: info.Label, Access: accessOptions(info), Runners: []RunnerHarness{}, AlwaysOff: alwaysOff(info)}
 		now := a.cfg.Now()
 		for _, rn := range runners {
 			for _, row := range rn.Caps.CLIs {
@@ -96,7 +114,7 @@ func (a *API) listHarnesses(w http.ResponseWriter, r *http.Request) {
 		list = append(list, ag)
 	}
 	for _, p := range harness.Planned() {
-		list = append(list, Harness{Name: p.Name, Label: p.Label, Disabled: true, Access: []AccessOption{}, Runners: []RunnerHarness{}})
+		list = append(list, Harness{Name: p.Name, Label: p.Label, Disabled: true, Access: []AccessOption{}, Runners: []RunnerHarness{}, AlwaysOff: alwaysOff(p)})
 	}
 	writeJSON(w, http.StatusOK, HarnessList{list})
 }

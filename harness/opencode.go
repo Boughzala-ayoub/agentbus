@@ -33,6 +33,9 @@ func (opencode) Info() Info {
 		// No offline sign-in status: OpenCode signs in per model provider,
 		// and only its OpenRouter access is offered here, which needs none.
 		StatusArgs: nil,
+		// Its own subagents (its task tool) are off on every turn, in every
+		// mode (his call, 2026-12-02; opencodePermission).
+		AlwaysOff: []Off{{Name: "subagents", Kept: true, Note: "OpenCode's own subagents are off, in every mode."}},
 		// The run's config is OPENCODE_CONFIG_CONTENT (WireOpenRouter): one
 		// set where the service runs could point OpenCode at an endpoint of
 		// the person's.
@@ -153,7 +156,8 @@ func (opencode) TurnEnv(t Turn, env []string) []string {
 //   - edit: allow with an edit rule (Writes.Edit), else deny. It covers
 //     OpenCode's write, edit and apply_patch tools. Outside its folder
 //     OpenCode asks (external_directory), which opencode run refuses.
-//   - task: deny when subagents are off.
+//   - task: deny, on every turn: its own subagents are off in every mode
+//     (Info.AlwaysOff).
 //   - With its checks off (Turn.NoChecks, a Copy turn): every action
 //     allow, and task as above. A Sandbox turn is mapped as above.
 func opencodePermission(t Turn) orderedRules {
@@ -165,13 +169,9 @@ func opencodePermission(t Turn) orderedRules {
 	// both become the rule action "*", resource "*"), and an agent's rules
 	// come last, where the last match wins. Read in opencode's source at
 	// 54b4698 (2026-11-17), for opencode 2.1.1, 2026-11-28: re-check live.
-	// Subagents stay off where the turn has them off: "task" comes after.
+	// Subagents stay off: "task" comes after.
 	if t.NoChecks {
-		p := orderedRules{"*": "allow"}
-		if t.NoSubagents {
-			p["task"] = "deny"
-		}
-		return p
+		return orderedRules{"*": "allow", "task": "deny"}
 	}
 	bash := map[string]any{"*": "deny"}
 	for _, c := range t.Allow {
@@ -189,11 +189,7 @@ func opencodePermission(t Turn) orderedRules {
 	if len(t.Writes.Edit) > 0 {
 		edit = "allow"
 	}
-	p := orderedRules{"bash": orderedRules(bash), "edit": edit}
-	if t.NoSubagents {
-		p["task"] = "deny"
-	}
-	return p
+	return orderedRules{"bash": orderedRules(bash), "edit": edit, "task": "deny"}
 }
 
 // orderedRules keeps "*" first when the rules are encoded: OpenCode reads a

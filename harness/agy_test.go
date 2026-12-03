@@ -93,25 +93,19 @@ func TestAgyRefuse(t *testing.T) {
 	if h.Refuse(Turn{Forbid: []string{"git push"}}) == "" {
 		t.Error("forbid, which agy cannot keep, was not refused")
 	}
-	// Subagents off is the default: agy runs, and the turn records that it
-	// was not kept.
-	if h.Refuse(Turn{NoSubagents: true}) != "" {
-		t.Error("subagents off refused an agy turn")
-	}
-	if got := Unkept(h, Turn{NoSubagents: true}); len(got) != 1 || got[0] != AgySubagentsUnkept {
+	// Subagents are off on every turn: agy cannot keep it, so it runs, and
+	// each turn records that it was not kept.
+	if got := Unkept(h); len(got) != 1 || got[0] != AgySubagentsUnkept {
 		t.Errorf("unkept = %q", got)
 	}
-	if got := Unkept(h, Turn{}); len(got) != 0 {
-		t.Errorf("a plain turn unkept = %q", got)
-	}
 	for _, o := range All() {
-		if o.Info().Name != "agy" && len(Unkept(o, Turn{NoSubagents: true})) != 0 {
-			t.Errorf("%s records subagents as unkept", o.Info().Name)
+		if o.Info().Name != "agy" && len(Unkept(o)) != 0 {
+			t.Errorf("%s records %q as unkept", o.Info().Name, Unkept(o))
 		}
 	}
 	// opencode refuses forbid too, for the same reason (TestOpencodeRefuse).
 	for _, o := range All() {
-		if n := o.Info().Name; n != "agy" && n != "opencode" && o.Refuse(Turn{NoSubagents: true, Forbid: []string{"git push"}}) != "" {
+		if n := o.Info().Name; n != "agy" && n != "opencode" && o.Refuse(Turn{Forbid: []string{"git push"}}) != "" {
 			t.Errorf("%s refused", o.Info().Name)
 		}
 	}

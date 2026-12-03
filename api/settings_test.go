@@ -178,6 +178,19 @@ func TestSettingsPolicyReadWrite(t *testing.T) {
 	if resp, out := send(t, e, "PUT", "/api/v0/settings/permissions", "*", `{"allow":["go test"]}`); resp.StatusCode != 200 || !strings.Contains(out, `"allow":["go test"]`) {
 		t.Fatalf("PUT with *: %d %s", resp.StatusCode, out)
 	}
+	// A typed tool:subagent is accepted with no word about it and stored
+	// like any rule (his call, 2026-12-02). No reader acts on it: the
+	// agent's own subagents are off in every mode (run's
+	// TestSubagentRuleChangesNothing).
+	body := `{"allow":["go test","tool:subagent"],"ask":["tool:subagent"],"forbid":["tool:subagent"]}`
+	resp, out = send(t, e, "PUT", "/api/v0/settings/permissions", "*", body)
+	if resp.StatusCode != 200 || !strings.Contains(out, `"allow":["go test","tool:subagent"]`) ||
+		!strings.Contains(out, `"ask":["tool:subagent"]`) || !strings.Contains(out, `"forbid":["tool:subagent"]`) {
+		t.Fatalf("PUT with tool:subagent: %d %s", resp.StatusCode, out)
+	}
+	if resp, out := send(t, e, "GET", "/api/v0/settings/permissions", "", ""); !strings.Contains(out, `"forbid":["tool:subagent"]`) {
+		t.Fatalf("GET after tool:subagent: %d %s", resp.StatusCode, out)
+	}
 }
 
 // The instructions: the default text until changed; a write takes the

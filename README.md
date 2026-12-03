@@ -103,8 +103,9 @@ keys and record). Package and build caches go to the session's own folder, and c
 session removes them. Your setup comes in read only. A turn on a tool's own login can read that
 tool's login, as the tool does in your terminal.
 
-**Sandbox** keeps each agent's own permission checks on. Its default Forbid on `tool:subagent`
-applies in Sandbox only, so subagents run in Direct and Copy. A Codex Sandbox turn whose rules
+**Sandbox** keeps each agent's own permission checks on. In every mode the own subagents of
+Claude Code, Codex and OpenCode are off; an agent asks another with `ask_agent`. Antigravity
+cannot turn its own off, and each of its turns says so. A Codex Sandbox turn whose rules
 forbid edits is refused at its start: Codex's only edit check is its own sandbox, which cannot start
 inside the wall. In the API it is `"mode":"sandbox"` on `POST /api/v0/workspaces`. Still to come:
 hidden secrets, a home of its own, a network allow-list, Docker and ssh-agent closed, and git push
@@ -210,7 +211,7 @@ Open **Settings** in the cockpit. A change applies from the next turn.
 - **Keys:** paste an API key, see whether each tool is logged in on each machine and how much of
   each plan is used, and remove token files an AgentBus before 0.6.11 kept.
 - **Sandbox:** Allow, Ask and Forbid rules for commands and tools, in Sandbox sessions only, and
-  whether an agent may apply its own changes. By default everything runs except starting subagents.
+  whether an agent may apply its own changes. By default everything runs.
   A call on Ask waits up to 60 seconds for your answer.
 - **Limits:** how deep agents may ask each other, how many turns, and the cost. At most 8 turns
   started by agents run at once; change it in Settings, Limits.
