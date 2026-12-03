@@ -60,9 +60,9 @@ func (claude) Info() Info {
 		APIKey: &APIKey{Name: "anthropic", Label: "Anthropic API key", URL: "https://api.anthropic.com", Header: "X-Api-Key", Format: FormatAnthropic},
 		// Plan usage in reply headers: -7d-utilization (a fraction, 0..1),
 		// -7d-reset (Unix seconds) and -7d-status, seen on a stored token
-		// (2026-11-14, agentbus-notes research/2026-11-14-vendor-quota-signals.md)
-		// and on claude 2.1.333's own login (2026-12-02, research/2026-12-02-
-		// slice3-own-login-live-checks.md). The 5h names are read the same
+		// (2026-11-14, measured on live replies) and on claude 2.1.333's own
+		// login through our gateway (2026-12-02, a live check of Copy and
+		// Sandbox turns). The 5h names are read the same
 		// way; no reply has carried them yet. The account is the
 		// organisation and the email `claude auth status` prints as JSON
 		// (orgId, email; claude 2.1.333, 2026-12-03, key names only read):
