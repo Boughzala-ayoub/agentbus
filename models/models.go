@@ -107,7 +107,7 @@ func keep(ms []Model) []Model {
 
 // Errors, in fixed words.
 var (
-	ErrRefused     = errors.New("the vendor refused the key; set it again in Settings")
+	ErrRefused     = errors.New("the vendor refused the key; set it again in Settings (Keys)")
 	ErrUnreachable = errors.New("the vendor's list of models could not be reached just now")
 	ErrUnreadable  = errors.New("the vendor's list of models could not be read")
 )

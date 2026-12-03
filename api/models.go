@@ -172,7 +172,7 @@ func (a *API) apiKeyModels(ctx context.Context, client *http.Client, h harness.H
 	}
 	key := src.APIKey(k.Name)
 	if key == "" {
-		return none("set your " + k.Label + " in Settings")
+		return none("set your " + k.Label + " in Settings (Keys)")
 	}
 	if _, own := h.(harness.KeyModelLister); own {
 		if src.KeyListed == nil {

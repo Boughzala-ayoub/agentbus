@@ -62,7 +62,7 @@ type PendingMachine struct {
 	Arch    string    `json:"arch,omitempty" doc:"Its processor, as it reported it."`
 	Labels  []string  `json:"labels" doc:"The labels it asked for. Empty when none."`
 	Asked   time.Time `json:"asked" doc:"When it asked."`
-	Expires time.Time `json:"expires" doc:"When it stops waiting: then agentbus login must be run again."`
+	Expires time.Time `json:"expires" doc:"When it stops waiting: then agentbus join must be run again."`
 }
 
 // RunnerProbe is one harness as one runner last probed it.
@@ -118,7 +118,7 @@ type Delegated struct {
 // RunnerList is the answer to GET /api/v0/runners.
 type RunnerList struct {
 	Runners []RunnerInfo     `json:"runners" doc:"Newest seen first, one per machine. A runner that stopped stays listed, offline, until the person removes it. A connector of a build before 0.5 is listed only while no runner reports its machine."`
-	Pending []PendingMachine `json:"pending" doc:"Machines that ran agentbus login and wait for the person, oldest first. None of them takes work. Empty when none."`
+	Pending []PendingMachine `json:"pending" doc:"Machines that ran agentbus join and wait for the person, oldest first. None of them takes work. Empty when none."`
 	// Delegated: turns agents start, in all ("5 busy, 2 waiting"). Each
 	// machine's own limit is its capacity.
 	Delegated Delegated `json:"delegated" doc:"Delegated turns (turns agents started, and the replies delivered into sessions agents started), counted apart from the person's own turns, which are not limited and start at once."`
@@ -226,7 +226,7 @@ func pendingMachine(l queue.Login) PendingMachine {
 
 // Approval is the body of POST /api/v0/runners/pending/{id}/approve.
 type Approval struct {
-	Code string `json:"code" doc:"The code agentbus login shows on the machine, such as BCDF-GHJK; the dash and case do not matter. The list never holds it: typing it proves the machine is the one in front of you."`
+	Code string `json:"code" doc:"The code agentbus join shows on the machine, such as BCDF-GHJK; the dash and case do not matter. The list never holds it: typing it proves the machine is the one in front of you."`
 }
 
 // POST /api/v0/runners/pending/{id}/approve
@@ -245,7 +245,7 @@ func (a *API) approveMachine(w http.ResponseWriter, r *http.Request, id string) 
 	case errors.Is(err, queue.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no machine waits by that id")
 	case errors.Is(err, queue.ErrBadState):
-		writeError(w, http.StatusConflict, "that machine was approved or refused already, or waited too long: run agentbus login on it again")
+		writeError(w, http.StatusConflict, "that machine was approved or refused already, or waited too long: run agentbus join on it again")
 	case errors.Is(err, queue.ErrWrongCode):
 		writeError(w, http.StatusBadRequest, "that is not the code the machine shows")
 	case err != nil:

@@ -38,7 +38,7 @@ type Harness struct {
 
 // AccessOption is one way a harness reaches a model.
 type AccessOption struct {
-	Kind     string   `json:"kind" doc:"subscription, openrouter or api."`
+	Kind     string   `json:"kind" doc:"subscription: the tool's own login on the machine that runs the turn (runners[].login says where it is logged in). openrouter, api or a provider's name such as xai: a key set on the Keys tab."`
 	Label    string   `json:"label" doc:"Its name for a screen."`
 	Disabled bool     `json:"disabled,omitempty" doc:"True when an agent cannot use it yet, as openrouter for agy."`
 	Models   []string `json:"models" doc:"Models to offer. A new subscription agent names none, so the harness picks its own; an OpenRouter one starts with the first. An agent may name another one when any_model is true."`

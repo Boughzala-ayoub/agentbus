@@ -75,7 +75,7 @@ const usage = `usage: agentbus up     [-listen 127.0.0.1:8787] [-origin http://l
        agentbus server [-listen 127.0.0.1:8787] [-origin http://localhost:5173] [-replay=false]
        agentbus runner -server URL [-name NAME] [-folder DIR]... [-labels a,b] [-listen 127.0.0.1:0] [-replay=false]
        agentbus open   [-listen 127.0.0.1:8787] [-print]   (a new one-time sign-in link for the running up or server; opens it here)
-       agentbus login URL [runner's flags]   (on a machine, once: sign it in to the control at URL; approve it on the Runners page)
+       agentbus join URL [runner's flags]    (on a machine, once: it joins the control at URL; approve it on the Runners page. agentbus login does the same)
        agentbus version
 
 For agents and scripts:
@@ -94,7 +94,7 @@ const connectRemoved = "agentbus connect was removed in 0.5: " + logIn + "."
 
 // logIn says how a plan turn gets its login since 0.6.11, in every message
 // that once sent the person to Connect.
-const logIn = "log in to the tool on the machine that runs it (claude auth login, codex login, or run agy), or give the agent a key in Settings"
+const logIn = "log in to the tool on the machine that runs it (claude auth login, codex login, or run agy), or give the agent a key in Settings (Keys)"
 
 // parse reads a mode's command line into a config. It returns the exit code
 // 2 and writes why to stderr when the line is not one it takes.
@@ -217,7 +217,7 @@ func parse(args []string, home string, stderr io.Writer) (config, bool) {
 // enrollFileRemoved is what agentbus runner says to -enroll-token-file
 // since 0.5.1: control writes no enrollment token, and a machine joins only
 // by agentbus login, which the person approves.
-const enrollFileRemoved = "agentbus runner: -enroll-token-file was removed in 0.5.1: sign this machine in with agentbus login URL, and approve it on control's Runners page"
+const enrollFileRemoved = "agentbus runner: -enroll-token-file was removed in 0.5.1: join this machine with agentbus join URL, and approve it on control's Runners page"
 
 // gatewayLocalRemoved is what agentbus runner -gateway local says since 0.5.10.
 // Every runner takes the same path: a key turn's key comes from control, and

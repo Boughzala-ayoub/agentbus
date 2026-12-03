@@ -232,7 +232,7 @@ func TestAPIKeyModelLists(t *testing.T) {
 		t.Fatalf("remove: %d %s", resp.StatusCode, raw)
 	}
 	n := calls.Load()
-	if code, l, raw := listOf(t, e, "/api/v0/harnesses/codex/models?access=api"); code != 200 || len(l.Models) != 0 || l.Error != "set your OpenAI API key in Settings" || calls.Load() != n {
+	if code, l, raw := listOf(t, e, "/api/v0/harnesses/codex/models?access=api"); code != 200 || len(l.Models) != 0 || l.Error != "set your OpenAI API key in Settings (Keys)" || calls.Load() != n {
 		t.Fatalf("after remove: %d %s", code, raw)
 	}
 }

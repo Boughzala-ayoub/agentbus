@@ -5,7 +5,31 @@ All notable changes to AgentBus. Full notes for each release are on the
 
 ## Unreleased
 
+### Upgrading: log in to your tools
+
+Plan turns now use each tool's own login. Before, you pressed Connect once and AgentBus kept a
+token for every machine. Now each machine uses its tools' own logins, as your terminal does.
+
+1. **Log in on each machine that runs plan turns.** Run `claude auth login`, `codex login`, or
+   `agy` and log in. Do it on this machine, and on every machine that joined this one. Settings,
+   Keys shows each tool on each machine: Logged in, Not logged in, or Unknown.
+2. **Connect is gone.** Its button and its routes are removed. A plan turn on a machine where its
+   tool is not logged in ends failed, with one sentence that says what to run there. On a machine you
+   cannot log in on, such as a server, give the agent a key in Settings, Keys instead.
+3. **Old token files are left for you.** Tokens connected before are never read again. Nothing
+   removes them on its own. Settings, Keys lists each one with its date. Press Remove to delete it,
+   or `DELETE /api/v0/subscriptions/{harness}`.
+
+Keys work as before. The Settings tab Subscriptions is now Keys. A machine joins a control with
+`agentbus join URL`; `agentbus login URL` does the same.
+
 ### Added
+- **Remove a token file Connect left.** `DELETE /api/v0/subscriptions/{id}` removes the token
+  file a Connect kept on control for that tool, and agy's home kept beside it. It is the only thing
+  that removes one: the Keys tab's Remove calls it. Nothing else is touched, and turns are not
+  affected.
+- **`agentbus join URL`** is the name of the command that makes a machine a runner of a control.
+  `agentbus login URL` does the same. Its messages, the usage and the API docs say `join`.
 - **A turn whose model's vendor could not be reached goes on once it can be.** When a turn fails
   and its last model call made no connection to the vendor (a DNS outage, no route), AgentBus starts
   a turn in the same session that goes on with the work, after 1 minute, then 2, 4 and 8, then every
@@ -112,9 +136,14 @@ All notable changes to AgentBus. Full notes for each release are on the
   control with the turn's events, every credential it handled hidden, so `GET
   /api/v0/turns/{id}/calls/{exchange}` on control shows them. **The runner protocol is now 10**:
   run the same release on control and every runner.
-  **Token files connected before are left for you to remove.** AgentBus never reads or removes
-  them. `GET /api/v0/subscriptions` lists each one as `left_at`, its file's date. They are in the
+  **Token files connected before are left for you to remove.** AgentBus never reads them, and
+  never removes them on its own. `GET /api/v0/subscriptions` lists each one as `left_at`, its
+  file's date, and `DELETE /api/v0/subscriptions/{id}` removes it when you ask. They are in the
   `subscriptions` folder of control's data folder, with agy's home beside agy's.
+- **The words for access.** An agent's access to its own login is labelled by the tool: "Claude
+  Code's own login", "Codex's own login", "Antigravity's own login" (the access value stays
+  `subscription`). A message about a key says where to set it: "in Settings (Keys)".
+  `GET /api/v0/harnesses` says "logged in" for a tool's own login.
 - **Turns at once belongs to each machine.** How many delegated turns (turns agents started) a
   machine runs at once is stored once, on its row on control, and set with
   `PUT /api/v0/runners/{id}/turns-at-once` (null returns it to the default). Nobody has to set it:
@@ -320,10 +349,10 @@ All notable changes to AgentBus. Full notes for each release are on the
 
 ### Removed
 - **Connect.** Its routes are removed: `POST`, `GET` and `DELETE
-  /api/v0/subscriptions/{id}/connect`, `POST .../connect/input`, and `DELETE
-  /api/v0/subscriptions/{id}`, which removed a stored token. So are the fields `connected`,
-  `renews` and `expired` of `GET /api/v0/subscriptions`. Each CLI's own login is used instead. Old
-  token files are left for you to remove.
+  /api/v0/subscriptions/{id}/connect`, and `POST .../connect/input`. So are the fields
+  `connected`, `renews` and `expired` of `GET /api/v0/subscriptions`. Each CLI's own login is used
+  instead. Old token files are left for you to remove. `DELETE /api/v0/subscriptions/{id}` stays,
+  and now only removes the token file a Connect left.
 - **The on over one turn, and `delivery` on `POST /api/v0/turns`.** Both answer 410 with a message
   saying what to send instead: register an on over the session first, then start the turn. A
   command's result (`POST /api/v0/commands`) is still delivered by an on over that command, which

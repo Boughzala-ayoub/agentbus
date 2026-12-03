@@ -338,8 +338,11 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// once on its row (0.6.11), and starts no turn. 80 without Connect's four
 	// routes and DELETE /api/v0/subscriptions/{id} (his call, 2026-12-03:
 	// Connect removed with no 410 period, its token files left untouched).
-	if len(ops) != 80 {
-		t.Errorf("%d endpoints, want 80: %v", len(ops), ops)
+	// 81 with DELETE /api/v0/subscriptions/{id} back as the person's Remove
+	// of a token file Connect left (slice 6, design section 6): only that
+	// call removes one, and it starts no turn.
+	if len(ops) != 81 {
+		t.Errorf("%d endpoints, want 81: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",

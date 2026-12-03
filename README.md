@@ -26,8 +26,9 @@ OpenRouter model. It sits between them and the model vendors, and it records eve
   and what it answered.
 - **Copy protects your code.** The agent works in its own copy of your folder, and its changes
   reach your folder only when you apply them. Sandbox is Copy with your permission rules on.
-- **Everything stays on your machine.** Your sessions, every model call and reply, and your sign-ins
-  and keys are kept in AgentBus's data folder on your machine.
+- **Everything stays on your machine.** Your sessions, every model call and reply, and your keys
+  are kept in AgentBus's data folder on your machine. Each tool's login stays where the tool keeps
+  it.
 
 ## Install
 
@@ -59,8 +60,9 @@ and a Claude and a ChatGPT subscription.
    [The sign-in link](#the-sign-in-link).
 2. **Add your agents.** A new AgentBus has no agents. Press **+ Agent** at the top of the Agents
    column, pick Claude Code, and press **Create agent**. Do the same for Codex.
-3. **Log in to each tool.** If you have not yet, run `claude auth login` and `codex login` on
-   this machine. AgentBus uses each tool's own login. You do this once.
+3. **Log in to your tools.** If you have not yet, run `claude auth login` and `codex login` on
+   this machine. AgentBus uses each tool's own login, so you do this once per machine. Settings,
+   Keys shows whether each tool is logged in.
 4. **Ask Claude something.** Press **+ Session**, pick Claude Code, type the path of a project
    folder and press **Start**. Send a first message, such as "what does this project do?".
 5. **Ask Codex about it.** In the same session, switch the agent beside Send to Codex. Send "what
@@ -97,8 +99,9 @@ Copy protects your code. It does not protect your machine or your secrets: see
 **The wall.** In Copy and Sandbox the whole agent runs inside one wall that AgentBus builds with
 srt: its commands, hooks, MCP servers and file tools, the same for every agent. The wall refuses
 writes to your project folders and to AgentBus's data folder, and hides that folder (its token,
-sign-ins and record). Package and build caches go to the session's own folder, and closing the
-session removes them. Your setup comes in read only, without the agents' own login files.
+keys and record). Package and build caches go to the session's own folder, and closing the
+session removes them. Your setup comes in read only. A turn on a tool's own login can read that
+tool's login, as the tool does in your terminal.
 
 **Sandbox** keeps each agent's own permission checks on. Its default Forbid on `tool:subagent`
 applies in Sandbox only, so subagents run in Direct and Copy. A Codex Sandbox turn whose rules
@@ -126,8 +129,8 @@ turn's commands did outside the copy is shown in the turn view; it is not undone
 
 | | Claude Code | Codex | OpenCode | Antigravity (agy) | Shell |
 |---|---|---|---|---|---|
-| Sign-in | Claude subscription, or an Anthropic API key | ChatGPT sign-in, or an OpenAI API key | OpenRouter or xAI key (its own sign-in: not yet) | a Gemini API key; its Google sign-in does not work yet on macOS (kept in the Keychain) | none: it runs no model |
-| Copy: AgentBus's wall around the whole turn | yes, checked live | yes, checked live | yes, checked live | yes, but not measured live: agy cannot sign in on macOS yet | yes: run_command's in a fork of the asker's copy, a "!" line in the session's own copy |
+| Access | its own login (Claude subscription), or an Anthropic API key | its own login (ChatGPT), or an OpenAI API key | OpenRouter or xAI key (its own login: not yet) | its own login (Google), or a Gemini API key | none: it runs no model |
+| Copy: AgentBus's wall around the whole turn | yes, checked live | yes, checked live | yes, checked live | yes, checked live on its own login | yes: run_command's in a fork of the asker's copy, a "!" line in the session's own copy |
 | Sandbox: the permission rules apply | all | all | all | tool and API rules; shell forbid rules are refused, since the gateway cannot read Gemini's format | command rules for run_command; none for a "!" line (the mode's wall still holds) |
 | Every model call recorded | yes | yes | yes | yes | no model calls |
 | AgentBus builds each turn's history (own replay) | yes | yes | yes | no: the vendor's own resume | not needed |
@@ -136,15 +139,17 @@ turn's commands did outside the copy is shown in the turn view; it is not undone
 | Can be the reviewer (review_turn) | yes | yes | yes | yes | no: it has no model to read a turn |
 | Known limits | chained commands can be blocked by its own rules in Sandbox; its Chrome browser does not run, since it needs the tool's own sign-in | a Sandbox turn whose rules forbid edits is refused | gets no instructions or AgentBus tools (it reaches the API through `agentbus-api`); a turn with forbidden or asked commands is refused; a command on no list is refused, not held; below a git repository's root it runs without edits, since OpenCode would edit the whole repository | gets no instructions; a turn with forbidden commands is refused; it cannot turn off its own subagents | runs one command line; an agent starts one with run_command, you with a "!" line |
 
-## Sign-ins and keys
+## Logins and keys
 
 A turn on a subscription uses the tool's own login on the machine that runs it: run
-`claude auth login` or `codex login` there once. The tool's calls still go through AgentBus, so
-every call is recorded. A turn on a machine where the tool is not logged in ends with a sentence
-that says how to log in. The rest of your setup comes along, since the turn runs in your real
-home: `CLAUDE.md`, hooks, plugins, skills, and logins such as `gh`, `aws`, `ssh` and `gitconfig`.
+`claude auth login` or `codex login` there once, or run `agy` and log in. The tool's calls still
+go through AgentBus, so every call is recorded. Settings, Keys shows each tool's login on each
+machine: Logged in, Not logged in, or Unknown. A turn on a machine where the tool is not logged in
+ends with a sentence that says how to log in. The rest of your setup comes along, since the turn
+runs in your real home: `CLAUDE.md`, hooks, plugins, skills, and logins such as `gh`, `aws`,
+`ssh` and `gitconfig`.
 
-An agent can use an API key instead. Paste it once in Settings, Subscriptions: an OpenRouter key
+An agent can use an API key instead. Paste it once in Settings, Keys: an OpenRouter key
 for any OpenRouter model, or the vendor's own key (Anthropic for Claude Code, OpenAI for Codex,
 Gemini for Antigravity). AgentBus adds it only to that vendor's model calls. It never shows it again
 or gives it to an agent. **Replace** and **Remove** change it. An agent's **access** says which it
@@ -160,7 +165,7 @@ OpenCode 2 or later (`curl -fsSL https://opencode.ai/v2/install | bash`) runs on
 ### Use any model
 
 Claude Code can run on any model OpenRouter offers. The agent is still Claude Code; only the model
-behind it changes. Add an OpenRouter key in Settings, Subscriptions. Then add a Claude Code agent
+behind it changes. Add an OpenRouter key in Settings, Keys. Then add a Claude Code agent
 with access `openrouter` and a model id in OpenRouter's naming, such as `openai/gpt-oss-120b` (GPT)
 or `deepseek/deepseek-v4.1-flash` (DeepSeek). Start a session with it as in the Quickstart. To have
 another model check the work, add a second such agent with another model id, switch to it beside
@@ -168,6 +173,14 @@ Send, and send "check the work above".
 
 Claude Code's tools are tuned for Claude, so other models may behave differently. Give clear steps
 and read what they reply.
+
+### More machines
+
+Agents can run on another machine too. Start AgentBus with `-listen` on an address that machine
+can reach, such as `agentbus up -listen 0.0.0.0`. On the other machine, install AgentBus, run
+`agentbus join http://<this machine>:8787`, and type the code it shows on the Runners page. It
+prints the command that starts its runner. Log in to your tools on that machine as well: each
+machine uses its own logins. `agentbus login` does the same as `agentbus join`.
 
 ### The sign-in link
 
@@ -194,7 +207,8 @@ the oldest turns become a short summary. The record keeps every byte.
 
 Open **Settings** in the cockpit. A change applies from the next turn.
 
-- **Subscriptions:** paste an API key, and see how much of each plan is used.
+- **Keys:** paste an API key, see whether each tool is logged in on each machine and how much of
+  each plan is used, and remove token files an AgentBus before 0.6.11 kept.
 - **Sandbox:** Allow, Ask and Forbid rules for commands and tools, in Sandbox sessions only, and
   whether an agent may apply its own changes. By default everything runs except starting subagents.
   A call on Ask waits up to 60 seconds for your answer.
@@ -214,6 +228,9 @@ Install again the way you installed, then restart `agentbus up`:
 Your data folder, sessions and settings stay as they are. If you run runners on other machines,
 upgrade them too: control refuses a runner on an older protocol.
 
+From before 0.6.11: Connect is gone. Log in to your tools on each machine that runs plan turns.
+See [CHANGELOG.md](CHANGELOG.md) for the switch.
+
 ## Known limits
 
 - **Windows** is not supported yet.
@@ -224,8 +241,8 @@ upgrade them too: control refuses a runner on an older protocol.
   `~/.aws`, `~/.ssh`, git credentials, a `.env`.
 - **Docker can write your folder from Copy and Sandbox.** That change skips Review and Apply. Use
   Direct for Docker work.
-- **Antigravity (agy) runs on a Gemini API key, and OpenCode on an OpenRouter or xAI key, for
-  now.** Their own sign-ins do not work through AgentBus yet.
+- **OpenCode runs on an OpenRouter or xAI key, for now.** Its own login does not work through
+  AgentBus yet.
 
 Every deeper case of the wall is in [SECURITY.md](SECURITY.md#limits-of-the-wall).
 

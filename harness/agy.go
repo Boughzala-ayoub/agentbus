@@ -34,7 +34,7 @@ func (agy) Info() Info {
 			// The names agy models listed on its own login (agy 1.5.21,
 			// 2026-12-02); gemini-3.8-flash-medium, listed before, was
 			// refused as not a known model that day.
-			{Kind: Subscription, Label: "Google sign-in", Models: []string{"gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh"}, AnyModel: true},
+			{Kind: Subscription, Label: "Antigravity's own login", Models: []string{"gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh"}, AnyModel: true},
 			{Kind: OpenRouter, Label: "OpenRouter key", Disabled: true, Models: []string{}},
 			{Kind: API, Label: "Gemini API key", Models: []string{}, AnyModel: true},
 		},

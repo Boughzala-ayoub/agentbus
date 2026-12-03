@@ -2,6 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
+	"io/fs"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -137,7 +141,7 @@ func TestSubscriptionsShowPlanUsage(t *testing.T) {
 // false until a reading comes and true after, so an agent choosing by quota
 // can tell "unknown" from "none". A tool that offers no own login is not
 // listed. A token file a Connect left shows its time (left_at), read from
-// the folder only, and DELETE removes it.
+// the folder only, and listing never removes it.
 func TestSubscriptionsUsageKnownAndLeft(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "events.db"))
@@ -202,8 +206,8 @@ func TestSubscriptionsUsageKnownAndLeft(t *testing.T) {
 }
 
 // Connect is removed, with no 410 period (his call, 2026-12-03): no route of
-// it is served or in the spec, and nor is the route that removed a token file
-// it left, which AgentBus now keeps for the person to remove.
+// it is served or in the spec. A token file it left stays through every one
+// of those calls.
 func TestConnectRoutesRemoved(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "events.db"))
@@ -220,13 +224,13 @@ func TestConnectRoutesRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := planEnv(t, st, subs, nil)
-	for _, c := range [][2]string{{"POST", "/connect"}, {"GET", "/connect"}, {"POST", "/connect/input"}, {"DELETE", "/connect"}, {"DELETE", ""}} {
+	for _, c := range [][2]string{{"POST", "/connect"}, {"GET", "/connect"}, {"POST", "/connect/input"}, {"DELETE", "/connect"}} {
 		if code, out := callAs(t, e, token, c[0], "/api/v0/subscriptions/claude"+c[1], ""); code != 404 && code != 405 {
 			t.Errorf("%s /api/v0/subscriptions/claude%s: %d %s", c[0], c[1], code, out)
 		}
 	}
 	for _, rt := range routes {
-		if strings.Contains(rt.path, "/connect") || (rt.method == "DELETE" && rt.path == "/api/v0/subscriptions/{id}") {
+		if strings.Contains(rt.path, "/connect") {
 			t.Errorf("%s %s is still a route", rt.method, rt.path)
 		}
 	}
@@ -312,5 +316,118 @@ func TestTurnTokenReadsPlanUsageOnly(t *testing.T) {
 	}
 	if ks, _ := subs.KeyStatus(credentials.KeyNames[0]); !ks.Set {
 		t.Error("a refused write removed the key")
+	}
+}
+
+// Remove on the Keys tab: DELETE /api/v0/subscriptions/{id} removes the token
+// file a Connect left and agy's home kept beside it, and only them. A key set
+// beside them stays. A harness with no plan, or a name not in the registry,
+// gets 404 and nothing is removed. Nothing left answers 204.
+func TestRemoveStoredToken(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	subs := &credentials.Subscriptions{Dir: filepath.Join(dir, "subscriptions")}
+	if err := os.MkdirAll(filepath.Join(subs.Dir, "agy-home", ".gemini"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"claude.json", "agy.json"} {
+		if err := os.WriteFile(filepath.Join(subs.Dir, f), []byte(`{"token":"FAKE-left-token"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := subs.SetKey("gemini", "FAKE-gemini-key-0123456789"); err != nil {
+		t.Fatal(err)
+	}
+	e := planEnv(t, st, subs, nil)
+	leftAt := func(h string) bool {
+		t.Helper()
+		code, out := callAs(t, e, token, "GET", "/api/v0/subscriptions", "")
+		if code != 200 {
+			t.Fatalf("%d %s", code, out)
+		}
+		var l SubscriptionList
+		if err := json.Unmarshal([]byte(out), &l); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range l.Subscriptions {
+			if s.Harness == h {
+				return s.LeftAt != nil
+			}
+		}
+		return false
+	}
+	if !leftAt("agy") || !leftAt("claude") {
+		t.Fatal("left files not listed")
+	}
+	if code, out := callAs(t, e, token, "DELETE", "/api/v0/subscriptions/agy", ""); code != 204 {
+		t.Fatalf("remove agy: %d %s", code, out)
+	}
+	for _, p := range []string{"agy.json", "agy-home"} {
+		if _, err := os.Lstat(filepath.Join(subs.Dir, p)); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v", p, err)
+		}
+	}
+	if leftAt("agy") || !leftAt("claude") {
+		t.Fatal("after removing agy's: agy still left, or claude's went")
+	}
+	if ks, _ := subs.KeyStatus("gemini"); !ks.Set {
+		t.Fatal("the Gemini key went with agy's token")
+	}
+	if code, out := callAs(t, e, token, "DELETE", "/api/v0/subscriptions/agy", ""); code != 204 {
+		t.Fatalf("remove again: %d %s", code, out)
+	}
+	// opencode offers no plan and has nothing left: not a harness with a plan.
+	for _, id := range []string{"opencode", "nosuch", "..", "claude.json"} {
+		if code, out := callAs(t, e, token, "DELETE", "/api/v0/subscriptions/"+id, ""); code != 404 {
+			t.Errorf("remove %s: %d %s", id, code, out)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(subs.Dir, "claude.json")); err != nil {
+		t.Errorf("claude's token went: %v", err)
+	}
+}
+
+// Nothing removes a stored token on its own: in the whole module, the only
+// call of credentials' RemoveStoredToken is the person's Remove (removeStoredToken).
+func TestStoredTokenRemovedOnlyByThePerson(t *testing.T) {
+	var callers []string
+	fset := gotoken.NewFileSet()
+	err := filepath.WalkDir("..", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && p != ".." && (strings.HasPrefix(d.Name(), "_") || strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, p, nil, 0)
+		if err != nil {
+			return err
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "RemoveStoredToken" {
+					callers = append(callers, filepath.ToSlash(p)+":"+fn.Name.Name)
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(callers, []string{"../api/subscriptions.go:removeStoredToken"}) {
+		t.Fatalf("RemoveStoredToken is called from %v, want only the person's Remove", callers)
 	}
 }

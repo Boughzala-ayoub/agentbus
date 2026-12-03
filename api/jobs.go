@@ -43,7 +43,7 @@ var runnerRoutes = []route{
 	{method: "POST", path: "/api/v0/runner/register", op: "registerRunner",
 		tag:     "Runners",
 		summary: "Register a runner",
-		doc: "Add the built-in runner of agentbus up, with the enrollment token that agentbus up makes at each start, keeps in memory and never writes. Every other machine joins by agentbus login (POST /api/v0/runner/login). " +
+		doc: "Add the built-in runner of agentbus up, with the enrollment token that agentbus up makes at each start, keeps in memory and never writes. Every other machine joins by agentbus join (POST /api/v0/runner/login). " +
 			"The body is the runner's name, labels, capacity, protocol (a runner of another version gets 400) and capabilities: its machine's id (connector or machine; con_ and 16 hex digits, kept in folders.json in its data folder) and its folders, by reference. " +
 			"A capabilities.role is refused (400): agentbus connector was retired in 0.5. Control reads the machine id through either key, machine or connector, and sends a job's spec under both, so a runner of a build before 0.6 still reads it. " +
 			"The reply holds the runner's own token, this once, and control's release, so a runner newer than control refuses to start.",
@@ -52,10 +52,10 @@ var runnerRoutes = []route{
 		self:    true, serve: jobsRoute},
 	{method: "POST", path: "/api/v0/runner/login", op: "startLogin",
 		tag:     "Runners",
-		summary: "Ask to sign a machine in",
-		doc: "agentbus login: a machine asks to become a runner, with no token. The reply holds a code for the machine to show and its runner token, this once. " +
+		summary: "Ask to join a machine",
+		doc: "agentbus join (agentbus login does the same): a machine asks to become a runner, with no token. The reply holds a code for the machine to show and its runner token, this once. " +
 			"The token works for nothing but GET /api/v0/runner/login until the person types the code to approve the machine (POST /api/v0/runners/pending/{id}/approve). " +
-			"A sign-in waits 15 minutes; at most 20 wait at once (429). The body is the same as register's.",
+			"A request to join waits 15 minutes; at most 20 wait at once (429). The body is the same as register's.",
 		body:    jobs.EnrollRequest{Protocol: jobs.ProtocolVersion},
 		replies: []reply{ok(201, jobs.LoginStarted{}, "Waiting for the person."), badRequest, fail(429, "Too many machines wait."), storeFailed},
 		public:  true, self: true, serve: jobsRoute},

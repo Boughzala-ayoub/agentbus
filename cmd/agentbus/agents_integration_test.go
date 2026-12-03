@@ -332,7 +332,7 @@ func TestOpenRouterAgentWithoutKeyRefused(t *testing.T) {
 	}
 	before := svc.store.Last()
 	code, out, raw := postRun(t, svc, tok, map[string]any{"agent": ag["id"], "folder": t.TempDir(), "prompt": "hi"})
-	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "set your OpenRouter key in Settings, or set AB_TEST_OR_KEY where control runs") {
+	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "set your OpenRouter key in Settings (Keys), or set AB_TEST_OR_KEY where control runs") {
 		t.Fatalf("%d %s", code, raw)
 	}
 	// The session and its workspace were created before the turn (the 3-call

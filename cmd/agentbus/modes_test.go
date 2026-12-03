@@ -38,11 +38,11 @@ func TestModeFlags(t *testing.T) {
 			t.Errorf("%v: exit %d, %q; want 2 and %q", c.args, code, b.String(), c.want)
 		}
 	}
-	// A runner never signed in says to run agentbus login, and starts
+	// A runner that never joined says to run agentbus join, and starts
 	// nothing. -enroll-token-file, the old way to join, is refused by name.
 	var b bytes.Buffer
 	if code := run([]string{"runner", "-server", "http://127.0.0.1:1"}, env, &b, &b); code != 1 ||
-		!strings.Contains(b.String(), "run agentbus login") {
+		!strings.Contains(b.String(), "run agentbus join") {
 		t.Errorf("not signed in: exit %d, %q", code, b.String())
 	}
 	b.Reset()
@@ -52,7 +52,7 @@ func TestModeFlags(t *testing.T) {
 		t.Errorf("-enroll-token-file: exit %d, %q", code, b.String())
 	}
 	b.Reset()
-	if code := run([]string{"runner", "-server", "http://127.0.0.1:1"}, env, &b, &b); code != 1 || !strings.Contains(b.String(), "run agentbus login") {
+	if code := run([]string{"runner", "-server", "http://127.0.0.1:1"}, env, &b, &b); code != 1 || !strings.Contains(b.String(), "run agentbus join") {
 		t.Errorf("an enroll_token in the data folder was used: exit %d, %q", code, b.String())
 	}
 	if _, err := os.Stat(filepath.Join(home, "events.db")); err == nil {
@@ -89,7 +89,7 @@ func TestConnectRemoved(t *testing.T) {
 	for _, args := range [][]string{{"connect"}, {"connect", "claude"}, {"connect", "codex", "-x"}} {
 		var out, errb bytes.Buffer
 		if code := run(args, env, &out, &errb); code != 2 || out.Len() != 0 ||
-			errb.String() != "agentbus connect was removed in 0.5: log in to the tool on the machine that runs it (claude auth login, codex login, or run agy), or give the agent a key in Settings.\n" {
+			errb.String() != "agentbus connect was removed in 0.5: log in to the tool on the machine that runs it (claude auth login, codex login, or run agy), or give the agent a key in Settings (Keys).\n" {
 			t.Errorf("%v: exit %d, %q %q", args, code, out.String(), errb.String())
 		}
 	}

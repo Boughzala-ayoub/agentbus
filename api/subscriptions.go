@@ -1,11 +1,13 @@
 package api
 
-// The person's keys, and the plans of the tools' own logins. Since 0.6.11 a
-// plan turn uses its tool's own login on the machine that runs it, and
-// control holds no personal login: Connect and its routes are removed. A
-// token file a Connect kept before is never read, and AgentBus never removes
-// it (keep data): it is listed, by harness and date only, for the person to
-// remove. Plan
+// The person's keys, and the plans of the tools' own logins: what the
+// cockpit's Keys tab shows. Since 0.6.11 a plan turn uses its tool's own
+// login on the machine that runs it, and control holds no personal login:
+// Connect and its routes are removed. A token file a Connect kept before is
+// never read, and AgentBus never removes it on its own (keep data): it is
+// listed, by harness and date only, until the person removes it
+// (DELETE /api/v0/subscriptions/{id}). Each machine's login of each tool is
+// in its runner's report (GET /api/v0/runners). Plan
 // usage is read from the replies of turns on the tools' own logins, keyed by
 // account, else by runner. The main token only: a turn token never sees or
 // changes these. No reply ever holds a token or a key. The one exception is
@@ -17,6 +19,7 @@ import (
 	"github.com/staysup/agentbus/run"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -49,7 +52,7 @@ type KeyInput struct {
 type SubscriptionState struct {
 	Harness string `json:"harness" doc:"The harness, such as claude."`
 	// LeftAt: a token file a Connect kept is still on control.
-	LeftAt     *time.Time    `json:"left_at,omitempty" doc:"A token file a Connect kept on control before 0.6.11 is still there, in the subscriptions folder of control's data folder, last written at this time. It is never read, and AgentBus never removes it: the person may. Absent when there is none."`
+	LeftAt     *time.Time    `json:"left_at,omitempty" doc:"A token file a Connect kept on control before 0.6.11 is still there, in the subscriptions folder of control's data folder, last written at this time. It is never read, and AgentBus never removes it on its own: remove it with DELETE /api/v0/subscriptions/{id}. Absent when there is none."`
 	Usage      []PlanReading `json:"usage,omitempty" doc:"How much of the plan is used, per window, as the vendor said on the latest model reply of a turn on the tool's own login: one reading per account and window (an account on two machines is one reading), or per runner and window for a tool whose status names no account. Shortest window first. Absent until such a reply: claude and codex say it on each reply; agy says it on startup; other harnesses do not."`
 	UsageKnown *bool         `json:"usage_known,omitempty" doc:"Whether plan usage is known: true when at least one window has been read on a turn on the tool's own login, false when none has (unknown, not unused)."`
 }
@@ -98,10 +101,19 @@ var subscriptionRoutes = []route{
 	{method: "GET", path: "/api/v0/subscriptions", op: "listSubscriptions", action: run.ActAdmin,
 		tag:     "Settings",
 		summary: "List keys and plans",
-		doc: "The keys set in Settings (api_keys), and for each harness whose own login a plan turn uses, how much of its plan is used (usage, with usage_known false when no reading has come yet) and whether a token file a Connect kept before 0.6.11 is left on control (left_at), for the person to remove. " +
-			"Since 0.6.11 a plan turn uses its tool's own login on the machine that runs it; a turn on a machine whose report says the tool is not logged in there ends failed with a sentence that says how to log in. Control holds no personal login, and never reads a token file left from before.",
+		doc: "What the Keys tab shows from control: the keys set there (api_keys), and for each harness whose own login a plan turn uses, how much of its plan is used (usage, with usage_known false when no reading has come yet) and whether a token file a Connect kept before 0.6.11 is left on control (left_at), for the person to remove (DELETE /api/v0/subscriptions/{id}). " +
+			"Since 0.6.11 a plan turn uses its tool's own login on the machine that runs it. Whether each tool is logged in on each machine is in GET /api/v0/runners (login, per CLI, per runner): yes, no or unknown. A plan turn on a machine where its tool is not logged in ends failed with a sentence that says how to log in there. Control holds no personal login, and never reads a token file left from before.",
 		replies: []reply{ok(200, SubscriptionList{}, "The keys and plans."), fail(404, noSubscriptions)},
 		serve:   plain((*API).listSubscriptions)},
+	{method: "DELETE", path: "/api/v0/subscriptions/{id}", op: "removeStoredToken", action: run.ActAdmin,
+		idDoc:   "A harness, such as claude. A harness with no plan, or another shape, gets 404.",
+		tag:     "Settings",
+		summary: "Remove a stored token",
+		doc: "Remove the token file a Connect kept on control for this harness before 0.6.11, and the home it kept beside it (agy's), from the subscriptions folder of control's data folder: Remove on the Keys tab. " +
+			"Nothing reads the file since 0.6.11, and AgentBus never removes it on its own: only this call does, when the person asks. Turns are not affected: a plan turn uses the tool's own login on its machine. " +
+			"left_at in GET /api/v0/subscriptions is then absent. Nothing left is not an error. No body is read.",
+		replies: []reply{{status: 204, doc: "Removed, or nothing was left.", empty: true}, badRequest, fail(404, "Not a harness with a plan, or this service keeps no keys: it is not control."), storeFailed},
+		serve:   (*API).removeStoredToken},
 }
 
 // keyRoutes are PUT and DELETE /api/v0/subscriptions/<name>/key for each key
@@ -115,7 +127,7 @@ func keyRoutes() []route {
 		out = append(out, route{method: "PUT", path: p, op: "set" + op + "Key", action: run.ActAdmin,
 			tag:     "Settings",
 			summary: "Set the " + label,
-			doc: "Keep the person's " + label + " on control, in place of any set before. It is kept beside the subscriptions, in control's data folder, " +
+			doc: "Keep the person's " + label + " on control, in place of any set before, as on the Keys tab. It is kept in the subscriptions folder of control's data folder, " +
 				"readable by its owner only, and is never shown, logged or put in the record. " + use + " The reply holds no key.",
 			body:    KeyInput{},
 			replies: []reply{{status: 204, doc: "Kept.", empty: true}, badRequest, fail(404, noSubscriptions), storeFailed},
@@ -246,13 +258,45 @@ func (a *API) removeKey(w http.ResponseWriter, r *http.Request, name string) {
 func (a *API) planHarnesses() []string {
 	var out []string
 	for _, h := range harness.All() {
-		name := h.Info().Name
-		_, left := a.cfg.Subscriptions.Left(name)
-		if harness.Offers(h.Info(), harness.Subscription) || left {
-			out = append(out, name)
+		if _, left := a.left(h.Info().Name); harness.Offers(h.Info(), harness.Subscription) || left {
+			out = append(out, h.Info().Name)
 		}
 	}
 	return out
+}
+
+// left is what a Connect before 0.6.11 left on control for the harness
+// name: its token file, and the home its registry entry says was kept beside
+// it (harness.Info.Leftover).
+func (a *API) left(name string) (credentials.Left, bool) {
+	h, ok := harness.Get(name)
+	if !ok {
+		return credentials.Left{}, false
+	}
+	return a.cfg.Subscriptions.Left(name, h.Info().Leftover)
+}
+
+// removeStoredToken is the person's Remove of a stored token: the one call
+// that removes what a Connect left. A harness that offers no plan and has
+// nothing left gets 404, as a name not in the registry does.
+func (a *API) removeStoredToken(w http.ResponseWriter, r *http.Request, id string) {
+	if !noBody(w, r) {
+		return
+	}
+	if a.cfg.Subscriptions == nil {
+		writeError(w, http.StatusNotFound, noSubscriptions)
+		return
+	}
+	h, ok := harness.Get(id)
+	if !ok || !slices.Contains(a.planHarnesses(), id) {
+		writeError(w, http.StatusNotFound, "no such harness with a plan")
+		return
+	}
+	if err := a.cfg.Subscriptions.RemoveStoredToken(id, h.Info().Leftover); err != nil {
+		writeError(w, http.StatusInternalServerError, "the stored token could not be removed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) listSubscriptions(w http.ResponseWriter, r *http.Request) {
@@ -265,7 +309,7 @@ func (a *API) listSubscriptions(w http.ResponseWriter, r *http.Request) {
 	plans := a.planUsage()
 	for _, h := range a.planHarnesses() {
 		s := SubscriptionState{Harness: h}
-		if l, ok := m.Left(h); ok {
+		if l, ok := a.left(h); ok {
 			s.LeftAt = &l.At
 		}
 		s.Usage = usageOf(plans, h)

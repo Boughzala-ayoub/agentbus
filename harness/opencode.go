@@ -44,7 +44,7 @@ func (opencode) Info() Info {
 		// And each provider (Providers), through the same kind of provider
 		// of the run's own, at the service's path for it.
 		Access: append([]Access{
-			{Kind: Subscription, Label: "OpenCode's own sign-in", Disabled: true, Models: []string{}},
+			{Kind: Subscription, Label: "OpenCode's own login", Disabled: true, Models: []string{}},
 			{Kind: OpenRouter, Label: "OpenRouter key", Models: OpenRouterModels, AnyModel: true},
 		}, providerAccess()...),
 		// Own replay reads Chat Completions (replay.NewChatCompletions): a

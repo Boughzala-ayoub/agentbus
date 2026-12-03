@@ -215,7 +215,7 @@ type state struct {
 // runner of agentbus up has one), and control does not accept the identity
 // agentbus login saved (refused, removed, or another control), or there is
 // none.
-var ErrNotSignedIn = errors.New("this machine is not signed in to this control, or control no longer accepts it: run agentbus login with control's address")
+var ErrNotSignedIn = errors.New("this machine has not joined this control, or control no longer accepts it: run agentbus join with control's address")
 
 // Enroll adds the runner to the control plane: with the identity saved in
 // StateFile (by an earlier enroll, or by agentbus login) when control still

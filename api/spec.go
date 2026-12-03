@@ -723,9 +723,9 @@ const runnerIntro = "How a runner, the one program of each machine, talks to con
 	"A turn or review job names its turn id when it is made, and the runner starts the turn with that id, whichever attempt runs it. The client API never shows jobs or attempts. " +
 	"This protocol is our own code's, between our own binaries. It is not a public promise and may change in any release. " +
 	"The client API, for people, programs and agents, is at `/api/v0/openapi.json`.\n\n" +
-	"**Auth.** All of it is under `/api/v0/runner/` and takes a runner's own token, never the main token. A machine joins only by `agentbus login`: it asks, the person approves, and the runner token comes back once. " +
+	"**Auth.** All of it is under `/api/v0/runner/` and takes a runner's own token, never the main token. A machine joins only by `agentbus join` (`agentbus login` does the same): it asks, the person approves, and the runner token comes back once. " +
 	"`register` is for the built-in runner of `agentbus up` alone, with an enrollment token that `up` makes at each start, keeps in memory and never writes. " +
-	"A removed runner's token works no more; `agentbus login` on that machine starts a new sign-in. The cockpit never calls these routes. " +
+	"A removed runner's token works no more; `agentbus join` on that machine asks to join again. The cockpit never calls these routes. " +
 	"A runner pulls work and is never called, so it works behind NAT.\n\n" +
 	"**Versions.** The protocol version is 6. Register, login and every take carry `protocol`, and a runner of another version is refused with 400, so a runner already running when control is upgraded stops at its next take. " +
 	"A runner also refuses a control older than itself. A route added without a version change is additive: an older runner never calls it (the decision read, 0.6.1). " +

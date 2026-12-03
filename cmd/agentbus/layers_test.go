@@ -162,6 +162,11 @@ var controlAllowed = []string{
 	"credentials/keys.go Subscriptions.RemoveKey os.Remove",
 	"credentials/keys.go Subscriptions.readKey os.ReadFile",
 	"credentials/subscriptions.go Subscriptions.Left os.Lstat",
+	// The person's Remove of a token file Connect left in control's
+	// subscriptions folder, and agy's home beside it.
+	"credentials/subscriptions.go Subscriptions.RemoveStoredToken os.Lstat",
+	"credentials/subscriptions.go Subscriptions.RemoveStoredToken os.Remove",
+	"credentials/subscriptions.go Subscriptions.RemoveStoredToken os.RemoveAll",
 	// The upgrade to settings.db: it copies the data folder into itself
 	// and reads its settings files once.
 	"settings/upgrade.go DB.importFiles os.ReadFile",

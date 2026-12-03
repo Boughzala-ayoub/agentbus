@@ -40,7 +40,7 @@ func (codex) Info() Info {
 		// use is the account's (gpt-5.5 was refused on one, 2026-11-12). A
 		// new agent names none, so codex picks its own, and a typed name is
 		// tried as it is: a refusal shows the vendor's own words.
-		Access: standardAccess("ChatGPT sign-in", []string{}, "OpenAI API key"),
+		Access: standardAccess("Codex's own login", []string{}, "OpenAI API key"),
 		Replay: FormatOpenAI,
 		// codex on OpenRouter sends its input items without the content
 		// kinds codex puts on them for chatgpt.com, which is how the codex
