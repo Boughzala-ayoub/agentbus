@@ -1,10 +1,15 @@
 package jobs
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/staysup/agentbus/credentials"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/redact"
 )
@@ -66,5 +71,118 @@ func TestRefusedLoginRemembersNothing(t *testing.T) {
 	}
 	if after := redact.Known.Bytes(); after != before {
 		t.Fatalf("refused sign-ins added %d bytes", after-before)
+	}
+}
+
+// runningAttempt is a server, and a runner's attempt it has started.
+func runningAttempt(t *testing.T) (*Server, queue.Runner, queue.Attempt) {
+	t.Helper()
+	q, err := queue.Open(filepath.Join(t.TempDir(), "jobs.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { q.Close() })
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rn, err := q.RegisterRunner(queue.DefaultTeam, "r", nil, 1, queue.HashToken("abr_"+queue.NewID("")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, queue.Links{}); err != nil {
+		t.Fatal(err)
+	}
+	_, a, ok, _, err := q.Take(rn.ID, 30*time.Second, queue.LaneInteractive)
+	if err != nil || !ok {
+		t.Fatalf("take: %v %v", ok, err)
+	}
+	if _, _, err := q.Start(rn.ID, a.ID, a.Number, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	return s, rn, a
+}
+
+// crowd remembers newer values past the set's bound, so whatever was only
+// remembered, not pinned, is forgotten.
+func crowd() {
+	for i := range 2 * redact.MaxKnownBytes / redact.MaxKnownLen {
+		redact.Known.Remember(filler(i))
+	}
+}
+
+// Codex round 6, P2 #1: a turn token or stand-in control accepts is known from
+// then on and never forgotten, though this process did not mint it (a turn
+// that ran across a control restart). Both are made here as control signs
+// them, without mint or standIn, which would make them known already.
+func TestAcceptedTurnTokenIsPinned(t *testing.T) {
+	s, rn, a := runningAttempt(t)
+	msg := rn.ID + "." + a.ID + "." + strconv.Itoa(a.Number)
+	tok := TokenPrefix + msg + "." + s.sign(msg)
+	nonce := make([]byte, s.sealer.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatal(err)
+	}
+	stand := StandInPrefix + hex.EncodeToString(s.sealer.Seal(nonce, nonce, []byte(msg), []byte(StandInPrefix)))
+	for _, v := range []string{tok, stand} {
+		if redact.Known.Hide(v) == redact.Marker {
+			t.Fatal("known before any use: the test would prove nothing")
+		}
+	}
+	if _, ok := s.TurnGrant(tok); !ok {
+		t.Fatal("the turn token was refused")
+	}
+	if _, ok := s.standInJob(stand); !ok {
+		t.Fatal("the stand-in was refused")
+	}
+	crowd()
+	if got := redact.Known.Hide(tok); got != redact.Marker {
+		t.Errorf("the accepted turn token is not known, or was forgotten: %q", got)
+	}
+	if got := redact.Known.Hide(stand); got != redact.Marker {
+		t.Errorf("the accepted stand-in is not known, or was forgotten: %q", got)
+	}
+}
+
+// Codex round 6, P2 #2: the tokens control mints for a turn and for a
+// listing of models are kept until the process stops, however many newer
+// values come after them.
+func TestMintedTokensArePinned(t *testing.T) {
+	s, rn, a := runningAttempt(t)
+	tok := s.mint(rn.ID, a.ID, a.Number)
+	stand := s.standIn(rn.ID, a.ID, a.Number)
+	ls := &Server{cfg: Config{Relay: map[string]Upstream{"chatgpt": {Access: credentials.AccessSubscription, Harness: "codex"}}}}
+	_, listing, end, ok := ls.ModelsToken("codex")
+	if !ok {
+		t.Fatal("no listing")
+	}
+	defer end()
+	crowd()
+	for what, v := range map[string]string{"a turn token": tok, "a stand-in": stand, "a listing token": listing} {
+		if got := redact.Known.Hide(v); got != redact.Marker {
+			t.Errorf("%s was forgotten: %q", what, got)
+		}
+	}
+}
+
+// Codex round 7, P2 #2: a pending sign-in's token control accepts is a known
+// value, though this process did not start the sign-in (a control restart).
+// It is remembered, not pinned: anyone can start a sign-in (SECURITY.md).
+func TestAcceptedSigninTokenIsKnown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	srv, _, q := loginEnv(t, path, newClock())
+	l := startLogin(t, srv)
+	srv.Close()
+	q.Close()
+	crowd() // a pending sign-in's token is only remembered, so this forgets it, as a restart would
+	if redact.Known.Hide(l.Token) == redact.Marker {
+		t.Fatal("known before any use: the test would prove nothing")
+	}
+	again, _, _ := loginEnv(t, path, newClock())
+	if st := loginState(t, again, l.Token); st != queue.LoginPending {
+		t.Fatalf("state %q, want pending", st)
+	}
+	if got := redact.Known.Hide(l.Token); got != redact.Marker {
+		t.Fatalf("the accepted sign-in token is not known: %q", got)
 	}
 }

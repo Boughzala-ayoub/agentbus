@@ -39,7 +39,6 @@ import (
 	"strings"
 
 	"github.com/staysup/agentbus/queue"
-	"github.com/staysup/agentbus/redact"
 	"github.com/staysup/agentbus/run"
 	"github.com/staysup/agentbus/settings"
 )
@@ -57,7 +56,7 @@ func (s *Server) sign(msg string) string {
 func (s *Server) mint(runnerID, attemptID string, number int) string {
 	msg := runnerID + "." + attemptID + "." + strconv.Itoa(number)
 	tok := TokenPrefix + msg + "." + s.sign(msg)
-	redact.Known.Remember(tok)
+	knownToken(tok)
 	return tok
 }
 
@@ -72,7 +71,11 @@ func (s *Server) turnJob(tok string) (queue.Job, run.Grant, bool) {
 	if i < 0 || !hmac.Equal([]byte(rest[i+1:]), []byte(s.sign(rest[:i]))) {
 		return queue.Job{}, run.Grant{}, false
 	}
-	return s.attemptJob(rest[:i])
+	j, g, ok := s.attemptJob(rest[:i])
+	if ok {
+		knownToken(tok)
+	}
+	return j, g, ok
 }
 
 // attemptJob is the job of the attempt msg names (runner.attempt.number)
@@ -150,7 +153,7 @@ func (s *Server) standIn(runnerID, attemptID string, number int) string {
 	}
 	msg := runnerID + "." + attemptID + "." + strconv.Itoa(number)
 	tok := StandInPrefix + hex.EncodeToString(s.sealer.Seal(nonce, nonce, []byte(msg), []byte(StandInPrefix)))
-	redact.Known.Remember(tok)
+	knownToken(tok)
 	return tok
 }
 
@@ -172,6 +175,9 @@ func (s *Server) standInJob(tok string) (queue.Job, bool) {
 		return queue.Job{}, false
 	}
 	j, _, ok := s.attemptJob(string(msg))
+	if ok {
+		knownToken(tok)
+	}
 	return j, ok
 }
 

@@ -23,7 +23,6 @@ import (
 
 	"github.com/staysup/agentbus/credentials"
 	"github.com/staysup/agentbus/gateway"
-	"github.com/staysup/agentbus/redact"
 )
 
 // ModelsSession is the session of control's listings of models in the
@@ -70,7 +69,7 @@ func (s *Server) ModelsToken(harness string) (base, token string, end func(), ok
 		return "", "", nil, false
 	}
 	token = ListingPrefix + hex.EncodeToString(b[:])
-	redact.Known.Remember(token)
+	knownToken(token)
 	s.listings.mu.Lock()
 	if s.listings.m == nil {
 		s.listings.m = map[string]string{}

@@ -75,16 +75,18 @@ each one wherever it appears in what that process records:
   call is kept.
 - **In a turn's or a command's environment:** the value of each variable whose name ends in one of
   those words, as above.
-- **Tokens AgentBus makes or accepts:** its main token, enroll token and turns token; each turn's
-  token and stand-in; each listing's token; each sign-in's token; and every runner token, when a
-  runner enrolls or calls with it.
+- **Tokens AgentBus makes or accepts:** its main token, enroll token and turns token; each listing's
+  token; each sign-in's token; and each turn's token and stand-in and every runner token, both when
+  control makes one and when it accepts one, so a token made before a restart is learned at its
+  next use.
 - **Credentials it stores:** every key and sign-in (token and refresh token) the credentials store
   reads or writes.
 
 A value is not remembered when it is under 16 characters or over 8 KiB, has a space, is only
 digits, or is only small letters and `.` `_` `:` `/` `-`. Past 1 MB of values, the oldest are
 forgotten. AgentBus's own tokens, runner tokens and stored credentials are kept until the process
-stops.
+stops. One exception: a sign-in's token is kept that long only once the sign-in is approved. Anyone
+can start a sign-in, so before approval its token can be forgotten like any other value.
 
 A remembered key is found where it is written as it is, or inside a JSON string after JSON's own
 escapes (such as `\u0046` for `F`) are read. It is not found in any other encoding: base64, URL

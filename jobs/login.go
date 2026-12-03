@@ -124,7 +124,7 @@ func (s *Server) loginStart(w http.ResponseWriter, r *http.Request) {
 	}
 	// A known value of control's from now on (redact.Known). Not pinned: a
 	// sign-in needs no token, and one never approved expires. Once it is
-	// approved, its runner's token is pinned (knownRunnerToken).
+	// approved, its runner's token is pinned (knownToken).
 	redact.Known.Remember(rt)
 	if s.Logf != nil {
 		s.Logf("runner.login id=%s name=%q", l.ID, l.Name)
@@ -147,6 +147,9 @@ func (s *Server) loginState(w http.ResponseWriter, r *http.Request) {
 		s.internal(w)
 		return
 	}
+	// A sign-in control accepts is a known value again after a restart:
+	// remembered, not pinned, as when it started (startLogin).
+	redact.Known.Remember(tok)
 	out := LoginState{State: l.State}
 	if l.State == queue.LoginApproved {
 		rn, err := s.runnerByToken(tok)

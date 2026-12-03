@@ -428,21 +428,23 @@ func (s *Server) runner(h func(http.ResponseWriter, *http.Request, queue.Runner)
 }
 
 // runnerByToken is the runner whose token tok is. A token that names one is
-// a known value of control's from then on (knownRunnerToken): after a
+// a known value of control's from then on (knownToken): after a
 // restart, control learns each runner's token again at its next call.
 func (s *Server) runnerByToken(tok string) (queue.Runner, error) {
 	rn, err := s.cfg.Queue.RunnerByToken(queue.HashToken(tok))
 	if err == nil {
-		knownRunnerToken(tok)
+		knownToken(tok)
 	}
 	return rn, err
 }
 
-// knownRunnerToken is the one way a runner's token becomes a known value of
-// control's, never forgotten (redact.Known): when control enrolls a runner,
-// and whenever it finds a runner by its token (an approved sign-in, every
-// runner call). Control keeps only its hash.
-func knownRunnerToken(tok string) { redact.Known.Pin(tok) }
+// knownToken is the one way a token of control's own becomes a known value,
+// never forgotten (redact.Known): when control mints it -- a runner's token,
+// a turn's token and stand-in, a listing's token -- and whenever it accepts
+// one, so after a restart control learns a token again at its next use.
+// Control keeps only a runner token's hash, and turn tokens and stand-ins it
+// checks by signature.
+func knownToken(tok string) { redact.Known.Pin(tok) }
 
 func (s *Server) internal(w http.ResponseWriter) {
 	fail(w, http.StatusInternalServerError, "the queue could not be read or written")
@@ -773,7 +775,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		s.internal(w)
 		return
 	}
-	knownRunnerToken(rt)
+	knownToken(rt)
 	s.enrolled(rn)
 	writeJSON(w, http.StatusCreated, Enrolled{Runner: rn, Token: rt, Heartbeat: s.cfg.Heartbeat.Milliseconds(),
 		Lease: s.cfg.Lease.Milliseconds(), ProbeMS: s.cfg.ProbeEvery.Milliseconds(), ControlVersion: s.cfg.Version})
