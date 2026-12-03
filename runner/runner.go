@@ -1598,6 +1598,9 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 	// agent's own credential is the stand-in control minted with the
 	// token; a control that sent none is one from before stand-ins, and its
 	// relay would want the turn token, which the agent never gets.
+	// A turn on its tool's own login runs in this machine's real home, with
+	// its login files open to it (run.Request.OwnLogin).
+	req.OwnLogin = at.a.OwnLogin
 	if r.cfg.NoSecrets {
 		req.StandIn, req.Signin = at.standIn, at.signin
 		if at.standIn == "" && at.signin == "" && !at.a.OwnLogin {

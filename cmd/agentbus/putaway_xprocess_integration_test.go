@@ -27,7 +27,7 @@ func TestXProcSettledCopyIsPutAway(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(x.serverHome, "permissions.toml"), []byte("[workspaces]\nput_away_after_minutes = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	connectFake(t, x.serverHome, "claude")
+	loginFake(t)
 	env := append(os.Environ(), "AGENTBUS_HOME="+x.serverHome)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0", "-replay=false"}, env, reListening)
 	x.base, x.tok = "http://"+addr, readToken(t, x.serverHome)

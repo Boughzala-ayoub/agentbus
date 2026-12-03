@@ -19,13 +19,13 @@ know when a fix is out.
 ## In scope
 
 - **The gateway.** It sits between the agents and the model vendors and carries the user's sign-in.
-- **Sign-ins and keys.** How AgentBus stores subscription sign-ins and API keys, and keeps them
-  out of events, logs and files.
+- **Keys.** How AgentBus stores API keys, and keeps keys and the agents' own logins out of events,
+  logs and files.
 - **The walls.** Copy protects your code. Sandbox runs in Copy's srt wall with your permission
   rules on. Copy and Direct apply no rules, so subagents run there. A Codex Sandbox turn whose
   rules forbid edits is refused at its start.
   - **Copy.** The whole agent runs inside one srt wall. It may not write your project folders or
-    AgentBus's data folder, nor read anything in the data folder (its token, sign-ins and record),
+    AgentBus's data folder, nor read anything in the data folder (its token, keys and record),
     and the agent's own writes reach your folder only through review and
     Apply. A way for those writes to reach your folder without Apply, to write those folders, or to
     read the data folder, is in scope. A read or write made through Docker is not: see below.
@@ -75,16 +75,15 @@ each one wherever it appears in what that process records:
   call is kept.
 - **In a turn's or a command's environment:** the value of each variable whose name ends in one of
   those words, as above.
-- **Tokens AgentBus makes or accepts:** its main token, enroll token and turns token; each listing's
-  token; each sign-in's token; and each turn's token and stand-in and every runner token, both when
+- **Tokens AgentBus makes or accepts:** its main token, enroll token and turns token; each
+  sign-in's token; and each turn's token and stand-in and every runner token, both when
   control makes one and when it accepts one, so a token made before a restart is learned at its
   next use.
-- **Credentials it stores:** every key and sign-in (token and refresh token) the credentials store
-  reads or writes.
+- **Keys it stores:** every key the credentials store reads or writes.
 
 A value is not remembered when it is under 16 characters or over 8 KiB, has a space, is only
 digits, or is only small letters and `.` `_` `:` `/` `-`. Past 1 MB of values, the oldest are
-forgotten. AgentBus's own tokens, runner tokens and stored credentials are kept until the process
+forgotten. AgentBus's own tokens, runner tokens and stored keys are kept until the process
 stops. One exception: a sign-in's token is kept that long only once the sign-in is approved. Anyone
 can start a sign-in, so before approval its token can be forgotten like any other value.
 
@@ -120,10 +119,9 @@ vulnerability. Sandbox's wall is the same as Copy's throughout.
 ### What a turn can read and reach
 
 - **Copy does not hide your secrets.** Reads across your disk stay open, so `~/.aws`, `~/.ssh` and
-  git credentials work as in your terminal, and a `.env` in a folder you read is visible. Only the
-  agents' own login files and AgentBus's data folder are hidden, so Connect's sign-in is used and
-  nothing in the wall reads AgentBus's own token. Docker runs outside the wall, so a container can
-  read it, as it can write your folder. Sandbox reads what Copy reads.
+  git credentials work as in your terminal, and a `.env` in a folder you read is visible. Only
+  AgentBus's data folder is hidden. Docker runs outside the wall, so a container can read it, as
+  it can write your folder. Sandbox reads what Copy reads.
 - **Copy reaches services on your machine.** Loopback is open, so a program already running
   outside the wall (Docker, an OpenCode or other agent service) does what a turn asks of it. An
   OpenCode turn runs its own server inside the wall and never attaches to one already running.

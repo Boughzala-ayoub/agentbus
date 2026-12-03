@@ -90,6 +90,31 @@ All notable changes to AgentBus. Full notes for each release are on the
   bwrap, socat and ripgrep.
 
 ### Changed
+- **Plan turns now use each tool's own login.** A turn on a plan (access `subscription`) uses the
+  login of Claude Code, Codex or Antigravity on the machine that runs it, as the tool does in a
+  terminal. Log in there the tool's way (`claude auth login`, `codex login`, or run `agy`), on each
+  machine that runs plan turns, or give the agent a key. Control holds no personal login: it adds no
+  token to a plan call, renews none, and runs no CLI to list a plan's models (those come from the
+  runners' reports, or the tool's fixed list). An own-login turn runs in the real home of the
+  runner's user on every runner, and its Copy or Sandbox wall leaves that tool's login files
+  readable. AgentBus's data folder stays hidden from every turn. A turn on a key works as before.
+  A plan turn on a machine whose report says the tool is not logged in there ends failed with one
+  sentence that names the machine and the login command, such as "Codex isn't logged in on
+  build-box. Run `codex login` there, or give this agent a key." A report that cannot tell lets
+  the turn start. OpenCode's own login stays unusable: give it a key. A session whose earlier turns
+  ran in a clean home of its own continues in the real home, and gets its earlier turns from
+  AgentBus's record rather than the vendor's resume. On its own login a Claude Code turn ignores
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` set where AgentBus started, so a key meant for
+  another gateway never goes to Anthropic. On its own login a Codex turn uses Codex's built-in
+  OpenAI provider, whatever its `config.toml` selects, so its calls go through AgentBus. Plan usage
+  is read from those turns' replies, per account (or per machine for a tool that names none), and
+  shows each reading's runner. The runner sends the request and reply bodies of those calls to
+  control with the turn's events, every credential it handled hidden, so `GET
+  /api/v0/turns/{id}/calls/{exchange}` on control shows them. **The runner protocol is now 10**:
+  run the same release on control and every runner.
+  **Token files connected before are left for you to remove.** AgentBus never reads or removes
+  them. `GET /api/v0/subscriptions` lists each one as `left_at`, its file's date. They are in the
+  `subscriptions` folder of control's data folder, with agy's home beside agy's.
 - **Turns at once belongs to each machine.** How many delegated turns (turns agents started) a
   machine runs at once is stored once, on its row on control, and set with
   `PUT /api/v0/runners/{id}/turns-at-once` (null returns it to the default). Nobody has to set it:
@@ -294,6 +319,11 @@ All notable changes to AgentBus. Full notes for each release are on the
   the context is still there.
 
 ### Removed
+- **Connect.** Its routes are removed: `POST`, `GET` and `DELETE
+  /api/v0/subscriptions/{id}/connect`, `POST .../connect/input`, and `DELETE
+  /api/v0/subscriptions/{id}`, which removed a stored token. So are the fields `connected`,
+  `renews` and `expired` of `GET /api/v0/subscriptions`. Each CLI's own login is used instead. Old
+  token files are left for you to remove.
 - **The on over one turn, and `delivery` on `POST /api/v0/turns`.** Both answer 410 with a message
   saying what to send instead: register an on over the session first, then start the turn. A
   command's result (`POST /api/v0/commands`) is still delivered by an on over that command, which

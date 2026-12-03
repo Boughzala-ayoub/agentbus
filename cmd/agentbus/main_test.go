@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/staysup/agentbus/credentials"
 )
 
 func startService(t *testing.T, home string, upstreamURL string) *service {
@@ -32,32 +30,44 @@ func startService(t *testing.T, home string, upstreamURL string) *service {
 	return svc
 }
 
-// connectFake keeps a fake subscription token for each of harnesses in a
-// data folder, as the cockpit's Connect would: every turn of agentbus up
-// gets its credential from control since 0.5.1. Without harnesses: claude
-// and codex. The token is fake and lasts an hour; nothing renews it.
-func connectFake(t *testing.T, home string, harnesses ...string) {
+// fakeLoginEnv makes the fake agent (fake_integration_test.go) a tool
+// logged in on its machine: its status commands say yes (claude's auth
+// status, codex's login status), claude sends fakeSubscription from
+// CLAUDE_CODE_OAUTH_TOKEN as it reads a token there, and codex sends it as
+// it would the token of its auth.json. Since 0.6.11 every plan turn runs on
+// its tool's own login, on the machine that runs it.
+var fakeLoginEnv = []string{"AGENTBUS_FAKE_AUTH_EXIT=0", "AGENTBUS_FAKE_LOGIN_EXIT=0",
+	"CLAUDE_CODE_OAUTH_TOKEN=" + fakeSubscription, "AGENTBUS_FAKE_CODEX_LOGIN=" + fakeSubscription}
+
+// fakeLoginVars are fakeLoginEnv and a HOME of the test's own, for the
+// processes a test starts (xproc.agentEnv): with no t.Setenv, so a parallel
+// test can use them.
+func fakeLoginVars(t *testing.T) []string {
 	t.Helper()
-	if len(harnesses) == 0 {
-		harnesses = []string{"claude", "codex"}
-	}
-	subs := &credentials.Subscriptions{Dir: filepath.Join(home, subscriptionsDir)}
-	for _, h := range harnesses {
-		if err := subs.Put(h, fakeSubscription, time.Hour); err != nil {
-			t.Fatal(err)
-		}
+	return append(append([]string(nil), fakeLoginEnv...), "HOME="+t.TempDir())
+}
+
+// loginFake sets fakeLoginEnv in this test's environment, which every
+// runner and agent it starts inherits, and HOME to a new folder: a turn on
+// its tool's own login runs in the runner's real home, which in a test must
+// never be the person's. A parallel test adds fakeLoginEnv to its processes'
+// environments itself.
+func loginFake(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	for _, kv := range fakeLoginEnv {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
 	}
 }
 
-// codexRelayArgs is how codex is pointed at a turn's base URL (BASE) when
-// its credential comes from control: a provider of its own, whose key is
-// the placeholder (harness codex WireRelay).
-const codexRelayArgs = `-c model_provider=agentbus_chatgpt -c model_providers.agentbus_chatgpt.name="OpenAI" ` +
-	`-c model_providers.agentbus_chatgpt.base_url="BASE/backend-api/codex" -c model_providers.agentbus_chatgpt.env_key="AGENTBUS_CODEX_TOKEN" ` +
-	`-c model_providers.agentbus_chatgpt.wire_api="responses" -c model_providers.agentbus_chatgpt.supports_websockets=false`
+// codexOwnArgs is how codex is pointed at a turn's base URL (BASE) on its
+// own login: its built-in provider openai pinned, the gateway in
+// openai_base_url, and its own auth.json (harness codex Wire).
+const codexOwnArgs = `-c model_provider="openai" -c openai_base_url="BASE/backend-api/codex"`
 
-// fakeSubscription is connectFake's token. It has digits and capitals, as a
-// real token does, so AgentBus remembers it (redact.Known) as it would one.
+// fakeSubscription is the fake tool's own login token (fakeLoginEnv). It has
+// digits and capitals, as a real token does.
 const fakeSubscription = "FAKE-subscription-token-0123456789"
 
 func readToken(t *testing.T, home string) string {

@@ -145,7 +145,7 @@ func wallLines(t *testing.T, log string) []wallLine {
 // and no network filter. A Direct turn runs with no wall, as before.
 func TestXProcWallReportAndRefusal(t *testing.T) {
 	serverHome := t.TempDir()
-	connectFake(t, serverHome)
+	loginFake(t)
 	server, err := start(config{mode: modeServer, listen: "127.0.0.1:0", home: serverHome, upstream: mustURL("http://127.0.0.1:1"),
 		chatgpt: mustURL("http://127.0.0.1:1"), logf: t.Logf, heartbeat: 100 * time.Millisecond, turnWait: 10 * time.Second})
 	if err != nil {
@@ -281,7 +281,7 @@ func TestXProcWallClosesSocketsWhereANamespaceCanBeMade(t *testing.T) {
 		t.Skip("the probe tries a user namespace on Linux only")
 	}
 	serverHome := t.TempDir()
-	connectFake(t, serverHome)
+	loginFake(t)
 	server, err := start(config{mode: modeServer, listen: "127.0.0.1:0", home: serverHome, upstream: mustURL("http://127.0.0.1:1"),
 		chatgpt: mustURL("http://127.0.0.1:1"), logf: t.Logf, heartbeat: 100 * time.Millisecond, turnWait: 10 * time.Second})
 	if err != nil {

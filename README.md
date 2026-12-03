@@ -59,9 +59,8 @@ and a Claude and a ChatGPT subscription.
    [The sign-in link](#the-sign-in-link).
 2. **Add your agents.** A new AgentBus has no agents. Press **+ Agent** at the top of the Agents
    column, pick Claude Code, and press **Create agent**. Do the same for Codex.
-3. **Connect your subscriptions.** Open **Settings** (at the foot of the Agents column), then
-   **Subscriptions**. Press **Connect** next to Claude Code and sign in. Do the same for Codex.
-   You do this once.
+3. **Log in to each tool.** If you have not yet, run `claude auth login` and `codex login` on
+   this machine. AgentBus uses each tool's own login. You do this once.
 4. **Ask Claude something.** Press **+ Session**, pick Claude Code, type the path of a project
    folder and press **Start**. Send a first message, such as "what does this project do?".
 5. **Ask Codex about it.** In the same session, switch the agent beside Send to Codex. Send "what
@@ -139,12 +138,11 @@ turn's commands did outside the copy is shown in the turn view; it is not undone
 
 ## Sign-ins and keys
 
-Every turn, in every mode, uses the sign-in you connect in Settings. Your tool's own sign-in
-(`~/.claude`, `~/.codex`) is not touched. The agent gets a stand-in, and the gateway swaps in the
-real token, so recording is never bypassed. A turn whose tool is not connected is refused with
-"connect your claude subscription in Settings". The rest of your setup comes along, since on
-`agentbus up` a turn runs in your real home: `CLAUDE.md`, hooks, plugins, skills, and logins such as
-`gh`, `aws`, `ssh` and `gitconfig`.
+A turn on a subscription uses the tool's own login on the machine that runs it: run
+`claude auth login` or `codex login` there once. The tool's calls still go through AgentBus, so
+every call is recorded. A turn on a machine where the tool is not logged in ends with a sentence
+that says how to log in. The rest of your setup comes along, since the turn runs in your real
+home: `CLAUDE.md`, hooks, plugins, skills, and logins such as `gh`, `aws`, `ssh` and `gitconfig`.
 
 An agent can use an API key instead. Paste it once in Settings, Subscriptions: an OpenRouter key
 for any OpenRouter model, or the vendor's own key (Anthropic for Claude Code, OpenAI for Codex,
@@ -152,7 +150,7 @@ Gemini for Antigravity). AgentBus adds it only to that vendor's model calls. It 
 or gives it to an agent. **Replace** and **Remove** change it. An agent's **access** says which it
 uses:
 
-- `subscription`: the subscription connected in Settings. The model is optional.
+- `subscription`: the tool's own login on the machine that runs the turn. The model is optional.
 - `openrouter`: an OpenRouter key. The model is required, in OpenRouter's naming.
 - `api`: the vendor's own API key set in Settings. The model is optional.
 
@@ -178,7 +176,7 @@ link works once, for 10 minutes. For a new one, run `agentbus open` in another t
 new link for the running `up`, with no restart (`-print` only prints it). It finds `up` by the
 address `up` recorded in the data folder, and sends the token to this machine only.
 
-Or paste the token on the connect screen. It is the file `token` in the data folder that `up`
+Or paste the token on the cockpit's sign-in screen. It is the file `token` in the data folder that `up`
 prints when it starts (`$AGENTBUS_HOME`, by default `~/.local/share/agentbus`). Copy it without
 showing it: `pbcopy < ~/.local/share/agentbus/token` on a Mac, or
 `xclip -sel c < ~/.local/share/agentbus/token` on Linux. Anyone with the token controls your
@@ -196,7 +194,7 @@ the oldest turns become a short summary. The record keeps every byte.
 
 Open **Settings** in the cockpit. A change applies from the next turn.
 
-- **Subscriptions:** connect a sign-in, or paste an API key.
+- **Subscriptions:** paste an API key, and see how much of each plan is used.
 - **Sandbox:** Allow, Ask and Forbid rules for commands and tools, in Sandbox sessions only, and
   whether an agent may apply its own changes. By default everything runs except starting subagents.
   A call on Ask waits up to 60 seconds for your answer.

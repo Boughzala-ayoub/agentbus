@@ -24,7 +24,12 @@ func (codex) Info() Info {
 		// Answers with network access denied (codex-cli 0.164.0,
 		// 2026-11-05, run under a sandbox profile that denies the network).
 		StatusArgs: []string{"login", "status"},
-		OwnSandbox: true,
+		// codex-cli 0.164.0 (codex login --help, 2026-12-03). It keeps the
+		// login in $CODEX_HOME/auth.json by default, never the Keychain
+		// unless the person set cli_auth_credentials_store (slice 3,
+		// 2026-12-02), and renews it itself while in use.
+		LoginCommand: "codex login",
+		OwnSandbox:   true,
 		// codex-cli 0.164.0 reads no OPENAI_BASE_URL: with only it set at a
 		// local listener, codex called api.openai.com, and with -c
 		// openai_base_url too every call went to the -c one (2026-12-01).
@@ -53,23 +58,6 @@ func (codex) Info() Info {
 		// listed models are read; nothing else of the file or the folder.
 		ModelsCache: "models_cache.json", ReadModelsCache: codexModels,
 		ToolServer: true,
-		// codex login --device-auth prints a link and a one-time code
-		// (XXXX-XXXXX), needs no terminal and reads no input, and keeps the
-		// ChatGPT sign-in in $CODEX_HOME/auth.json: tokens.access_token (a
-		// JWT that expires), tokens.refresh_token and tokens.account_id
-		// (codex-cli 0.164.0, 2026-11-10, run with an empty CODEX_HOME; the
-		// file's shape from codex-rs/login/src/auth/storage.rs and
-		// token_data.rs). The file store is named: never the Keychain.
-		// Renewal and the account header are codex's own
-		// (codex-rs/login/src/auth/manager.rs, oauth/client.rs and
-		// model-provider/src/bearer_auth_provider.rs, same version). The
-		// client id is the public id of codex's own CLI, not a secret.
-		Login: &Login{Args: []string{"login", "--device-auth", "-c", `cli_auth_credentials_store="file"`},
-			Code: `^[A-Z0-9]{4,8}-[A-Z0-9]{4,8}$`,
-			Home: "CODEX_HOME", File: "auth.json",
-			TokenKey: "tokens.access_token", RefreshKey: "tokens.refresh_token", AccountKey: "tokens.account_id",
-			RenewURL: "https://auth.openai.com/oauth/token", ClientID: "app_EMoamEEZ73f0CkXaXp7hrann",
-			AccountHeader: "ChatGPT-Account-ID"},
 		// OpenAI's API takes a key as "Authorization: Bearer"
 		// (platform.openai.com/docs/api-reference/authentication, read
 		// 2026-11-13).
@@ -104,8 +92,14 @@ func (codex) Info() Info {
 // refuses to resume one ("model provider agentbus ... is no longer
 // configured"). Keeping the person's sessions usable is worth more than the
 // line. Revisit if codex gains a per-run switch.
+//
+// On its own login codex runs in the real home, where the person's
+// config.toml may select another model_provider, whose endpoint
+// openai_base_url does not move. The turn pins codex's built-in provider
+// openai (a reserved id, codex config reference, read 2026-11-08), so every
+// call goes through the gateway (review of 0.6.11 slice 5, 2026-12-03).
 func (codex) Wire(baseURL string) (env, args []string) {
-	return nil, []string{"-c", `openai_base_url="` + baseURL + `/backend-api/codex"`}
+	return nil, []string{"-c", `model_provider="openai"`, "-c", `openai_base_url="` + baseURL + `/backend-api/codex"`}
 }
 
 // openRouterProvider is the id codex files the turn's provider under. The ids
@@ -126,51 +120,6 @@ func (codex) WireOpenRouter(w OpenRouterWire) (env, args []string) {
 		"-c", p + `wire_api="responses"`,
 		"-c", p + "supports_websockets=false",
 	}
-}
-
-// relayProvider is the id codex files a relayed turn's provider under.
-const relayProvider = "agentbus_chatgpt"
-
-// WireRelay: a provider of its own for this run, at the service's
-// /backend-api/codex, reading the placeholder from AGENTBUS_CODEX_TOKEN as an
-// API key: codex sends it as the bearer, and control's relay swaps in the
-// ChatGPT sign-in and its account. Named "OpenAI", as codex's own provider
-// is: codex then sends the request it sends chatgpt.com, with the content
-// kinds own replay reads, which it leaves out for a provider of another name
-// (codex-cli 0.164.0, 2026-11-10, measured against a local listener: the
-// same body keys and item keys as the ChatGPT capture in
-// adapter/openai/testdata, but access_programs, and no ChatGPT-Account-ID
-// header, which the relay adds). supports_websockets=false: codex posts at
-// once. A runner's sessions are its own, so codex filing them under this
-// provider hides nothing from the person.
-func (codex) WireRelay(baseURL, placeholder string) (env, args []string) {
-	p := "model_providers." + relayProvider + "."
-	return []string{codexRelayEnv + "=" + placeholder}, []string{
-		"-c", "model_provider=" + relayProvider,
-		"-c", p + `name="OpenAI"`,
-		"-c", p + `base_url="` + baseURL + `/backend-api/codex"`,
-		"-c", p + `env_key="` + codexRelayEnv + `"`,
-		"-c", p + `wire_api="responses"`,
-		"-c", p + "supports_websockets=false",
-	}
-}
-
-// WireModels: as WireRelay, with the provider's model_catalog_url at the
-// relay's list of models, and app-server. Without model_catalog_url codex
-// on a provider of its own with a key (env_key) lists only the models built
-// into it and asks nobody (codex-rs models-manager/src/manager.rs,
-// api_key_discovery_disabled, at rust-v0.164.0); with it, model/list asks
-// GET <model_catalog_url>?client_version=<its version> with the bearer and
-// lists what that answers, without the built-in ones (measured, codex-cli
-// 0.164.0, 2026-11-14, against a local listener). The sign-in store is
-// the file: codex then looks for no sign-in in the system's keychain, and
-// the clean home holds none.
-func (c codex) WireModels(base, placeholder string) (env, args []string) {
-	env, args = c.WireRelay(base, placeholder)
-	return env, append(args,
-		"-c", "model_providers."+relayProvider+`.model_catalog_url="`+base+`/backend-api/codex/models"`,
-		"-c", `cli_auth_credentials_store="file"`,
-		"app-server")
 }
 
 // codexModels are the slugs of the models codex's models_cache.json lists
@@ -203,7 +152,8 @@ const codexAPIEnv = "AGENTBUS_OPENAI_TOKEN"
 // WireAPI: a provider of its own for this run, at the service's path for
 // OpenAI's API, reading the placeholder from codexAPIEnv as its key, which
 // codex sends as the bearer; control's relay swaps the key set in Settings
-// in. Named "OpenAI" and on the Responses API, as WireRelay's provider is.
+// in. Named "OpenAI", as codex's own provider is: codex then sends the
+// request it sends chatgpt.com (codex-cli 0.164.0, 2026-11-10).
 func (codex) WireAPI(w APIWire) (env, args []string) {
 	p := "model_providers." + apiProvider + "."
 	return []string{codexAPIEnv + "=" + w.Placeholder}, []string{
@@ -267,9 +217,6 @@ func (codex) OwnServers(env []string) []string {
 	slices.Sort(names)
 	return names
 }
-
-// codexRelayEnv holds a relayed turn's placeholder.
-const codexRelayEnv = "AGENTBUS_CODEX_TOKEN"
 
 // Edit: codex's sandbox takes its folder as it is, so any name works; what it
 // cannot do is keep a protected file inside it read-only. A folder holding a

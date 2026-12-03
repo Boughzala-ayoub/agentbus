@@ -12,7 +12,7 @@ One person, `agentbus up` on one machine: any model, and its work checked.
 - **Direct, Copy or Sandbox, per session.** Copy works in its own copy of your folder: the agent's commands write only
   there, so several sessions can work on the same code; then review, apply or discard. Sandbox is Copy with your
   permission rules on; it will also protect your machine (hidden secrets, a network allow-list) in later steps.
-- **One sign-in path.** Connect each agent once in Settings; your own setup (plugins, config) comes along.
+- **One sign-in path.** Each tool's own login, on the machine that runs it; your own setup (plugins, config) comes along.
 - **Clear when something goes wrong.** Every error on the first-run path says what to do.
 
 ## Next: events in, actions out (0.7)

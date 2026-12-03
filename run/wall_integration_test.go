@@ -495,3 +495,90 @@ func init() {
 		wall.Start(os.Args[2:])
 	}
 }
+
+// A walled turn on its tool's own login reads the tool's login file in the
+// real home, and still reads nothing of AgentBus's data folder; a turn on a
+// key, in the same wall, reads neither (0.6.11, design 5.3). With the real srt,
+// as TestCopyWallRealSrt; set AGENTBUS_WALL_REQUIRED=1 to fail where it cannot
+// run.
+func TestOwnLoginWallRealSrt(t *testing.T) {
+	if !walltest.Beside(t) {
+		return
+	}
+	if p := wall.Probe(context.Background(), exec.LookPath, os.Environ()); p.Problem != "" {
+		if os.Getenv("AGENTBUS_WALL_REQUIRED") != "" {
+			t.Fatalf("srt cannot build a wall here: %s", p.Problem)
+		}
+		t.Skipf("srt cannot build a wall here: %s", p.Problem)
+	}
+	home := realDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	login := filepath.Join(home, ".claude", ".credentials.json")
+	if err := os.MkdirAll(filepath.Dir(login), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(login, []byte("own-login"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, copies := realDir(t), realDir(t)
+	if err := os.WriteFile(filepath.Join(data, "token"), []byte("data-folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), settings.PolicyFile)
+	writePerm(t, path, "")
+	st, err := store.Open(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `cat "$HOME/.claude/.credentials.json" > read-login 2>/dev/null; cat "` + data + `/token" > read-data 2>/dev/null; echo done > done`
+	e, err := New(Config{Store: st, BaseURL: "http://127.0.0.1:1", Settings: settings.NewFiles(filepath.Dir(path)),
+		Wire: func(string, string, Access) (Launch, error) {
+			return Launch{Path: "/bin/sh", Args: []string{"-c", script, "sh"}}, nil
+		},
+		Wall: func(w Wall, argv []string) ([]string, string, error) {
+			found, err := wall.Find(exec.LookPath)
+			if err != nil {
+				return nil, "", err
+			}
+			return found.Command(w.Dir, wall.Spec{Level: w.Level, Dir: w.Folder, Keep: w.Keep, Deny: w.Deny, Own: w.Own, Data: w.Data, Read: w.Read, Hide: w.Hide}, argv)
+		},
+		WallDeny: func() ([]string, []string, string, error) { return nil, []string{copies}, data, nil }, WallFiles: filepath.Join(copies, "walls")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.StopAll(); st.Close() })
+	for _, c := range []struct {
+		name      string
+		req       Request
+		readLogin string
+	}{
+		{"own login", Request{OwnLogin: true}, "own-login"},
+		{"a key", Request{Access: "api", StandIn: "abs_standin"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			folder := filepath.Join(copies, strings.ReplaceAll(c.name, " ", "-"))
+			if err := os.MkdirAll(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			req := c.req
+			req.Harness, req.Folder, req.Copy, req.Prompt = "claude", folder, true, "hi"
+			req.Token, req.APIURL = "abt_turn", "http://127.0.0.1:1"
+			turn, err := e.Start(req)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			<-turn.Done()
+			if _, err := os.Stat(filepath.Join(folder, "done")); err != nil {
+				t.Fatalf("the turn did not run to its end: %v\n%s", err, turnRecord(t, st, turn.ID))
+			}
+			got, _ := os.ReadFile(filepath.Join(folder, "read-login"))
+			if string(got) != c.readLogin {
+				t.Errorf("the turn read %q of the tool's login, want %q", got, c.readLogin)
+			}
+			if got, _ := os.ReadFile(filepath.Join(folder, "read-data")); len(got) != 0 {
+				t.Errorf("the turn read the data folder: %q", got)
+			}
+		})
+	}
+}

@@ -93,6 +93,9 @@ func TestLaunchGolden(t *testing.T) {
 	// is for control's API only, and never in a credential's place
 	// (checkStandIn).
 	relayed := func(r *engine.Request) { r.Token, r.StandIn = "abr_test-token", "abs_test-standin" }
+	// A plan turn on a runner (0.6.11): no stand-in, the tool's own login on
+	// the runner's machine, in its real home and never a session's own.
+	ownLogin := func(r *engine.Request) { r.Token, r.OwnLogin = "abr_test-token", true }
 	// access api there: control's relay adds the key set in Settings.
 	apiKey := func(r *engine.Request) { relayed(r); r.Access = "api" }
 	lists := "allow = [\"go test\", \"git commit\"]\nforbid = [\"git push\", \"rm -rf\"]\n"
@@ -124,7 +127,7 @@ func TestLaunchGolden(t *testing.T) {
 			launchCase{name: h + " access unknown", turns: []engine.Request{with(first(h), func(r *engine.Request) { r.Access = "local" })}},
 			launchCase{name: h + " api key, not relayed", turns: []engine.Request{with(first(h), func(r *engine.Request) { r.Access = "api" })}},
 			launchCase{name: h + " api key, relayed, then resume", turns: []engine.Request{with(first(h), apiKey), with(next("t_2"), apiKey)}},
-			launchCase{name: h + " subscription, relayed, then resume", turns: []engine.Request{with(first(h), relayed), with(next("t_2"), relayed)}},
+			launchCase{name: h + " subscription, own login on a runner, then resume", turns: []engine.Request{with(first(h), ownLogin), with(next("t_2"), ownLogin)}},
 			launchCase{name: h + " api key, relayed, with a model", turns: []engine.Request{with(first(h), func(r *engine.Request) { apiKey(r); r.Model = "opus" })}},
 			launchCase{name: h + " subagents off, then resume", perm: "subagents = false\n", turns: []engine.Request{first(h), next("t_2")}},
 			launchCase{name: h + " subagents on, said", perm: "subagents = true\n", turns: []engine.Request{first(h)}},
@@ -189,8 +192,8 @@ func TestLaunchGolden(t *testing.T) {
 		launchCase{name: "agy in a home of its own, then resume", homes: true, turns: []engine.Request{first("agy"), next("t_2")}},
 		launchCase{name: "agy folder with AGENTS.md, asked by another agent", agentsMD: true,
 			turns: []engine.Request{with(first("agy"), func(r *engine.Request) { r.Origin = asked })}},
-		launchCase{name: "agy subscription, relayed, in a home of its own", homes: true,
-			turns: []engine.Request{with(first("agy"), relayed)}},
+		launchCase{name: "agy subscription, own login on a runner with homes", homes: true,
+			turns: []engine.Request{with(first("agy"), ownLogin)}},
 		launchCase{name: "agy api key, not relayed", turns: []engine.Request{with(first("agy"), func(r *engine.Request) { r.Access = "api" })}},
 		launchCase{name: "agy api key, relayed, with a model", turns: []engine.Request{with(first("agy"), func(r *engine.Request) {
 			apiKey(r)

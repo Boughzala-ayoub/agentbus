@@ -71,8 +71,7 @@ with `--keep`); after a FAIL it keeps it and prints where. Homebrew's install st
 Without `--real`, a fake `claude` stands in. It runs no model and needs no sign-in: it writes the
 file its prompt names only when the flags AgentBus gave it let Claude Code edit. So the Sandbox
 step checks what AgentBus tells the agent, and `--real` checks what Claude Code then does. With
-`--real` the check connects your Claude subscription to its own data folder through the API: it
-prints a link and asks for the code.
+`--real` the check uses Claude Code's own login on this machine: run `claude auth login` first.
 
 A run that ends early stops the turn it was waiting on before it stops `agentbus up`.
 

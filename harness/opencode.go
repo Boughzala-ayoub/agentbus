@@ -67,9 +67,6 @@ func (opencode) Wire(string) (env, args []string) { return nil, nil }
 // WireAPI is never used: OpenCode offers no access "api" (Info.APIKey).
 func (opencode) WireAPI(APIWire) (env, args []string) { return nil, nil }
 
-// WireRelay is never used: OpenCode has no Login.
-func (opencode) WireRelay(string, string) (env, args []string) { return nil, nil }
-
 // opencodeProvider is the id the turn's provider has in OpenCode's config,
 // and so the first half of its model's name (agentbus_openrouter/<model>).
 const opencodeProvider = "agentbus_openrouter"

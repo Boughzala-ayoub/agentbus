@@ -258,7 +258,7 @@ func TestTurnTokenDocs(t *testing.T) {
 func TestTurnGrantWithoutTurnIsNoOwner(t *testing.T) {
 	grants := map[string]run.Grant{"abr_blank": {Session: "s1", Root: "s1"}}
 	e, _ := rulesEnv(t, grants)
-	for _, path := range []string{"/api/v0/subscriptions", "/api/v0/subscriptions/claude/connect"} {
+	for _, path := range []string{"/api/v0/subscriptions"} {
 		if code, _ := callAs(t, e, "abr_blank", "GET", path, ""); code != http.StatusForbidden {
 			t.Errorf("%s: %d, want 403", path, code)
 		}
@@ -565,7 +565,6 @@ func TestAgentMayWhatOwnerMay(t *testing.T) {
 			{"POST", "/api/v0/runners/r1/remove", ""},
 			{"PUT", "/api/v0/subscriptions/anthropic/key", "{}"},
 			{"GET", "/api/v0/subscriptions", ""},
-			{"GET", "/api/v0/subscriptions/claude/connect", ""},
 			{"POST", "/api/v0/approvals/ap_1", `{"decision":"once"}`},
 		} {
 			refused(tok, c[0], c[1], c[2], turnWriteRefused)

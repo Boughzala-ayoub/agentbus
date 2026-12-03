@@ -126,10 +126,21 @@ type Info struct {
 	// (Report.Models). Empty: none.
 	ModelsCache     string
 	ReadModelsCache func([]byte) []string
-	// Login is its own login for the person's subscription, so they can
-	// connect it once on control for the runners they own. Nil: its
-	// subscription cannot be used on a runner yet.
-	Login *Login
+	// LoginCommand is the vendor's own command that logs the tool in on a
+	// machine, for the sentence a plan turn ends with when its machine's
+	// row says it is not logged in, such as "codex login". Empty: the tool
+	// is logged in by running it and following its prompts.
+	LoginCommand string
+	// Keychain names the macOS Keychain items the tool keeps its own login
+	// in (slice 3 of 0.6.11, measured 2026-12-02). The wall never hides
+	// what a turn needs to reach them: the Keychains folder stays
+	// readable, and srt's own profile allows the Keychain's Mach services.
+	// Names only: AgentBus never reads an item.
+	Keychain []string
+	// Leftover is the folder, in control's subscriptions folder, that a
+	// Connect before 0.6.11 kept as the tool's home there (agy's): no turn
+	// edits it, and AgentBus leaves it for the person to remove. Empty: none.
+	Leftover string
 	// APIKey is the vendor's API key its access "api" uses: set once in
 	// Settings, kept on control, and added by control's relay to the
 	// agent's calls. Nil: it offers no access "api".
@@ -179,80 +190,6 @@ type APIKey struct {
 	// or FormatGemini): which adapter records them. Control adds the key to
 	// the calls that adapter records, and to no other (jobs.Upstream).
 	Format string
-}
-
-// Login is a harness's own login (credentials.Manager runs it on control):
-// one that prints a long-lived token, or one that keeps an OAuth sign-in in
-// a file, which control renews.
-type Login struct {
-	// Args are the login's arguments, after the program's name.
-	Args []string
-	// A login that prints its token: Prefix starts every token it prints;
-	// Token matches the whole token; ValidDays is how long a token works,
-	// as the vendor says.
-	Prefix, Token string
-	ValidDays     int
-	// Refused matches a line the login prints when it did not take the
-	// code and waits to be asked again: the connect ends there, failed.
-	// Empty: the login ends by itself.
-	Refused string
-	// Code matches a whole line that is a one-time code the person enters
-	// at the login's link (a device login). It is shown to them.
-	Code string
-	// A login that keeps an OAuth sign-in in a file: Home names the
-	// variable that sets its folder, File the file there, and the keys the
-	// dotted JSON paths of the access token, the refresh token and the
-	// account.
-	Home, File                       string
-	TokenKey, RefreshKey, AccountKey string
-	// RenewURL and ClientID renew such a sign-in: the vendor's OAuth token
-	// endpoint and its CLI's client id. AccountHeader names the header that
-	// carries the account on a model call.
-	RenewURL, ClientID, AccountHeader string
-	// A login whose folder control keeps as the harness's own home, where
-	// the harness itself renews its sign-in (agy). Keep is the folder's name
-	// in control's subscriptions folder. ExpiryKey is the dotted JSON path
-	// of the access token's expiry, an RFC 3339 time. Control reads only the
-	// access token and that expiry, never the refresh token.
-	Keep, ExpiryKey string
-	// ModelsArgs are the harness's arguments that make it print the models
-	// its sign-in may use, one "id<TAB>label" a line, run unmodified in its
-	// home on control (agy models). Empty: none.
-	ModelsArgs []string
-	// RenewArgs are the harness's arguments that make it renew its own
-	// sign-in in that home without a model turn. It does so only when less
-	// than RenewWithinMinutes are left. RenewRefused matches what it prints
-	// when the vendor refused the renewal.
-	RenewArgs          []string
-	RenewWithinMinutes int
-	RenewRefused       string
-	// Unset are variables the login and the renewal run without; Set are
-	// NAME=value pairs they run with, such as a D-Bus address that reaches
-	// no bus, so the sign-in never goes to a keyring.
-	Unset, Set []string
-	// OnlyOn is the one GOOS this login keeps its sign-in in a file on, or
-	// "" for every one. OnlyOnWhy says why, for the person.
-	OnlyOn, OnlyOnWhy string
-}
-
-// HomeFiles is a harness that, on a runner that holds no secret, needs files
-// in the turn's own home to start: a placeholder sign-in, for one. Paths are
-// relative to the home. The engine writes them before every turn, and only
-// into a home of the session's own.
-type HomeFiles interface {
-	RelayHome(placeholder string) map[string][]byte
-}
-
-// ModelServer is a harness that lists the models its sign-in may use when
-// run as a model server, JSON-RPC on its standard input and output (codex
-// app-server; models.AppServer reads it). Control runs it unmodified, in a
-// clean home of its own and wired as a relayed turn is, for a list of its
-// subscription's models.
-type ModelServer interface {
-	// WireModels is that run's environment and arguments: its calls go to
-	// base, the relay's path for its vendor on this service, with
-	// placeholder as their credential.
-	WireModels(base, placeholder string) (env, args []string)
 }
 
 // KeyModelLister is a harness whose --model on an API key takes only the
@@ -430,11 +367,6 @@ type Harness interface {
 	// WireAPI is the same for a turn on the vendor's API key (Info.APIKey).
 	// Only for a harness with an APIKey.
 	WireAPI(w APIWire) (env, args []string)
-	// WireRelay is the same for a subscription turn on a runner that holds
-	// no secret: the child's sign-in is placeholder, and control's relay
-	// adds the subscription connected there (Login). Only for a harness
-	// with a Login.
-	WireRelay(baseURL, placeholder string) (env, args []string)
 	// Edit is the edit folders a turn may get, from the turn's folder (and
 	// its real path) and the files it must never edit. Empty, with why for
 	// the service log, when edits must be left out.
@@ -479,15 +411,16 @@ func Unkept(h Harness, t Turn) []string {
 	return nil
 }
 
-// LoginFiler is a harness whose own sign-in files a Copy turn's wall hides,
-// so the agent reaches its model through Connect's stand-in rather than the real
-// token on disk. env is the child's environment, which locates the files.
+// LoginFiler is a harness that keeps its own login in files. A turn on a key
+// (its access is not the tool's own login) runs walled with them hidden, so
+// the agent reaches its model only through control's stand-in. A turn on the
+// tool's own login reads them, as the tool does in a terminal. env is the
+// child's environment, which locates the files.
 type LoginFiler interface {
 	LoginFiles(env []string) []string
 }
 
-// LoginFiles are h's own sign-in files to hide in Copy mode (LoginFiler), or
-// none.
+// LoginFiles are h's own login files (LoginFiler), or none.
 func LoginFiles(h Harness, env []string) []string {
 	if l, ok := h.(LoginFiler); ok {
 		return l.LoginFiles(env)

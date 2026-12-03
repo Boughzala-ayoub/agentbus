@@ -21,8 +21,7 @@ import (
 // TestPersonsMessageGoesAheadOfAskedBuilders.
 func TestXProcPersonsTurnsStartAtOnce(t *testing.T) {
 	folder := t.TempDir()
-	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir()}
-	connectFake(t, x.serverHome, "claude")
+	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir(), agentEnv: fakeLoginVars(t)}
 	env := append(os.Environ(), "AGENTBUS_HOME="+x.serverHome)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0", "-replay=false"}, env, reListening)
 	x.base, x.tok = "http://"+addr, readToken(t, x.serverHome)

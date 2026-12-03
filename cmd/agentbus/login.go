@@ -11,7 +11,8 @@ package main
 // enrollment token since 0.5.1. A later build may take no address to mean
 // lorebug.art; this one needs one.
 //
-// Not the cockpit's Connect: that keeps a subscription's sign-in on control.
+// Not a tool's login: a plan turn uses its tool's own login on the machine
+// that runs it (0.6.11), logged in there the vendor's way.
 
 import (
 	"context"

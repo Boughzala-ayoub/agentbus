@@ -38,7 +38,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -233,7 +232,6 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	// login on its runner's machine (jobs.Config.OwnLogin). 0.6.11 slice 4
 	// builds that path and leaves it off; a cross-process test and the live
 	// check turn it on.
-	c.ownLogin = getenv("AGENTBUS_TEST_OWN_LOGIN") == "1"
 	if ms := getenv("AGENTBUS_TEST_HOLD_MS"); ms != "" {
 		n, err := strconv.Atoi(ms)
 		if err != nil || n <= 0 {
@@ -323,9 +321,6 @@ type config struct {
 	// holdCopy, test only (AGENTBUS_TEST_HOLD_COPY=1): a runner's copy made
 	// file by file waits after its first file until it is stopped.
 	holdCopy bool
-	// ownLogin, test only (AGENTBUS_TEST_OWN_LOGIN=1): control runs plan
-	// turns on each tool's own login (jobs.Config.OwnLogin).
-	ownLogin bool
 	// cloudCode is agy's Code Assist host; nil means cloudCode above.
 	cloudCode *url.URL
 	// openrouter is OpenRouter's API; nil means openrouter above.
@@ -463,7 +458,6 @@ type service struct {
 	blobSwp  *jobs.Sweeper     // cleans it
 	jobsSrv  *jobs.Server      // the runner protocol; its finisher ends jobs (up, server)
 	log      *logfile.Log      // logs/service.log
-	logins   *credentials.Manager
 	done     chan error
 	once     sync.Once
 
@@ -488,7 +482,6 @@ type service struct {
 	stopSupervise func()
 	retire        chan struct{}
 	stopSweep     func()
-	subs          *credentials.Subscriptions // control's connected subscriptions; nil without a queue
 	sweepDone     chan struct{}
 }
 
@@ -562,8 +555,8 @@ func start(c config) (*service, error) {
 	// would raise its own limits, or read a token.
 	protect := cfgStore.Protected()
 	protect = append(protect, apiLinkOf(c.home))
-	// Control keeps the person's connected subscriptions there: no turn
-	// edits them either.
+	// Control keeps the keys set in Settings there, and the token files a
+	// Connect kept before 0.6.11: no turn edits them either.
 	subs := subscriptionStore(c.home)
 	// up's built-in runner too, which runs in up's data folder.
 	if c.hasQueue() || c.builtin != nil {
@@ -596,8 +589,7 @@ func start(c config) (*service, error) {
 	// nothing about jobs. Opened after the store, which refuses a second
 	// service on this folder.
 	var q *queue.Queue
-	var runnerJobs *jobs.Server     // nil without a queue
-	var logins *credentials.Manager // connects subscriptions, where the queue is
+	var runnerJobs *jobs.Server // nil without a queue
 	closeQ := func() {
 		if q != nil {
 			q.Close()
@@ -774,10 +766,12 @@ func start(c config) (*service, error) {
 				apiKeys[h.Info().Name] = credentials.VendorKey{Name: k.Name, Label: k.Label, Header: k.Header}
 			}
 		}
-		// An OpenRouter key set in Settings, kept with the subscriptions,
-		// wins over the variable an agent names.
+		// An OpenRouter key set in Settings wins over the variable an agent
+		// names. No source for access subscription: since 0.6.11 a plan
+		// turn uses its tool's own login on its machine, and the relay
+		// refuses a plan call it is sent, recorded (design section 6).
 		creds := credentials.Plug{credentials.AccessOpenRouter: credentials.KeyFirst{Kept: subs, Env: credentials.Env{Getenv: c.getenvOr()}},
-			credentials.AccessSubscription: subs, credentials.AccessAPI: credentials.APIKeys{Kept: subs, Of: apiKeys}}
+			credentials.AccessAPI: credentials.APIKeys{Kept: subs, Of: apiKeys}}
 		// Each provider's Chat Completions API (harness.Providers), with its
 		// key set in Settings.
 		for _, p := range harness.Providers {
@@ -786,14 +780,13 @@ func start(c config) (*service, error) {
 		}
 		js, err := jobs.New(jobs.Config{Queue: q, Token: token, EnrollToken: enrollToken, Version: build(debug.ReadBuildInfo()).Version,
 			Heartbeat: c.heartbeat, ProbeEvery: c.probeEvery, Agents: saved, Settings: cfgStore,
-			Folders: issuer, Blobs: bs, Sweeper: blobSweep, Record: st, Relay: relay, Credentials: creds, OwnLogin: c.ownLogin})
+			Folders: issuer, Blobs: bs, Sweeper: blobSweep, Record: st, Relay: relay, Credentials: creds})
 		if err != nil {
 			closeQ()
 			st.Close()
 			return nil, err
 		}
 		runnerJobs = js
-		logins = subscriptionLogins(c, subs)
 	}
 	// The logs are opened after the store, which refuses a second service on
 	// this folder, so two services never write one log.
@@ -828,23 +821,6 @@ func start(c config) (*service, error) {
 	}
 	if runnerJobs != nil {
 		runnerJobs.Logf = svcLog.Printf
-	}
-	if logins != nil {
-		logins.Logf = svcLog.Printf
-		// The store's lock is held, so no login of another control runs
-		// here: a login folder now is one a stopped control left.
-		if n := logins.RemoveLeftLogins(); n > 0 {
-			svcLog.Printf("subscriptions.left_logins_removed n=%d", n)
-		}
-		logins.Ended = func(h, state, why string) {
-			e := event.Event{ID: queue.NewID("evt_"), Kind: event.SubscriptionFailed, Time: time.Now().UTC(), Harness: h, Error: why}
-			if state == credentials.Connected {
-				e.Kind, e.Error = event.SubscriptionConnected, ""
-			}
-			if _, _, err := st.Append(e); err != nil {
-				svcLog.Printf("store.error what=%s", e.Kind)
-			}
-		}
 	}
 	st.OnError = func(err error) {
 		c.logf("an event could not be stored: %v", err)
@@ -998,13 +974,11 @@ func start(c config) (*service, error) {
 	}
 	acfg := api.Config{Store: st, Token: token, TurnsToken: turnsToken, Port: port, AnyHost: !loopback,
 		BaseURL: baseURL, Origin: c.origin, Hosts: c.hosts, Getenv: c.getenvOr(), Folders: issuer, Build: build(debug.ReadBuildInfo()),
-		Queue: q, Jobs: runnerJobs, Engine: eng, TurnWait: c.turnWait, Agents: saved, Settings: cfgStore, Subscriptions: logins,
+		Queue: q, Jobs: runnerJobs, Engine: eng, TurnWait: c.turnWait, Agents: saved, Settings: cfgStore,
 		Tools: toolReg, Logf: svcLog.Printf}
 	if q != nil {
+		acfg.Subscriptions = subs
 		acfg.Models = modelSources(c, subs)
-		if runnerJobs != nil {
-			acfg.Models.Served = modelServer(c, runnerJobs, baseURL)
-		}
 	}
 	var relayHandler http.Handler
 	if runnerJobs != nil {
@@ -1047,9 +1021,8 @@ func start(c config) (*service, error) {
 	var gwSink event.Sink = sink
 	anth := gateway.New(anthURL, anthropic.Adapter{}, gwSink)
 	oai := gateway.New(chatURL, openai.Adapter{}, gwSink)
-	// agy's Code Assist calls, on its own Google sign-in: on this machine's
-	// sign-in, or, on a runner that holds no secret, the one connected on
-	// control, which the relay adds.
+	// agy's Code Assist calls, on its own Google login on this machine
+	// (a turn on its tool's own login, gateway/own.go).
 	gem := gateway.New(ccURL, gemini.Adapter{}, gwSink)
 	gws := []*gateway.Gateway{anth, oai, gem}
 	// An OpenRouter agent's calls, under /openrouter of its base URL: one
@@ -1183,11 +1156,8 @@ func start(c config) (*service, error) {
 	}
 	host, _, _ := net.SplitHostPort(c.listen)
 	s := &service{addr: addr, shown: net.JoinHostPort(host, port), loopback: loopback, gws: append(gws, relayGws...), api: a, eng: eng, store: st, blobs: bs, blobSwp: blobSweep, jobsSrv: runnerJobs,
-		queue: q, saved: saved, remote: remote, settings: cfgStore, sdb: sdb, folders: fr, log: svcLog, logins: logins, holdDecider: holdDecider, notes: notes, gate: gate, guardedGws: guardedGws, done: make(chan error, 1)}
+		queue: q, saved: saved, remote: remote, settings: cfgStore, sdb: sdb, folders: fr, log: svcLog, holdDecider: holdDecider, notes: notes, gate: gate, guardedGws: guardedGws, done: make(chan error, 1)}
 	sdbHanded = true
-	if q != nil {
-		s.subs = subs
-	}
 	routed := vendors{anthropic: anth, openai: oai, openrouterAnth: orAnth, openrouterResps: orOAI, openrouterChat: orChat, gemini: handler(gem), keyed: keyed, relay: relayHandler}
 	if c.hasQueue() {
 		// Control (up and server) serves no model path. Every agent calls
@@ -1294,31 +1264,6 @@ func (s *service) sweep(svcLog *logfile.Log, name func(string) string) {
 	if s.blobSwp != nil {
 		beside.Add(1)
 		go func() { defer beside.Done(); s.blobSwp.Run(ctx) }()
-	}
-	// Control renews an OAuth sign-in before it expires, as the vendor's own
-	// CLI would, so one no turn used still works. On its own clock: a
-	// renewal waits on the vendor, and the queue's sweep must not.
-	if s.subs != nil {
-		beside.Add(1)
-		go func() {
-			defer beside.Done()
-			t := time.NewTicker(time.Minute)
-			defer t.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-t.C:
-					for h, err := range s.subs.RenewDue() {
-						if err != nil {
-							svcLog.Printf("subscription.renew_failed harness=%s why=%q", h, err.Error())
-						} else {
-							svcLog.Printf("subscription.renewed harness=%s", h)
-						}
-					}
-				}
-			}
-		}()
 	}
 	// The built-in ons: a sandbox workspace whose work was applied or discarded
 	// gets a put-away, queued to run once it has been quiet ([workspaces]
@@ -1621,10 +1566,10 @@ const (
 
 // modelSources are where control reads the lists of models
 // (api.ModelSources): OpenRouter's list-models call with the OpenRouter key,
-// each vendor's list-models call with its API key set in Settings, agy's
-// own listing, run unmodified in its home on control, and on an API key in a
-// clean home with no call (keyModelLister), and codex's own
-// model/list (modelServer, set where control has a relay).
+// each vendor's list-models call with its API key set in Settings, and agy's
+// own listing on an API key, in a clean home with no call (keyModelLister).
+// A plan's models come from the runners' reports, or the entry's fixed list:
+// control runs no CLI for them since 0.6.11.
 func modelSources(c config, subs *credentials.Subscriptions) *api.ModelSources {
 	apiBase := map[string]string{}
 	for _, h := range harness.All() {
@@ -1637,7 +1582,7 @@ func modelSources(c config, subs *credentials.Subscriptions) *api.ModelSources {
 		or = mustParse(openrouter)
 	}
 	return &api.ModelSources{Cache: &models.Cache{}, Client: &http.Client{Timeout: 20 * time.Second},
-		OpenRouterBase: or.String(), Own: subs.OwnModels, KeyListed: keyModelLister(c),
+		OpenRouterBase: or.String(), KeyListed: keyModelLister(c),
 		// The key an OpenRouter agent would get: set in Settings, or else
 		// the default variable's, where control runs.
 		OpenRouterKey: func() string {
@@ -2046,46 +1991,24 @@ func mustParse(s string) *url.URL {
 	return u
 }
 
-// subscriptionStore is control's connected subscriptions in home, with how
-// each harness's OAuth sign-in is renewed (harness.Login): by control, or by
-// the harness itself in its own home on control, found on PATH.
+// subscriptionStore is control's subscriptions folder in home: the keys set
+// in Settings, and the token files a Connect kept before 0.6.11, left for the
+// person to remove.
 func subscriptionStore(home string) *credentials.Subscriptions {
-	s := &credentials.Subscriptions{Dir: filepath.Join(home, subscriptionsDir), OAuth: map[string]credentials.OAuth{}, Own: map[string]credentials.Own{}}
-	for _, h := range harness.All() {
-		l := h.Info().Login
-		switch {
-		case l == nil:
-		case l.Keep != "":
-			path, err := exec.LookPath(h.Info().Name)
-			if err != nil {
-				path = h.Info().Name // the renewal says it could not start
-			}
-			o := credentials.Own{Home: l.Keep, File: l.File, TokenKey: l.TokenKey, ExpiryKey: l.ExpiryKey,
-				Within: time.Duration(l.RenewWithinMinutes) * time.Minute, Path: path, Args: l.RenewArgs, ModelArgs: l.ModelsArgs, Unset: l.Unset, Set: l.Set}
-			if l.RenewRefused != "" {
-				o.Refused = regexp.MustCompile(l.RenewRefused)
-			}
-			s.Own[h.Info().Name] = o
-		case l.RenewURL != "":
-			s.OAuth[h.Info().Name] = credentials.OAuth{URL: l.RenewURL, ClientID: l.ClientID, AccountHeader: l.AccountHeader}
-		}
-	}
-	return s
+	return &credentials.Subscriptions{Dir: filepath.Join(home, subscriptionsDir)}
 }
 
 // subscriptionsProtected are the files of subs that no turn may edit: each
-// harness's sign-in, the home of a harness that keeps its own, and every key
-// set in Settings.
+// token file a Connect kept, the home a Connect kept beside one, and every
+// key set in Settings.
 func subscriptionsProtected(subs *credentials.Subscriptions) []string {
 	var out []string
 	for _, h := range harness.All() {
-		if l := h.Info().Login; l != nil {
+		if harness.Offers(h.Info(), harness.Subscription) || h.Info().Leftover != "" {
 			out = append(out, filepath.Join(subs.Dir, h.Info().Name+".json"))
-			if l.Keep != "" {
-				// The harness's own home there, and its sign-in by
-				// its own name, as every harness's rules take a file.
-				out = append(out, filepath.Join(subs.Dir, l.Keep), filepath.Join(subs.Dir, l.Keep, l.File))
-			}
+		}
+		if l := h.Info().Leftover; l != "" {
+			out = append(out, filepath.Join(subs.Dir, l))
 		}
 	}
 	for _, name := range credentials.KeyNames {
@@ -2094,40 +2017,6 @@ func subscriptionsProtected(subs *credentials.Subscriptions) []string {
 		}
 	}
 	return out
-}
-
-// subscriptionLogins are the harnesses' own logins, for connecting a
-// subscription on control (harness.Login).
-func subscriptionLogins(c config, subs *credentials.Subscriptions) *credentials.Manager {
-	look := c.lookPath
-	if look == nil {
-		look = exec.LookPath
-	}
-	m := &credentials.Manager{Store: subs, Logins: map[string]credentials.Login{}}
-	for _, h := range harness.All() {
-		l := h.Info().Login
-		if l == nil {
-			continue
-		}
-		path, err := look(h.Info().Name)
-		if err != nil {
-			path = h.Info().Name // the connect says it could not start
-		}
-		login := credentials.Login{Path: path, Args: l.Args, Prefix: l.Prefix, Valid: time.Duration(l.ValidDays) * 24 * time.Hour,
-			Home: l.Home, File: l.File, TokenKey: l.TokenKey, RefreshKey: l.RefreshKey, AccountKey: l.AccountKey,
-			Keep: l.Keep, ExpiryKey: l.ExpiryKey, Unset: l.Unset, Set: l.Set, OnlyOn: l.OnlyOn, OnlyOnWhy: l.OnlyOnWhy}
-		if l.Token != "" {
-			login.Token = regexp.MustCompile(l.Token)
-		}
-		if l.Code != "" {
-			login.Code = regexp.MustCompile(l.Code)
-		}
-		if l.Refused != "" {
-			login.Refused = regexp.MustCompile(l.Refused)
-		}
-		m.Logins[h.Info().Name] = login
-	}
-	return m
 }
 
 // settleTimeout bounds how long a turn's run.ended waits for the
@@ -2378,9 +2267,6 @@ func (s *service) shutdown() {
 	_ = s.srv.Close()
 	for _, gw := range s.gws {
 		gw.Close()
-	}
-	if s.logins != nil {
-		s.logins.Stop()
 	}
 	if s.queue != nil {
 		_ = s.queue.Close()

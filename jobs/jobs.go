@@ -169,8 +169,14 @@ const (
 // the registry or CUSTOM_. Control hands out the probe interval. A runner
 // of 8 is refused at register and take; its heartbeat keeps it seen, and
 // control keeps the refusal on its row (queue.RunnerRefused), so a page
-// can say the machine runs an older AgentBus.
-const ProtocolVersion = 9
+// can say the machine runs an older AgentBus. 10: a runner sends the kept
+// request and reply bodies of a turn on its tool's own login with the
+// turn's events (RecordBatch.Calls and Replies, through the outbox), so
+// control's record holds them as it holds a relayed call's. A runner of 9
+// would leave every plan turn's calls with no body on control, and one of
+// 10 under a control of 9 would have every batch with a body refused for
+// its unknown fields, so each is refused.
+const ProtocolVersion = 10
 
 // Config is what the server needs.
 type Config struct {
@@ -214,12 +220,6 @@ type Config struct {
 	// no relay.
 	Relay       map[string]Upstream
 	Credentials credentials.Source
-	// OwnLogin runs every plan turn (access subscription) on its tool's own
-	// login on its runner's machine, with no stand-in and no credential of
-	// control's (own.go). Off: plan turns use the subscription connected on
-	// control, through the relay. 0.6.11 slice 4 builds the path and leaves
-	// it off; a test and the live check set it (AGENTBUS_TEST_OWN_LOGIN).
-	OwnLogin bool
 }
 
 // Server is the http.Handler.
@@ -229,9 +229,9 @@ type Server struct {
 	tokenKey     [32]byte    // signs runners' turn tokens (tokens.go)
 	sealer       cipher.AEAD // seals their stand-in credentials (tokens.go)
 	mux          *http.ServeMux
-	reads        readScopes // what each runner may read (blobscope.go)
-	fin          *finisher  // control's one ender of jobs, with a record (finisher.go)
-	listings     listings   // the tokens of listings of models running now (models.go)
+	reads        readScopes  // what each runner may read (blobscope.go)
+	fin          *finisher   // control's one ender of jobs, with a record (finisher.go)
+	parts        partUploads // pieces being joined from a runner's parts (parts.go)
 	// Logf writes one line to the service log for each runner that
 	// enrolls. Set before serving; nil: none.
 	Logf func(format string, args ...any)
@@ -933,11 +933,13 @@ type AttemptStarted struct {
 	// current and the turn's child runs. A runner that holds no secret gives
 	// its agent this, never Token, as its sign-in.
 	StandIn string `json:"stand_in"`
-	// Signin, when set, is why the turn's agent can get no credential from
-	// control now, such as "connect your claude subscription in Settings"
-	// (signin). A runner whose agents' credentials come from control
-	// refuses the turn with it before the agent starts, so the person reads
-	// it rather than a vendor's error.
+	// Signin, when set, is why the turn's agent cannot reach its model now,
+	// in a sentence that says what to do: a key control does not hold
+	// (signin), or, for a turn on its tool's own login, the runner's row
+	// saying the tool is not logged in there (loginWhy), such as "Codex
+	// isn't logged in on build-box. Run `codex login` there, or give this
+	// agent a key." The runner refuses the turn with it before the agent
+	// starts, so the person reads it rather than a vendor's error.
 	Signin string `json:"signin,omitempty"`
 	// Settings, on a turn's attempt, are the settings the turn runs under,
 	// taken once when it starts (turnRules): its commands and tools at the
@@ -1003,7 +1005,9 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, rn queue.Runner) 
 		}
 	}
 	if err == nil {
-		if !st.Attempt.OwnLogin {
+		if st.Attempt.OwnLogin {
+			st.Signin = s.loginWhy(rn, j)
+		} else {
 			st.Signin = s.signin(j)
 		}
 		if j.Kind == queue.KindTurn {
@@ -1033,15 +1037,14 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, rn queue.Runner) 
 	writeJSON(w, http.StatusOK, st)
 }
 
-// signin says why the agent of j's turn can get no credential from control
-// now (credentials.Plug.Ready), or "". A job whose agent control cannot
-// tell yet gets "": the relay says why on its first call.
+// signin says why the agent of j's turn, a turn not on its tool's own login,
+// can get no credential from control now (credentials.Plug.Ready), or "". A
+// plan turn here is one whose tool's own login AgentBus cannot use
+// (NotOwnLogin): control holds no personal login to give it. A job whose
+// agent control cannot tell yet gets "": the relay says why on its first
+// call.
 func (s *Server) signin(j queue.Job) string {
 	if j.Kind != queue.KindTurn {
-		return ""
-	}
-	r, ok := s.cfg.Credentials.(interface{ Ready(credentials.Need) string })
-	if !ok {
 		return ""
 	}
 	sp, why := s.agentOf(j)
@@ -1049,11 +1052,18 @@ func (s *Server) signin(j queue.Job) string {
 		return ""
 	}
 	access := sp.Access
-	if access == harness.None {
+	switch access {
+	case harness.None:
 		return "" // no model, so no credential
+	case "", harness.Subscription:
+		if h, ok := harness.Get(sp.Harness); ok {
+			return NotOwnLogin(h.Info())
+		}
+		return ""
 	}
-	if access == "" {
-		access = credentials.AccessSubscription
+	r, ok := s.cfg.Credentials.(interface{ Ready(credentials.Need) string })
+	if !ok {
+		return ""
 	}
 	return r.Ready(credentials.Need{Access: access, Harness: sp.Harness, KeyEnv: sp.KeyEnv})
 }

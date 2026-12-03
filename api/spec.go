@@ -563,7 +563,7 @@ func describe(runner bool) (*openapi3.T, error) {
 			desc = strings.TrimSpace(desc + "\n\n" + runnerTokenDoc)
 		}
 		op := &openapi3.Operation{OperationID: rt.op, Tags: []string{rt.tag}, Summary: rt.summary, Description: desc,
-			Responses: openapi3.NewResponsesWithCapacity(len(rt.replies) + 2)}
+			Deprecated: rt.deprecated, Responses: openapi3.NewResponsesWithCapacity(len(rt.replies) + 2)}
 		if len(rt.tools) > 0 {
 			// The tools this operation is, for POST /api/v0/mcp (tools.go).
 			var ts []map[string]string

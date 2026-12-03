@@ -43,18 +43,13 @@ func (claude) Info() Info {
 		// machine and SendMessage writes to them. A turn asked "list other
 		// agents" used ListAgents and answered there were none (2026-11-10).
 		ToolsHidden: slices.Clone(claudeHidden),
-		// claude setup-token prints a long-lived OAuth token "for CI
-		// pipelines, scripts, or other environments", valid one year, which
-		// Claude Code reads from CLAUDE_CODE_OAUTH_TOKEN
-		// (code.claude.com/docs/en/authentication, read 2026-11-08). The
-		// token's shape is not yet checked against a live login: the
-		// person's first connect is that check.
-		//
-		// A wrong code (2.1.322, 2026-11-10, in a terminal) prints "OAuth
-		// error: That code wasn't accepted. ..." and "Press Enter to
-		// retry.", and waits: it does not exit.
-		Login: &Login{Args: []string{"setup-token"}, Prefix: "sk-ant-oat", Token: `sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{20,}`,
-			ValidDays: 365, Refused: `OAuth\s*error`},
+		// claude 2.1.333 (claude auth --help, 2026-12-03). On macOS it keeps
+		// its login in the Keychain item "Claude Code-credentials" (one item
+		// per CLAUDE_CONFIG_DIR besides, so an own-login turn sets none of
+		// ours); on Linux in .credentials.json (LoginFiles). Slice 3 of
+		// 0.6.11, 2026-12-02: a walled turn in the real home reached it.
+		LoginCommand: "claude auth login",
+		Keychain:     []string{"Claude Code-credentials"},
 		// Anthropic's API takes a key in x-api-key
 		// (docs.anthropic.com/en/api/overview, read 2026-11-13).
 		APIKey: &APIKey{Name: "anthropic", Label: "Anthropic API key", URL: "https://api.anthropic.com", Header: "X-Api-Key", Format: FormatAnthropic},
@@ -86,30 +81,20 @@ func (claude) Info() Info {
 // gateway and escape recording and review (VERIFY_copy_level.md check 2 and agy
 // review evt_768459feb737cd6f, both live, measured 2026-11-22; Claude Code
 // 2.1.318 and 2.1.330).
+//
+// On the tool's own login (0.6.11) the key variables are blanked, in the
+// environment and in --settings, as the relayed wire before it did: with
+// ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN set, Claude Code sends that key in
+// place of its login (live on claude 2.1.330, 2026-11-22), and one set where
+// agentbus started (the Claude desktop app sets ANTHROPIC_AUTH_TOKEN for its
+// own gateway) would go to Anthropic (#208). CLAUDE_CODE_OAUTH_TOKEN stays: it
+// is one form of the tool's own login (claude setup-token).
 func (claude) Wire(baseURL string) (env, args []string) {
-	return nil, claudeSettings(map[string]string{"ANTHROPIC_BASE_URL": baseURL})
-}
-
-// WireRelay: a runner that holds no secret. The gateway, the Connect stand-in
-// (placeholder in CLAUDE_CODE_OAUTH_TOKEN, where Claude Code reads a
-// setup-token's token from, code.claude.com/docs/en/authentication, read
-// 2026-11-08), and empty ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN go through
-// --settings. So a settings.json can neither redirect the call nor let its own
-// key preempt the stand-in: a settings.json ANTHROPIC_API_KEY or
-// ANTHROPIC_AUTH_TOKEN makes Claude Code drop the OAuth token and send that key
-// instead (agy review, live on claude 2.1.330, 2026-11-22). env clears a host
-// CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN so none
-// linger in cmd.Env (/proc/self/environ) — the --settings values are what Claude
-// Code reads (measured live on claude 2.1.330, agy review 2026-11-22; the
-// stand-in path was an inference until then).
-func (claude) WireRelay(baseURL, placeholder string) (env, args []string) {
-	return []string{"CLAUDE_CODE_OAUTH_TOKEN=", "ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN="},
-		claudeSettings(map[string]string{
-			"ANTHROPIC_BASE_URL":      baseURL,
-			"CLAUDE_CODE_OAUTH_TOKEN": placeholder,
-			"ANTHROPIC_API_KEY":       "",
-			"ANTHROPIC_AUTH_TOKEN":    "",
-		})
+	return []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN="}, claudeSettings(map[string]string{
+		"ANTHROPIC_BASE_URL":   baseURL,
+		"ANTHROPIC_API_KEY":    "",
+		"ANTHROPIC_AUTH_TOKEN": "",
+	})
 }
 
 // WireOpenRouter: ANTHROPIC_BASE_URL at the service, every model alias set to
@@ -471,7 +456,7 @@ func claudeSettings(env map[string]string) []string {
 		}
 	}
 	// apiKeyHelper (a top-level key) would otherwise run and send its key instead
-	// of the Connect stand-in, so the relay rejects the turn and the real key
+	// of control's stand-in, so the relay rejects the turn and the real key
 	// reaches the gateway. "" suppresses it.
 	b, _ := json.Marshal(map[string]any{"env": env, "apiKeyHelper": ""})
 	return []string{"--settings", string(b)}
@@ -495,10 +480,10 @@ var claudePinnedEnv = []string{
 // (localhost and both IPv4 and IPv6 loopback), matching netjail's own NO_PROXY.
 const claudeNoProxy = "localhost,127.0.0.1,::1"
 
-// LoginFiles is Claude Code's own sign-in file, hidden by a Copy turn's wall so the turn
-// uses Connect's stand-in: $CLAUDE_CONFIG_DIR/.credentials.json, or
-// $HOME/.claude/.credentials.json. (On macOS Claude Code may hold the token in
-// the Keychain instead; a live run confirms whether a file deny is enough.)
+// LoginFiles is Claude Code's own login file: $CLAUDE_CONFIG_DIR/.credentials.json,
+// or $HOME/.claude/.credentials.json. On Linux it is the login; on macOS the
+// login is in the Keychain (Info.Keychain) and a file there is stale (slice 3,
+// 2026-12-02: hiding it changed nothing).
 func (claude) LoginFiles(env []string) []string {
 	var files []string
 	add := func(dir string) {

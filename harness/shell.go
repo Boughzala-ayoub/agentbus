@@ -31,7 +31,6 @@ func (shell) Info() Info {
 func (shell) Wire(string) (env, args []string)                   { return nil, nil }
 func (shell) WireOpenRouter(OpenRouterWire) (env, args []string) { return nil, nil }
 func (shell) WireAPI(APIWire) (env, args []string)               { return nil, nil }
-func (shell) WireRelay(string, string) (env, args []string)      { return nil, nil }
 
 // Edit: the command may write its folder, as any process of the runner may.
 func (shell) Edit(folders, _ []string) ([]string, string) { return folders, "" }

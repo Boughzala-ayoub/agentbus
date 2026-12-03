@@ -89,7 +89,7 @@ func TestConnectRemoved(t *testing.T) {
 	for _, args := range [][]string{{"connect"}, {"connect", "claude"}, {"connect", "codex", "-x"}} {
 		var out, errb bytes.Buffer
 		if code := run(args, env, &out, &errb); code != 2 || out.Len() != 0 ||
-			errb.String() != "agentbus connect was removed in 0.5: connect a subscription in the cockpit (Agents, the agent's Connect step).\n" {
+			errb.String() != "agentbus connect was removed in 0.5: log in to the tool on the machine that runs it (claude auth login, codex login, or run agy), or give the agent a key in Settings.\n" {
 			t.Errorf("%v: exit %d, %q %q", args, code, out.String(), errb.String())
 		}
 	}
@@ -98,22 +98,17 @@ func TestConnectRemoved(t *testing.T) {
 	}
 }
 
-// The -gateway local refusal points to how a sign-in is connected today: the
-// cockpit's Connect step, the same phrasing connectRemoved uses, and not the
-// removed "agentbus connect".
-func TestGatewayLocalRemovedNamesConnect(t *testing.T) {
-	const connectStep = "the cockpit (Agents, the agent's Connect step)"
+// The -gateway local refusal and agentbus connect say how a plan turn gets
+// its login since 0.6.11, in the same words, and neither names the removed
+// Connect step or agentbus connect as a way to do it.
+func TestRemovedCommandsSayLogIn(t *testing.T) {
+	for name, msg := range map[string]string{"gatewayLocalRemoved": gatewayLocalRemoved, "connectRemoved": connectRemoved} {
+		if !strings.Contains(msg, logIn) || strings.Contains(msg, "Connect step") {
+			t.Errorf("%s: %q", name, msg)
+		}
+	}
 	if strings.Contains(gatewayLocalRemoved, "agentbus connect") {
 		t.Errorf("gatewayLocalRemoved still names the removed agentbus connect: %q", gatewayLocalRemoved)
-	}
-	if !strings.Contains(gatewayLocalRemoved, connectStep) {
-		t.Errorf("gatewayLocalRemoved does not name the cockpit Connect step: %q", gatewayLocalRemoved)
-	}
-	// connectRemoved is the vetted connect guidance (TestConnectRemoved locks
-	// its exact text), and the connect route exists (api.TestConnectRouteExists);
-	// the refusal shares connectRemoved's wording so the two cannot drift.
-	if !strings.Contains(connectRemoved, connectStep) {
-		t.Errorf("connectRemoved no longer uses %q; update gatewayLocalRemoved to match", connectStep)
 	}
 }
 

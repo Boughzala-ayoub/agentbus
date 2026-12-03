@@ -269,7 +269,7 @@ step_agents() {
     access=api
   else
     command -v claude >/dev/null 2>&1 || { why="--real needs claude on PATH"; return 1; }
-    connect_claude || return 1
+    claude_logged_in || return 1
     access=subscription
   fi
   api POST /api/v0/agents "{\"name\":\"Launch author\",\"harness\":\"claude\",\"access\":\"$access\"}"
@@ -282,38 +282,10 @@ step_agents() {
   [ "$code" = 201 ] && [ -n "$reviewer" ] || { why="saving the reviewer answered $code: $resp"; return 1; }
 }
 
-# connect_claude connects the person's Claude subscription to this check's
-# data folder, as Settings does: the link to open, then the code typed here.
-connect_claude() {
-  api POST /api/v0/subscriptions/claude/connect
-  [ "$code" = 202 ] || { why="connect answered $code: $resp"; return 1; }
-  n=0
-  link=
-  while [ "$n" -lt 30 ] && [ -z "$link" ]; do
-    sleep 1
-    api GET /api/v0/subscriptions/claude/connect
-    link=$(printf '%s' "$resp" | grep -o 'https://[^"]*' | head -n 1)
-    n=$((n + 1))
-  done
-  [ -n "$link" ] || { why="the login printed no link: $resp"; return 1; }
-  say "  Open this link, sign in, and paste the code it shows:"
-  say "  $link"
-  printf '  code: '
-  read -r answer < /dev/tty || { why="no code was typed"; return 1; }
-  api POST /api/v0/subscriptions/claude/connect/input "{\"line\":\"$answer\"}"
-  [ "$code" = 204 ] || { why="sending the code answered $code: $resp"; return 1; }
-  n=0
-  while [ "$n" -lt 60 ]; do
-    api GET /api/v0/subscriptions/claude/connect
-    case "$(field state)" in
-      connected) return 0 ;;
-      failed) why="the login failed: $resp"; return 1 ;;
-    esac
-    sleep 1
-    n=$((n + 1))
-  done
-  why="the login did not end in 60s"
-  return 1
+# claude_logged_in checks that Claude Code is logged in on this machine: a
+# plan turn uses the tool's own login, since Connect was removed (0.6.11).
+claude_logged_in() {
+  claude auth status >/dev/null 2>&1 || { why="claude is not logged in here: run claude auth login"; return 1; }
 }
 
 step_session() {

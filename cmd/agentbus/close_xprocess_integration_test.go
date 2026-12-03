@@ -24,7 +24,7 @@ func TestXProcCloseRebuildPreservesBase(t *testing.T) {
 			// This fake only edits files. Disable replay because it has no model
 			// conversation to continue; replay has separate process tests.
 			x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir()}
-			connectFake(t, x.serverHome, "claude")
+			loginFake(t)
 			env := append(os.Environ(), "AGENTBUS_HOME="+x.serverHome)
 			addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0", "-replay=false"}, env, reListening)
 			x.base, x.tok = "http://"+addr, readToken(t, x.serverHome)

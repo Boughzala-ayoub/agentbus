@@ -75,8 +75,9 @@ func setAskRule(t *testing.T, x *xproc) {
 
 // xEvent is one event of a session's record, kind and text.
 type xEvent struct {
-	Kind string `json:"kind"`
-	Text string `json:"text"`
+	Kind     string `json:"kind"`
+	Text     string `json:"text"`
+	Exchange string `json:"exchange"`
 }
 
 func (x *xproc) events(session string) []xEvent {

@@ -88,9 +88,13 @@ const maxRunsRetired = "-max-runs was retired in 0.6.7 and is ignored: turns you
 // 0.6.11.
 const capacityRetired = "-capacity was retired in 0.6.11 and is ignored: a machine's turns at once is set on its row on control (Settings, Machines, or PUT /api/v0/runners/{id}/turns-at-once); by default half its CPUs, 2 to 8, and a change holds with no restart"
 
-// connectRemoved is what agentbus connect says since 0.5: the cockpit's
-// Connect keeps a subscription's sign-in on control instead.
-const connectRemoved = "agentbus connect was removed in 0.5: connect a subscription in the cockpit (Agents, the agent's Connect step)."
+// connectRemoved is what agentbus connect says since 0.5. Since 0.6.11 a plan
+// turn uses its tool's own login on the machine that runs it (logIn).
+const connectRemoved = "agentbus connect was removed in 0.5: " + logIn + "."
+
+// logIn says how a plan turn gets its login since 0.6.11, in every message
+// that once sent the person to Connect.
+const logIn = "log in to the tool on the machine that runs it (claude auth login, codex login, or run agy), or give the agent a key in Settings"
 
 // parse reads a mode's command line into a config. It returns the exit code
 // 2 and writes why to stderr when the line is not one it takes.
@@ -215,10 +219,10 @@ func parse(args []string, home string, stderr io.Writer) (config, bool) {
 // by agentbus login, which the person approves.
 const enrollFileRemoved = "agentbus runner: -enroll-token-file was removed in 0.5.1: sign this machine in with agentbus login URL, and approve it on control's Runners page"
 
-// gatewayLocalRemoved is what agentbus runner -gateway local says since 0.5.10:
-// a runner holds no sign-in of its own. It gets its agents' credentials from
-// control, and runs each session in a home of its own, like every other runner.
-const gatewayLocalRemoved = "agentbus runner: -gateway local was removed in 0.5.10. A runner gets its agents' sign-ins from control: connect yours in the cockpit (Agents, the agent's Connect step). Run with -gateway server, or with no -gateway at all."
+// gatewayLocalRemoved is what agentbus runner -gateway local says since 0.5.10.
+// Every runner takes the same path: a key turn's key comes from control, and
+// a plan turn uses its tool's own login on the runner's machine (0.6.11).
+const gatewayLocalRemoved = "agentbus runner: -gateway local was removed in 0.5.10. For a plan turn, " + logIn + ". Run with -gateway server, or with no -gateway at all."
 
 // folderFlags is -folder, given once per folder.
 type folderFlags []string

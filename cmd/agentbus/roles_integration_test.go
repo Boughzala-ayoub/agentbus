@@ -83,7 +83,7 @@ func startProc(t *testing.T, bin, home, standInDir string, args ...string) *proc
 	t.Helper()
 	// Control holds the sign-in every turn uses (0.5.1).
 	if args[0] == "up" || args[0] == "server" {
-		connectFake(t, home)
+		loginFake(t)
 	}
 	p := &proc{log: filepath.Join(t.TempDir(), "out.log"), done: make(chan struct{})}
 	logf, err := os.Create(p.log)

@@ -29,7 +29,7 @@ import (
 func TestXProcTerminalSessionTurnsEndFailed(t *testing.T) {
 	bin := agentbusBinary(t)
 	home := t.TempDir()
-	connectFake(t, home, "claude")
+	loginFake(t)
 	folder := realTemp(t)
 	env := append(os.Environ(),
 		"AGENTBUS_HOME="+home,

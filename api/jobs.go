@@ -120,9 +120,9 @@ var runnerRoutes = []route{
 		doc: "Taken to running. cancel in the reply says the job was asked to stop. " +
 			"token is the attempt's turn token, minted by control: its agent's API token and nothing else. " +
 			"stand_in is the agent's model credential in place of its sign-in or key: a runner that holds no secret gives its agent this, and the relay swaps it for the real credential; it is good nowhere else, and not the turn token. Both work while the attempt is current, until the turn's child exits. " +
-			"attempt.own_login true says the turn runs on its tool's own login on the runner's machine: control sends no stand_in and no signin, the runner's gateway sends the agent's calls to the vendor and records them, and the runner sends them with the turn's record. " +
+			"attempt.own_login true says the turn runs on its tool's own login on the runner's machine: control sends no stand_in, the runner's gateway sends the agent's calls to the vendor and records them, and the runner sends them with the turn's record. Such an attempt gets signin only when the runner's report says the tool is not logged in there, and the runner then refuses the turn with it. " +
 			"Control decides it once, at the attempt's first start, and keeps it on the attempt: a start sent again answers the same. " +
-			"signin, when set, is why control can give the agent no credential now, such as connect your claude subscription in Settings: the runner refuses the turn with it before the agent starts. " +
+			"signin, when set, is why the agent cannot reach its model now, in a sentence that says what to do: a key control does not hold, or, with own_login, this runner's report saying the tool is not logged in here, such as Codex isn't logged in on build-box. Run `codex login` there, or give this agent a key. The runner refuses the turn with it before the agent starts. " +
 			"agent_names are the saved agents' names by id, which a runner uses where a turn names the earlier turns' agents.",
 		body:    jobs.AttemptCall{},
 		replies: []reply{ok(200, jobs.AttemptStarted{}, "Running."), badRequest, noAttempt, staleReply, storeFailed},

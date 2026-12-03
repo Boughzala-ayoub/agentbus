@@ -64,6 +64,9 @@ type route struct {
 	// versioned routes send the setting's version in ETag, and a write takes
 	// it back in If-Match (settings.go).
 	versioned bool
+	// deprecated marks the route deprecated in the spec: it still answers,
+	// and leaves the spec in a later release.
+	deprecated bool
 	// tools are the default tools this route ships, for POST /api/v0/mcp
 	// (tools.go). None: the route ships no default tool.
 	tools []tool

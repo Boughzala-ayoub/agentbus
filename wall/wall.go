@@ -473,8 +473,10 @@ type Spec struct {
 	// Read are folders in Own the turn reads but never writes: the folder of
 	// AgentBus's API client on its PATH.
 	Read []string
-	// Hide are files no process in the wall reads: the harness's own sign-in
-	// files, so the agent reaches its model through Connect's stand-in.
+	// Hide are files no process in the wall reads: on a turn on a key, the
+	// tool's own login files, so the agent reaches its model only through
+	// control's stand-in. A turn on the tool's own login hides none
+	// (run.wallHide).
 	Hide []string
 	// NoSockets closes Unix sockets in the wall (Docker, ssh-agent): the
 	// shape a runner builds where the open one lets a command make a user

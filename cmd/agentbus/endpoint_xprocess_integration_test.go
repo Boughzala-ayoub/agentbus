@@ -23,7 +23,6 @@ func TestUpWithAnthropicBaseURLRunsClaude(t *testing.T) {
 	t.Parallel() // its own up, runner and data folder
 	bin := agentbusBinary(t)
 	home := t.TempDir()
-	connectFake(t, home, "claude")
 	v, vendorURL := newVendor(t)
 	// The endpoint the service's environment names: it must get nothing.
 	var elsewhere atomic.Int32
@@ -37,6 +36,7 @@ func TestUpWithAnthropicBaseURLRunsClaude(t *testing.T) {
 	report := filepath.Join(scratch, "report")
 	env := append(os.Environ(),
 		"AGENTBUS_HOME="+home,
+		"AGENTBUS_FAKE_AUTH_EXIT=0", "CLAUDE_CODE_OAUTH_TOKEN="+fakeSubscription,
 		"PATH="+fakeAgentDir(t, "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"AGENTBUS_FAKE_AGENT=1",
 		"ANTHROPIC_BASE_URL="+other.URL,

@@ -187,7 +187,7 @@ func TestXProcOlderRunnerRefused(t *testing.T) {
 		t.Fatalf("login of protocol 8: %d %s", code, body)
 	}
 	// A machine that joined under this release, then ran an older one.
-	code, body = post("/api/v0/runner/login", "", `{"name":"old","capacity":1,"protocol":9}`)
+	code, body = post("/api/v0/runner/login", "", `{"name":"old","capacity":1,"protocol":10}`)
 	var started jobs.LoginStarted
 	if code != 201 || json.Unmarshal([]byte(body), &started) != nil {
 		t.Fatalf("login: %d %s", code, body)
@@ -201,7 +201,7 @@ func TestXProcOlderRunnerRefused(t *testing.T) {
 		t.Fatalf("heartbeat of protocol 8: %d %s", code, body)
 	}
 	code, body = post("/api/v0/runner/take", started.Token, `{"wait_ms":0,"protocol":8,"lane":"interactive"}`)
-	if code != 400 || !strings.Contains(body, "another runner protocol than control (9): run the same agentbus release on both") {
+	if code != 400 || !strings.Contains(body, "another runner protocol than control (10): run the same agentbus release on both") {
 		t.Fatalf("take of protocol 8: %d %s", code, body)
 	}
 	// Its next heartbeat names no protocol, and leaves the refusal on.

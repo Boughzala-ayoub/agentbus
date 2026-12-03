@@ -130,9 +130,10 @@ type Config struct {
 	// it (jobs.Server.TurnGrant).
 	// Nil: only this process's own turns have tokens.
 	RunnerTokens func(tok string) (run.Grant, bool)
-	// Subscriptions connects the person's own subscriptions on control, for
-	// their runners (subscriptions.go). Nil: none here.
-	Subscriptions *credentials.Manager
+	// Subscriptions is control's subscriptions folder: the keys set in
+	// Settings, and the token files a Connect kept before 0.6.11, which are
+	// listed but never read or removed (subscriptions.go). Nil: none here.
+	Subscriptions *credentials.Subscriptions
 	// Models are where GET /api/v0/harnesses/{id}/models reads each list.
 	// Nil: it lists none.
 	Models *ModelSources

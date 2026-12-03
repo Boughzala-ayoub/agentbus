@@ -335,9 +335,11 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// budget is the policy key context.history_budget, and the compaction
 	// points are facts of each harness, not settings. 85 with PUT
 	// /api/v0/runners/{id}/turns-at-once, which sets a machine's turns at
-	// once on its row (0.6.11), and starts no turn.
-	if len(ops) != 85 {
-		t.Errorf("%d endpoints, want 85: %v", len(ops), ops)
+	// once on its row (0.6.11), and starts no turn. 80 without Connect's four
+	// routes and DELETE /api/v0/subscriptions/{id} (his call, 2026-12-03:
+	// Connect removed with no 410 period, its token files left untouched).
+	if len(ops) != 80 {
+		t.Errorf("%d endpoints, want 80: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",

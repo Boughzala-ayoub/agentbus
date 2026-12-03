@@ -29,11 +29,6 @@ func TestMain(m *testing.M) {
 	if d := os.Getenv(launchDirEnv); d != "" {
 		fakeLaunch(d)
 	}
-	// With AGENTBUS_FAKE_APP_SERVER set, asked app-server it is codex's
-	// model server (models_integration_test.go).
-	if a := os.Args[1:]; os.Getenv("AGENTBUS_FAKE_APP_SERVER") == "1" && len(a) > 0 && a[len(a)-1] == "app-server" {
-		fakeAppServer()
-	}
 	// With AGENTBUS_FAKE_AGY_MODELS set, asked models it is agy's listing
 	// (models_integration_test.go).
 	if a := os.Args[1:]; os.Getenv("AGENTBUS_FAKE_AGY_MODELS") != "" && len(a) > 0 && a[len(a)-1] == "models" {
@@ -580,7 +575,22 @@ func fakeAgent() {
 // argument, as a JSON string's inside.
 func fakePrompted(b string) string {
 	q, _ := json.Marshal(os.Args[len(os.Args)-1])
-	return strings.ReplaceAll(b, "@PROMPT@", string(q[1:len(q)-1]))
+	b = strings.ReplaceAll(b, "@PROMPT@", string(q[1:len(q)-1]))
+	// @FILL@ is AGENTBUS_FAKE_FILL bytes of "<&> ", for a call bigger
+	// than an environment variable can hold.
+	if n, _ := strconv.Atoi(os.Getenv("AGENTBUS_FAKE_FILL")); n > 0 {
+		b = strings.ReplaceAll(b, "@FILL@", strings.Repeat("<&> ", n/4))
+	}
+	// @MANY@ is AGENTBUS_FAKE_MANY short user messages, comma-separated, for
+	// a call of many small pieces.
+	if n, _ := strconv.Atoi(os.Getenv("AGENTBUS_FAKE_MANY")); n > 0 {
+		ms := make([]string, n)
+		for i := range ms {
+			ms[i] = `{"role":"user","content":"m` + strconv.Itoa(i) + `"}`
+		}
+		b = strings.ReplaceAll(b, "@MANY@", strings.Join(ms, ","))
+	}
+	return b
 }
 
 // fakeClaudeCallAfter is AGENTBUS_FAKE_CALL_AFTER's call.
@@ -623,6 +633,11 @@ func fakeCodexCall(b string) {
 	}
 	if base == "" {
 		return
+	}
+	// On its own login (no provider key), codex sends the token of its own
+	// auth.json; the fake reads it from AGENTBUS_FAKE_CODEX_LOGIN.
+	if key == "" {
+		key = os.Getenv("AGENTBUS_FAKE_CODEX_LOGIN")
 	}
 	req, _ := http.NewRequest("POST", base+"/responses", strings.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")

@@ -37,7 +37,6 @@ import (
 	"time"
 
 	"github.com/staysup/agentbus/event"
-	"github.com/staysup/agentbus/jobs"
 )
 
 // agentbusBinary builds the real agentbus binary once per test run and returns
@@ -130,9 +129,8 @@ type xproc struct {
 }
 
 // startServer builds the binary, starts agentbus server in its own process and
-// waits until it is listening. connectFake gives control a subscription, as the
-// cockpit's Connect would, so a runner with -gateway server can relay its
-// agents' calls.
+// waits until it is listening. Every runner it adds is logged in to the fake
+// tools (fakeLoginVars), in a HOME of the test's own.
 func startServer(t *testing.T, harnesses ...string) *xproc {
 	t.Helper()
 	return startServerEnv(t, nil, harnesses...)
@@ -142,8 +140,15 @@ func startServer(t *testing.T, harnesses ...string) *xproc {
 // such as a HOME of its own, so control and a runner stand for two machines.
 func startServerEnv(t *testing.T, extra []string, harnesses ...string) *xproc {
 	t.Helper()
-	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir()}
-	connectFake(t, x.serverHome, harnesses...)
+	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir(), agentEnv: fakeLoginVars(t)}
+	// A turn on its tool's own login sends its calls from the runner's
+	// gateway to the vendor: a fake vendor control is pointed at, the
+	// runner's machine is pointed at too.
+	for _, kv := range extra {
+		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "AGENTBUS_TEST_") && strings.HasSuffix(k, "UPSTREAM") {
+			x.agentEnv = append(x.agentEnv, kv)
+		}
+	}
 	env := append(append(os.Environ(), "AGENTBUS_HOME="+x.serverHome), extra...)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0"}, env, reListening)
 	x.base = "http://" + addr
@@ -157,8 +162,10 @@ func startServerEnv(t *testing.T, extra []string, harnesses ...string) *xproc {
 // vendor cannot do in a test.
 func startServerUpstream(t *testing.T, upstream string, harnesses ...string) *xproc {
 	t.Helper()
-	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir()}
-	connectFake(t, x.serverHome, harnesses...)
+	// A turn on its tool's own login sends its calls from the runner's
+	// gateway to the vendor: the runner's machine is pointed at the fake too.
+	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir(),
+		agentEnv: append(fakeLoginVars(t), "AGENTBUS_TEST_UPSTREAM="+upstream)}
 	env := append(os.Environ(), "AGENTBUS_HOME="+x.serverHome, "AGENTBUS_TEST_UPSTREAM="+upstream)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0"}, env, reListening)
 	x.base = "http://" + addr
@@ -172,8 +179,8 @@ func startServerUpstream(t *testing.T, upstream string, harnesses ...string) *xp
 // each vendor's calls reach only that vendor.
 func startServerTwoUpstreams(t *testing.T, anthropic, chatgpt string, harnesses ...string) *xproc {
 	t.Helper()
-	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir()}
-	connectFake(t, x.serverHome, harnesses...)
+	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir(),
+		agentEnv: append(fakeLoginVars(t), "AGENTBUS_TEST_UPSTREAM="+anthropic, "AGENTBUS_TEST_CHATGPT_UPSTREAM="+chatgpt)}
 	env := append(os.Environ(), "AGENTBUS_HOME="+x.serverHome,
 		"AGENTBUS_TEST_UPSTREAM="+anthropic, "AGENTBUS_TEST_CHATGPT_UPSTREAM="+chatgpt)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0"}, env, reListening)
@@ -739,12 +746,12 @@ func TestXProcCodexRunTimeCmdIsHeld(t *testing.T) {
 	})
 }
 
-// Vendor isolation end to end across processes (rule 3): an agent's call
-// carries a stand-in the relay swaps for control's own sign-in and sends to
-// the one vendor the path names. A claude turn's model call reaches only the
-// Anthropic upstream and a codex turn's only the ChatGPT upstream, each with
-// control's credential (never the stand-in abs_ or the turn token abr_), and
-// neither reaches the other. Covers the isolation the retired -gateway local
+// Vendor isolation end to end across processes (rule 3): a plan turn's call
+// goes from the runner's gateway to the one vendor the path names, on the
+// tool's own login. A claude turn's model call reaches only the Anthropic
+// upstream and a codex turn's only the ChatGPT upstream, each with the tool's
+// own login (never a stand-in abs_ or the turn token abr_), and neither
+// reaches the other. Covers the isolation the retired -gateway local
 // codex tests checked, now on the one gateway path.
 func TestXProcEachVendorPathReachesOnlyItsVendor(t *testing.T) {
 	var mu sync.Mutex
@@ -797,9 +804,10 @@ func TestXProcEachVendorPathReachesOnlyItsVendor(t *testing.T) {
 	}
 	// Each carried control's credential, never the stand-in or the turn token.
 	for _, got := range []string{a[0], c[0]} {
-		auth := strings.TrimPrefix(strings.Fields(got + " ")[1], "Bearer ")
-		if strings.HasPrefix(auth, jobs.StandInPrefix) || strings.HasPrefix(auth, "abr_") || auth == "" {
-			t.Fatalf("vendor saw %q: want control's credential, not a stand-in or turn token", got)
+		_, auth, _ := strings.Cut(got, " ")
+		auth = strings.TrimPrefix(auth, "Bearer ")
+		if auth != fakeSubscription {
+			t.Fatalf("vendor saw %q: want the tool's own login, not a stand-in or turn token", got)
 		}
 	}
 }

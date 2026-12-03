@@ -68,11 +68,6 @@ type Launch struct {
 	Path string
 	Env  []string
 	Args []string
-	// HomeFiles are files the child needs in the session's own home, by
-	// path in it, such as agy's placeholder sign-in (harness.HomeFiles).
-	// They are written before every turn, and a turn with them that has no
-	// home of its own does not start: they would land in this user's home.
-	HomeFiles map[string][]byte
 }
 
 // Wire returns the Launch for agent, with baseURL reaching it through the
@@ -383,10 +378,16 @@ type Request struct {
 	// real one. It is never Token: an agent sends its sign-in to its vendor
 	// directly too, and the turn token opens control's API.
 	StandIn string
-	// Signin, when set, is why control can give this turn's agent no
-	// credential now, such as "connect your claude subscription in
-	// Settings": the turn is refused with it, after a missing program and
-	// before anything is stored.
+	// OwnLogin says the turn runs on its tool's own login on this machine
+	// (jobs.AttemptStarted's attempt.own_login): it runs in the real home of
+	// the runner's user, on every runner, so the tool finds its login there,
+	// and the wall hides none of the tool's own login files from it. The
+	// data folder stays hidden. A turn on a key keeps today's home and wall.
+	OwnLogin bool
+	// Signin, when set, is why this turn's agent cannot reach its model now,
+	// such as "Codex isn't logged in on build-box. Run `codex login` there,
+	// or give this agent a key.": the turn is refused with it, after a
+	// missing program and before anything is stored.
 	Signin string
 	// Settings, when set, are the settings this turn runs under, as control
 	// took them when the turn's attempt started (jobs.AttemptStarted): its
@@ -538,7 +539,7 @@ func (e *Engine) Start(req Request) (*Turn, error) {
 	return e.start(turn{harness: req.Harness, folder: req.Folder, continuity: continuity, context: context, folderRef: req.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, sandbox: req.Copy && req.Sandbox, cache: req.Cache, session: id, id: req.Turn,
 		model: model, prompt: req.Prompt, key: req.IdempotencyKey,
 		agentID: req.AgentID, access: req.Access, keyEnv: req.KeyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
-		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
+		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, ownLogin: req.OwnLogin, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
 		settings: req.Settings, rulesErr: req.RulesError})
 }
 
@@ -683,6 +684,18 @@ func (e *Engine) next(req Request) (*Turn, error) {
 			return fail(storeFailed)
 		}
 	}
+	// A turn on its tool's own login runs in the real home (Request.OwnLogin),
+	// a key turn in the session's clean home. The vendor keeps a resume in
+	// the home its turn ran in, so a turn whose home may differ from its last
+	// turn's gets the earlier turns as text instead (design decided 15;
+	// resumeElsewhere).
+	if continuity == ByResume && c.ResumeID != "" && e.cfg.Homes != "" {
+		if _, clean := e.ownHome(session); resumeElsewhere(clean, e.cfg.Personal, req.OwnLogin, c.ResumeOwnLogin) {
+			if continuity, context, err = e.asText(session, len(req.Prompt), transcriptRanHead); err != nil {
+				return fail(storeFailed)
+			}
+		}
+	}
 	// The vendor's resume carries the conversation only with a resume_id,
 	// and only for a session that never used own replay: after it, as after
 	// a restart with -replay=false, the resume_id names only the last
@@ -714,7 +727,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 		recoveredFrom: recovered, recoveredWhy: recoveredWhy, continuity: continuity, model: model,
 		prompt: req.Prompt, context: context, key: req.IdempotencyKey,
 		agentID: agentID, access: access, keyEnv: keyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
-		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
+		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, ownLogin: req.OwnLogin, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
 		settings: req.Settings, rulesErr: req.RulesError}
 	if continuity != ByResume {
 		// A fresh child: the history comes from the gateway (replay), or
@@ -827,6 +840,7 @@ type turn struct {
 	depth                    int
 	token, apiURL            string                     // control's token for the turn and its API (Request.Token)
 	standIn                  string                     // the child's model credential (Request.StandIn); "" for its own
+	ownLogin                 bool                       // the turn runs on its tool's own login (Request.OwnLogin)
 	signin                   string                     // why control has no credential for the agent now
 	allowOnce                []string                   // command lines allowed once for this turn, from an earlier card
 	recorded                 func(session string) error // Request.Recorded
@@ -964,30 +978,28 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	hostEnv := append([]string(nil), cmd.Env...)
 	// Personal (agentbus up): an ordinary turn runs in the person's real home,
 	// so their setup comes along. A clean home is still used when the turn needs
-	// one: a whole-process wall has no home of its own to wall (a legacy
-	// toggle), a harness whose relay writes a home file must not write it into
-	// the person's home, and a continuation of a session that already has a
-	// clean home keeps using it (a session created before this change). A
-	// compute runner (Personal false) always runs in a clean per-session home.
+	// one: a continuation of a session that already has a clean home keeps
+	// using it (a session created before this change). A compute runner
+	// (Personal false) runs a turn on a key in a clean per-session home.
 	needsCleanHome := !e.cfg.Personal
-	// makeClean tells e.home to make the home when it is not there. A first turn
-	// always makes its own; a personal continuation that NEWLY needs a clean one
-	// (it ran in the real home, then a later turn runs a harness whose relay
-	// writes a home file) must make it too — e.home leaves a continuation with no
+	// makeClean tells e.home to make the home when it is not there: a first
+	// turn makes its own, and so does any turn of a compute runner, whose
+	// session may have started on its tool's own login in the real home
+	// (0.6.11). On a personal runner e.home leaves a continuation with no
 	// home in the real home.
-	makeClean := !t.next
+	makeClean := !t.next || !e.cfg.Personal
 	if e.cfg.Personal {
-		needNew := len(l.HomeFiles) > 0
 		existingClean := false
 		if e.cfg.Homes != "" && t.next {
 			_, existingClean = e.ownHome(t.session)
 		}
-		needsCleanHome = needNew || existingClean
-		makeClean = makeClean || needNew
+		needsCleanHome = existingClean
 	}
 	// A command line runs in the runner's own home, as the runner's own
-	// commands do: its build and package caches are the runner user's.
-	if noModel {
+	// commands do: its build and package caches are the runner user's. A turn
+	// on its tool's own login runs there too, on every runner: that is where
+	// the login is (design 5.3), and a clean home holds none.
+	if noModel || t.ownLogin {
 		needsCleanHome = false
 	}
 	if e.cfg.Homes != "" && needsCleanHome {
@@ -1005,13 +1017,18 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			return nil, refuse(http.StatusInternalServerError, "the turn's home folder could not be made, so the turn did not start")
 		}
 	}
-	if len(l.HomeFiles) > 0 {
-		if why, err := e.writeHome(t.session, l.HomeFiles); err != nil {
-			e.cfg.Logf("run.refused agent=%s reason=%s", t.harness, why)
-			return nil, refuse(http.StatusBadRequest, err.Error())
-		}
+	// Where the tool keeps its models cache for this turn: the session's own
+	// home, or the real home of a turn on its tool's own login. Empty reads
+	// none after the turn (readModels).
+	modelsDir := ""
+	if (e.cfg.Homes != "" && needsCleanHome) || t.ownLogin {
+		// The child runs in the turn's folder (cmd.Dir is set from it
+		// later, below), so a relative config folder is under it.
+		modelsDir = configDir(h.Info(), cmd.Env, t.folder)
 	}
-	if why := e.copyHomeFiles(perm, t.session); why != "" {
+	// home_files go into a session's own home; a turn in the real home has
+	// the real files.
+	if why := e.copyHomeFiles(perm, t.session, !t.ownLogin); why != "" {
 		e.cfg.Logf("run.refused agent=%s reason=home_files", t.harness)
 		return nil, refuse(http.StatusBadRequest, why+", so the turn did not start. Fix it on this runner, or change Home files in the cockpit's Settings.")
 	}
@@ -1098,15 +1115,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			}
 			cmd.Env = setEnv(cmd.Env, cacheVars(t.cache))
 		}
-		// The CLI's real login file (under the host HOME) and, in a clean
-		// session home, that home's too, are hidden, so neither the host
-		// token nor a stale one is read and Connect's stand-in is used.
-		hide := harness.LoginFiles(h, hostEnv)
-		for _, f := range harness.LoginFiles(h, cmd.Env) {
-			if !slices.Contains(hide, f) {
-				hide = append(hide, f)
-			}
-		}
+		hide := wallHide(h, hostEnv, cmd.Env, t.ownLogin)
 		var deny, own []string
 		var data string
 		if e.cfg.WallDeny != nil {
@@ -1236,7 +1245,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	// folder, and a store that cannot write starts nothing.
 	if _, _, err := e.cfg.Store.Append(event.Event{ID: newEventID(), Kind: event.RunStarted,
 		Time: e.cfg.Now().UTC(), Session: t.session, Turn: t.id, Hold: holdID, Harness: t.harness, Folder: t.folder, FolderRef: t.folderRef,
-		AgentID: t.agentID, Access: t.access, KeyEnv: t.keyEnv, Model: t.model, Continuity: runContinuity}); err != nil {
+		AgentID: t.agentID, Access: t.access, KeyEnv: t.keyEnv, Model: t.model, Continuity: runContinuity, OwnLogin: t.ownLogin}); err != nil {
 		return nil, storeFailed
 	}
 	// run.started is stored, so on any failure below the hold must close,
@@ -1382,7 +1391,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			// The session reads open until the next start.
 			e.cfg.Logf("run.unclosed session=%s turn=%s hold=%s reason=store", t.session, t.id, holdID)
 		}
-		e.readModels(t.session, t.harness)
+		e.readModels(t.harness, modelsDir)
 		e.runs.release(cmd, t.session)
 		res.end = Ended{ExitCode: code, Stopped: stopped, Unsettled: unsettled}
 		res.end.Output, res.end.OutputBytes = output, outputBytes
@@ -1396,7 +1405,10 @@ func (e *Engine) start(t turn) (*Turn, error) {
 // longer lists (homefiles.CopyGrants), or says why it cannot (fixed wording). A
 // session with no home of its own gets none, since they would land in this
 // user's own home: a service without homes, or a session begun before them.
-func (e *Engine) copyHomeFiles(p settings.Policy, session string) string {
+func (e *Engine) copyHomeFiles(p settings.Policy, session string, inOwnHome bool) string {
+	if !inOwnHome {
+		return ""
+	}
 	if e.cfg.Homes == "" || !SessionShape.MatchString(session) {
 		if len(p.HomeFiles) > 0 {
 			e.cfg.Logf("run.home_files session=%s left_out=no_homes", session)
@@ -1893,4 +1905,44 @@ func (s turnSink) Emit(ev event.Event) {
 		}
 	}
 	s.next.Emit(ev)
+}
+
+// wallHide are the files a walled turn of h reads nothing of: the tool's own
+// login files, under the runner's real home (hostEnv) and, in a clean session
+// home, that home's too (env), so a turn on a key reaches its model through
+// control's stand-in only. A turn on the tool's own login (ownLogin) hides
+// none of them: it uses that login, as the tool does in a terminal (design
+// 5.3). AgentBus's data folder is hidden from every turn apart from this
+// (Wall.Data).
+func wallHide(h harness.Harness, hostEnv, env []string, ownLogin bool) []string {
+	if ownLogin {
+		return nil
+	}
+	hide := harness.LoginFiles(h, hostEnv)
+	for _, f := range harness.LoginFiles(h, env) {
+		if !slices.Contains(hide, f) {
+			hide = append(hide, f)
+		}
+	}
+	return hide
+}
+
+// resumeElsewhere says a turn's vendor resume may be in another home than the
+// one the turn runs in. clean says the session has a clean home now, and
+// personal that the runner is a personal one, where a key turn with no clean
+// home runs in the real home; on a compute runner a key turn always runs in
+// its clean home, made when missing. A turn on its tool's own login runs in
+// the real home. lastOwn says the run that gave the resume ran on its own
+// login (its run.started's own_login). A plan turn now (nowOwn) never takes
+// the resume when a clean home is there, whatever lastOwn says: some turn ran
+// in that home, and a session from before 0.6.11 ran its plan turns there.
+func resumeElsewhere(clean, personal, nowOwn, lastOwn bool) bool {
+	if nowOwn {
+		// The last turn ran in a clean home when one is there, or when it
+		// was a key turn of a compute runner, whose home may be gone now.
+		return clean || (!personal && !lastOwn)
+	}
+	nowClean := clean || !personal
+	lastClean := clean && !lastOwn
+	return nowClean != lastClean
 }

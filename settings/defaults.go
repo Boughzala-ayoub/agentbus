@@ -77,8 +77,8 @@ var upgradeSteps = []upgradeStep{
 	// retired: a "!" is a message to the session's agent.
 	{Key: "commands", Retired: true},
 	// 0.5.1: subscriptions_on_runners is retired: a machine joins only when
-	// the person approves its code, so every runner is theirs, and a
-	// subscription connected on control is used on all of them.
+	// the person approves its code, so every runner is theirs. (Since 0.6.11
+	// a plan turn uses its tool's own login on each machine.)
 	{Key: "subscriptions_on_runners", Retired: true},
 	// 0.5.1: agent_api.continue is retired with the continue_session tool
 	// (his call, 2026-11-12): a turn's token never continues a session;

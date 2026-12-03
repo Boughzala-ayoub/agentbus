@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/staysup/agentbus/applied"
+	"github.com/staysup/agentbus/body"
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/store"
@@ -112,3 +113,12 @@ func TestApprovalAllowed(t *testing.T) {
 		}
 	}
 }
+
+func (r recStub) InTurn(string, string, string) (bool, error) { return false, nil }
+func (r recStub) KeepCall(body.Call) error                    { return nil }
+func (r recStub) KeepReply(body.Reply) error                  { return nil }
+func (r recStub) PieceBytes(string) ([]byte, bool, error)     { return nil, false, nil }
+
+func (r recStub) ExchangeElsewhere(string, string, string) (bool, error) { return false, nil }
+func (r recStub) KeepPiece(string, []byte) (bool, error)                 { return false, nil }
+func (r recStub) AppendOnceAll(evs []event.Event) ([]bool, error)        { return make([]bool, len(evs)), nil }

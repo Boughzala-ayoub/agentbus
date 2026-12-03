@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/staysup/agentbus/credentials"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/redact"
 )
@@ -144,21 +143,14 @@ func TestAcceptedTurnTokenIsPinned(t *testing.T) {
 	}
 }
 
-// Codex round 6, P2 #2: the tokens control mints for a turn and for a
-// listing of models are kept until the process stops, however many newer
-// values come after them.
+// Codex round 6, P2 #2: the tokens control mints for a turn are kept until
+// the process stops, however many newer values come after them.
 func TestMintedTokensArePinned(t *testing.T) {
 	s, rn, a := runningAttempt(t)
 	tok := s.mint(rn.ID, a.ID, a.Number)
 	stand := s.standIn(rn.ID, a.ID, a.Number)
-	ls := &Server{cfg: Config{Relay: map[string]Upstream{"chatgpt": {Access: credentials.AccessSubscription, Harness: "codex"}}}}
-	_, listing, end, ok := ls.ModelsToken("codex")
-	if !ok {
-		t.Fatal("no listing")
-	}
-	defer end()
 	crowd()
-	for what, v := range map[string]string{"a turn token": tok, "a stand-in": stand, "a listing token": listing} {
+	for what, v := range map[string]string{"a turn token": tok, "a stand-in": stand} {
 		if got := redact.Known.Hide(v); got != redact.Marker {
 			t.Errorf("%s was forgotten: %q", what, got)
 		}
