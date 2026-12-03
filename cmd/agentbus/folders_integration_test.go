@@ -54,7 +54,12 @@ func TestFoldersLeaveOutCopies(t *testing.T) {
 		if strings.Contains(raw, folders.Ref(f)) || strings.Contains(raw, filepath.Base(f)) {
 			t.Errorf("the copy %s is listed: %s", f, raw)
 		}
-		if got, ok := svc.folders.Path(folders.Ref(f)); !ok || got != f {
+		// Still in folders.json, which the runner owns: control never opens it.
+		again, err := folders.Open(filepath.Join(home, "folders.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := again.Path(folders.Ref(f)); !ok || got != f {
 			t.Errorf("the copy %s is no longer registered", f)
 		}
 	}

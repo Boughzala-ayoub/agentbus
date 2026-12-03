@@ -9,6 +9,9 @@ import (
 	"github.com/staysup/agentbus/workspace"
 )
 
+// MethodOverlay names an overlay copy, which no copy here is.
+const MethodOverlay = "overlay"
+
 // overlayBackend is Linux only: overlayfs is a Linux filesystem.
 type overlayBackend struct{}
 

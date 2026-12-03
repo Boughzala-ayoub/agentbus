@@ -223,12 +223,10 @@ func (a *API) readsWorkspace(g run.Grant, ws ids.WorkspaceID) (bool, error) {
 	return a.machineOf(other) == a.machineOf(own), nil
 }
 
-// machineOf is the machine a workspace's folders are on: its connector, or this
-// service's own machine when the record names none.
+// machineOf is the machine a workspace's folders are on, as its record names
+// it. Control has no machine of its own, so a workspace recorded with none
+// (one made before machines were named) is on no machine a reach holds.
 func (a *API) machineOf(ws store.Workspace) string {
-	if ws.Machine == "" && a.cfg.Folders != nil {
-		return a.cfg.Folders.Machine()
-	}
 	return ws.Machine
 }
 

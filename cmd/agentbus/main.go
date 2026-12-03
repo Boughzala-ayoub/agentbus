@@ -600,20 +600,20 @@ func start(c config) (*service, error) {
 	// The saved agents live with the queue: where turns are asked for, not
 	// where they run.
 	var saved *agents.Store
-	// The folders this machine holds, its runner's: in up and in a runner,
-	// where the folders are. In up the API and the jobs routes hand it the
-	// paths they are sent, and keep only references.
+	// The folders this machine holds: a runner's only, up's built-in one
+	// included. Control, in up as in server, never opens folders.json: it
+	// knows each machine's folders from that machine's report
+	// (DESIGN_0_6_11 3.1a).
 	var fr *folders.Registry
-	var issuer queue.FolderIssuer // nil, not a nil *folders.Registry, in server
-	var bs *blobs.Store           // the control plane's blob store (up, server)
-	var blobSweep *jobs.Sweeper   // and what cleans it
+	var bs *blobs.Store         // the control plane's blob store (up, server)
+	var blobSweep *jobs.Sweeper // and what cleans it
 	// Every model.responded is priced, and every turn.started of a run's
 	// session gets the run's agent and folder, before it is stored.
 	// The TurnSink names this service's own machine (the folder registry's),
-	// read lazily because fr opens below. "" on a server with no folders,
-	// which is right. Since 0.6.10 no gateway writes a turn.started, so the
-	// sink's turn.started branch (a gateway or hook session's direct
-	// workspace) is reached by no event this service makes.
+	// read lazily because fr opens below: a runner's. "" on control, which
+	// has no machine of its own. Since 0.6.10 no gateway writes a
+	// turn.started, so the sink's turn.started branch (a gateway or hook
+	// session's direct workspace) is reached by no event this service makes.
 	sink := cost.Sink{Table: cost.Default(), Next: engine.TurnSinkMachine(st, st, func() string {
 		if fr != nil {
 			return fr.Machine()
@@ -622,17 +622,13 @@ func start(c config) (*service, error) {
 	})}
 	// The relay's gateways, which record the runners' calls it carries.
 	var relayGws []*gateway.Gateway
-	if c.hasEngine() || c.mode == modeUp {
-		// up and its built-in runner, two processes, share the file (folders/).
+	if c.hasEngine() {
 		if fr, err = folders.Open(filepath.Join(c.home, "folders.json")); err != nil {
 			st.Close()
 			return nil, err
 		}
 		workdir, old := copyDirs(c.home)
 		fr.CopiesIn(append([]string{workdir}, old...)...)
-		if c.mode == modeUp {
-			issuer = fr
-		}
 		for _, f := range c.folders {
 			if _, err := fr.Register(f); err != nil {
 				st.Close()
@@ -659,15 +655,9 @@ func start(c config) (*service, error) {
 			st.Close()
 			return nil, err
 		}
-		// Jobs stored before folder references name paths: this machine's
-		// folders keep them, and the jobs keep references.
-		if issuer != nil {
-			if _, err := q.MigrateFolders(issuer); err != nil {
-				closeQ()
-				st.Close()
-				return nil, err
-			}
-		}
+		// A job stored before folder references still names a path: the
+		// runner that takes it registers it there (runner.folderPath), in up
+		// as in server.
 		// Every existing session gets a workspace.created, so a workspace's
 		// folder, machine and sandbox mode have one source from the first
 		// start of this build. The session's own id becomes its workspace id,
@@ -684,23 +674,21 @@ func start(c config) (*service, error) {
 			for _, w := range sessions {
 				// The queue holds the authoritative folder reference and
 				// machine of the session (the same SessionFolder askChecks
-				// reads); the folder registry resolves the reference to the
-				// person's real folder when this machine owns it. The
-				// session's own events are not used: for an isolated session
-				// they name the runner's scratch copy path, not the folder.
+				// reads). No path: control knows a folder by its reference
+				// and its machine's report only. The session's own events are
+				// not used: for an isolated session they name the runner's
+				// scratch copy path, not the folder.
 				ref, machine, _, err := q.SessionFolder(queue.DefaultTeam, w.Session)
 				if err != nil {
 					closeQ()
 					st.Close()
 					return nil, err
 				}
-				folder := queue.DisplayFolder(issuer, ref, machine)
 				seeds = append(seeds, store.WorkspaceSeed{
 					Session:   w.Session,
 					Sandbox:   w.Kind == queue.WorkspaceCopy || w.Kind == queue.WorkspaceWorktree,
 					Machine:   machine,
 					FolderRef: ref,
-					Folder:    folder,
 				})
 			}
 			if _, err := st.MigrateWorkspaces(seeds); err != nil {
@@ -782,7 +770,7 @@ func start(c config) (*service, error) {
 		}
 		js, err := jobs.New(jobs.Config{Queue: q, Token: token, EnrollToken: enrollToken, Version: build(debug.ReadBuildInfo()).Version,
 			Heartbeat: c.heartbeat, ProbeEvery: c.probeEvery, Agents: saved, Settings: cfgStore,
-			Folders: issuer, Blobs: bs, Sweeper: blobSweep, Record: st, Relay: relay, Credentials: creds})
+			Blobs: bs, Sweeper: blobSweep, Record: st, Relay: relay, Credentials: creds})
 		if err != nil {
 			closeQ()
 			st.Close()
@@ -975,7 +963,7 @@ func start(c config) (*service, error) {
 		}
 	}
 	acfg := api.Config{Store: st, Token: token, TurnsToken: turnsToken, Port: port, AnyHost: !loopback,
-		BaseURL: baseURL, Origin: c.origin, Hosts: c.hosts, Getenv: c.getenvOr(), Folders: issuer, Build: build(debug.ReadBuildInfo()),
+		BaseURL: baseURL, Origin: c.origin, Hosts: c.hosts, Getenv: c.getenvOr(), Build: build(debug.ReadBuildInfo()),
 		Queue: q, Jobs: runnerJobs, Engine: eng, TurnWait: c.turnWait, Agents: saved, Settings: cfgStore,
 		Tools: toolReg, Logf: svcLog.Printf}
 	if q != nil {

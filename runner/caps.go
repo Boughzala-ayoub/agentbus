@@ -43,11 +43,13 @@ func (r *Runner) caps(harnesses []harness.Report, walled *wall.Result) *queue.Ca
 			}
 		}
 	}
-	c := &queue.Capabilities{OS: runtime.GOOS, Arch: runtime.GOARCH, Isolation: isolation.Available(), CLIs: harnesses,
-		// Turns at once is the machine's row's on control, not the runner's:
-		// it reports its CPUs, which the row's default is worked out from
-		// (queue.DefaultTurnsAtOnce), and no turns.
-		Inventory: &queue.Inventory{FolderJobs: queue.Class{Total: queue.FolderCapacity}, CPUs: runtime.NumCPU()}}
+	c := &queue.Capabilities{OS: runtime.GOOS, Arch: runtime.GOARCH, CLIs: harnesses, Inventory: MachineInventory()}
+	if r.cfg.Workdir != "" {
+		// How this machine makes copies, worked out here (DESIGN_0_6_11
+		// 3.1b): control reads it and decides nothing of it.
+		why := isolation.OverlayHere(r.cfg.Workdir)
+		c.Copies = &queue.CopiesReport{Overlay: why == "", OverlayWhy: why}
+	}
 	if walled != nil {
 		c.Wall = &queue.WallReport{Engine: wall.Engine, Version: walled.Version, Levels: walled.Levels, Problem: walled.Problem, NoSockets: walled.NoSockets}
 	}
@@ -60,10 +62,43 @@ func (r *Runner) caps(harnesses []harness.Report, walled *wall.Result) *queue.Ca
 		// retires here when 0.5 runners are no longer served.
 		c.Connector = f.Machine()
 		for _, fo := range f.List(queue.MaxFolders) {
-			c.Folders = append(c.Folders, queue.FolderInfo{Ref: fo.Ref, Name: fo.Name})
+			info := queue.FolderInfo{Ref: fo.Ref, Name: fo.Name}
+			// The method a new copy of it gets here, as auto picks it.
+			if p, ok := f.Path(fo.Ref); ok && r.cfg.Workdir != "" {
+				plan := isolation.PlanFor(p, r.cfg.Workdir)
+				info.Method, info.Fallback = plan.Method, plan.Fallback
+			}
+			c.Folders = append(c.Folders, info)
 		}
 	}
 	return c
+}
+
+// MinTurnsAtOnce and MaxDefaultTurnsAtOnce bound a machine's default turns
+// at once.
+const (
+	MinTurnsAtOnce        = 2
+	MaxDefaultTurnsAtOnce = 8
+)
+
+// DefaultTurnsAtOnce is this machine's turns at once when nobody set one on
+// its row: half its logical CPUs, at least MinTurnsAtOnce and at most
+// MaxDefaultTurnsAtOnce. The runner works it out and reports it
+// (DESIGN_0_6_11 3.0); control only reads it.
+//
+// An agent process mostly waits on its model (about 60 MB each, measured on
+// a 10-core Mac, 2026-11-26), so the CPU count is a cautious stand-in for
+// what a machine can carry, not a measure of it.
+func DefaultTurnsAtOnce(cpus int) int {
+	return min(max(cpus/2, MinTurnsAtOnce), MaxDefaultTurnsAtOnce)
+}
+
+// MachineInventory is what this machine runs at once by default: its turns
+// at once (DefaultTurnsAtOnce), its folder jobs, and its CPUs. The runner
+// reports it, and agentbus login sends it before the machine's first report.
+func MachineInventory() *queue.Inventory {
+	n := runtime.NumCPU()
+	return &queue.Inventory{Turns: queue.Class{Total: DefaultTurnsAtOnce(n)}, FolderJobs: queue.Class{Total: queue.FolderCapacity}, CPUs: n}
 }
 
 // report probes the harnesses and beats, now and every interval, until ctx

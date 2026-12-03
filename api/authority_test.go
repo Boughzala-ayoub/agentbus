@@ -396,6 +396,7 @@ var agentRefusals = map[string]string{
 	`API.workspaceAuthority: agentNoWorkspace`:    limWhere,
 	`API.workspaceAuthority: agentPathRefused`:    limWhere,
 	`API.homeFiles: homeRefused`:                  limWhere,
+	`API.registerFolder: agentPathRefused`:        limWhere,
 	`API.createForkWorkspace: fromOutsideReach`:   limWhere,
 	`API.createForkWorkspace: fromNowTurns`:       limNoAgent, // the main token has no turn whose copy to record
 	// A shell turn (run_command): what POST /api/v0/commands held a command to.

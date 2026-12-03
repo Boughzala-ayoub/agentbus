@@ -384,19 +384,6 @@ func Names() []string {
 	return out
 }
 
-// Available are the backends this build can use, sorted: overlay only on
-// Linux, where it may still fall back to copy when the kernel refuses it.
-func Available() []string {
-	var out []string
-	for _, n := range Names() {
-		if n == Overlay && runtime.GOOS != "linux" {
-			continue
-		}
-		out = append(out, n)
-	}
-	return out
-}
-
 // For is the backend a new session in folder gets under the isolation
 // setting:
 //

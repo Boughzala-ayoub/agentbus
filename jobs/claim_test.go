@@ -27,8 +27,7 @@ func TestTwoTurnsAtOnceClaimOneCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, _ := testFolders(t)
-	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Folders: fr, Record: st})
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Record: st})
 	if err != nil {
 		t.Fatal(err)
 	}

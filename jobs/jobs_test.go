@@ -43,11 +43,7 @@ func newServerQWait(t *testing.T, maxWait time.Duration) (*httptest.Server, *que
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := testFolders(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: maxWait, Folders: fr})
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: maxWait})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +59,14 @@ func makeJob(t *testing.T, q *queue.Queue, spec queue.Spec) queue.Job {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msg := queue.ResolveFolders(&spec, fr); msg != "" {
-		t.Fatal(msg)
+	// A typed path is kept as its reference, as a folder job's runner
+	// registers it.
+	if spec.Folder != "" {
+		ref, err := fr.Register(spec.Folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec.Folder, spec.FolderRef, spec.Machine = "", ref, fr.Machine()
 	}
 	j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", spec, queue.Links{})
 	if err != nil {

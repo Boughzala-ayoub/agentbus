@@ -65,9 +65,15 @@ type Result struct {
 	Updates []UpdateResult `json:"updates,omitempty"`
 	// Snapshot, for a snapshot job: the snapshot it took.
 	Snapshot *SnapshotTaken `json:"snapshot,omitempty"`
-	// FolderRef, for a folder job: the reference the connector registered
-	// the typed folder under.
-	FolderRef string `json:"folder_ref,omitempty"`
+	// FolderRef, for a folder job: the reference the machine's runner
+	// registered the typed folder under; FolderRefs, each typed folder's,
+	// in order, for a job of several.
+	FolderRef  string   `json:"folder_ref,omitempty"`
+	FolderRefs []string `json:"folder_refs,omitempty"`
+	// Workspace, for a folder job that made a workspace
+	// (Spec.MakeWorkspace): the workspace control made once the folders were
+	// registered. Written by control's finisher, never by a runner.
+	Workspace string `json:"workspace,omitempty"`
 	// Home, for a home job: the usual config files its machine's home
 	// holds. Names, kinds and sizes only.
 	Home []HomeFile `json:"home,omitempty"`

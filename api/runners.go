@@ -28,18 +28,19 @@ type RunnerInfo struct {
 	Online      bool            `json:"online" doc:"It asked control for work in the last minute."`
 	LastSeen    time.Time       `json:"last_seen" doc:"When it last asked control for work."`
 	Enrolled    time.Time       `json:"enrolled" doc:"When it enrolled."`
-	Capacity    int             `json:"capacity" doc:"Its machine's turns at once: the most delegated turns it runs at once. The value set on its row (PUT /api/v0/runners/{id}/turns-at-once), or when nobody set one, half the CPUs it reported, at least 2 and at most 8. Turns the person sends are not counted."`
+	Capacity    int             `json:"capacity" doc:"Its machine's turns at once: the most delegated turns it runs at once. The value set on its row (PUT /api/v0/runners/{id}/turns-at-once), or when nobody set one, the default its runner reported (inventory.turns). Turns the person sends are not counted."`
 	CapacitySet bool            `json:"capacity_set" doc:"True when capacity is a value set on its row, by the person or carried over from a setting made before 0.6.11; false when it is the machine's default."`
 	Delegated   RunnerDelegated `json:"delegated" doc:"Its delegated turns (turns agents started): how many it may run at once, and how many it runs now."`
 	Labels      []string        `json:"labels" doc:"The labels it enrolled with. Empty when none."`
 	OS          string          `json:"os,omitempty" doc:"Its operating system, as Go names it, such as linux or darwin. Absent before its first report."`
 	Arch        string          `json:"arch,omitempty" doc:"Its processor, as Go names it, such as amd64 or arm64. Absent before its first report."`
 	// Harnesses: the runner's last probe of each harness.
-	Harnesses []RunnerProbe `json:"harnesses" doc:"Its last report of each CLI, in the order it reported them: one row per harness in the registry, and from 0.7.1 per custom agent. Empty for a connector, and before its first report."`
-	Wall      *RunnerWall   `json:"wall,omitempty" doc:"Its last probe of the wall it can put around a turn's processes. Absent before its first wall probe ends, and from a runner of a build before 0.6.9: such a runner takes no turn that must run in a wall."`
+	Harnesses []RunnerProbe       `json:"harnesses" doc:"Its last report of each CLI, in the order it reported them: one row per harness in the registry, and from 0.7.1 per custom agent. Empty for a connector, and before its first report."`
+	Copies    *queue.CopiesReport `json:"copies,omitempty" doc:"How it makes copies of folders, as its runner found: whether it can mount an overlay, and when not, why. Each folder's own method is in GET /api/v0/folders. Absent from a runner before 0.6.11."`
+	Wall      *RunnerWall         `json:"wall,omitempty" doc:"Its last probe of the wall it can put around a turn's processes. Absent before its first wall probe ends, and from a runner of a build before 0.6.9: such a runner takes no turn that must run in a wall."`
 	// The report's own facts (queue/report.go).
 	ReportedAt *time.Time       `json:"reported_at,omitempty" doc:"When control last heard that its report still stands, by control's clock: a report, or a beat naming the report's generation. The runner probes its CLIs every interval (a minute by default) and beats after each probe. Once this is 3 intervals old every row's login reads unknown with reason stale, though online may still be true: online says the machine asks for work, this says its report is fresh. Absent before its first report."`
-	Inventory  *queue.Inventory `json:"inventory,omitempty" doc:"What it can run at once, per class: folder_jobs and cpus as it reported them, and turns from its row on control (capacity). How many are used is counted by control (delegated). Absent before its first report, and from a runner of a build before 0.6.11."`
+	Inventory  *queue.Inventory `json:"inventory,omitempty" doc:"What it can run at once, per class, as its runner reported it: turns is the machine's own default turns at once, folder_jobs its folder jobs, cpus its CPUs. capacity is what holds now: a value set on its row, else this turns. How many are used is counted by control (delegated). Absent before its first report, and from a runner of a build before 0.6.11."`
 	Traits     []string         `json:"traits" doc:"Its yes-or-no qualities now, worked out from its report: OS_<GOOS>, ARCH_<GOARCH>, WALL_COPY and WALL_SANDBOX for the walls it can build, CLI_<NAME> for each CLI installed (NAME is the registry name in upper case) and CLI_<NAME>_LOGGED_IN for each whose login reads yes. A custom agent's row is named CUSTOM_<NAME>, and stands for CLI_<NAME>. Sorted. Empty while its report is not fresh: a trait is never read from a report too old to trust."`
 	// OlderProtocol: the refusal control keeps on the runner.
 	OlderProtocol int `json:"older_protocol,omitempty" doc:"Set when its last call was refused for speaking an older runner protocol: this machine runs an older AgentBus, and takes no work until it is updated there. Its rows then read unknown with reason older_agentbus. Absent when it speaks control's."`
@@ -198,10 +199,14 @@ func runnerInfo(rn queue.Runner, now time.Time) RunnerInfo {
 	}
 	v.OS, v.Arch, v.Machine = c.OS, c.Arch, c.MachineID()
 	if c.Inventory != nil {
-		// The turns class is the row's, never the report's (queue/atonce.go).
+		// As the runner reported it: turns is its default; capacity is
+		// what holds now, a person's value when one is set.
 		inv := *c.Inventory
-		inv.Turns = queue.Class{Total: rn.Capacity}
 		v.Inventory = &inv
+	}
+	if c.Copies != nil {
+		cp := *c.Copies
+		v.Copies = &cp
 	}
 	for _, row := range c.CLIs {
 		rd, signedIn := loginReading(rn.ReadCLI(row.Name, now))
@@ -301,7 +306,7 @@ func (a *API) removeRunner(w http.ResponseWriter, r *http.Request, id string) {
 
 // TurnsAtOnce is the body of PUT /api/v0/runners/{id}/turns-at-once.
 type TurnsAtOnce struct {
-	TurnsAtOnce *int `json:"turns_at_once" doc:"How many delegated turns the machine runs at once, 1 to 64; null returns it to its default, half its CPUs, 2 to 8."`
+	TurnsAtOnce *int `json:"turns_at_once" doc:"How many delegated turns the machine runs at once, 1 to 64; null returns it to the default its runner reports."`
 }
 
 // PUT /api/v0/runners/{id}/turns-at-once

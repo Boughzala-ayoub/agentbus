@@ -10,6 +10,7 @@ package main
 // fake.
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -178,17 +179,36 @@ func TestUpRecordsEveryRunnersCallsOnce(t *testing.T) {
 		t.Fatalf("the far runner's job %s %s", j.State, j.Result)
 	}
 	waitFor(t, "the far runner's call in up's record", func() bool { return calls(j.Session) >= 1 })
-	// up's own runner's turn.
-	code, out, raw := postRun(t, up, tok, map[string]any{"agent": "claude", "folder": t.TempDir(), "prompt": "hi"})
+	// up's own runner's turn. Two machines are online, so a typed folder
+	// names its machine: up's, the one that is not far's. up has no machine
+	// of its own on control; its built-in runner reports one, like far.
+	var list struct {
+		Runners []struct {
+			Machine string `json:"machine"`
+		} `json:"runners"`
+	}
+	if code, raw := getAPI(t, up, tok, "/api/v0/runners"); code != http.StatusOK || json.Unmarshal([]byte(raw), &list) != nil {
+		t.Fatalf("GET /api/v0/runners: %d %s", code, raw)
+	}
+	own := ""
+	for _, r := range list.Runners {
+		if r.Machine != "" && r.Machine != machine {
+			own = r.Machine
+		}
+	}
+	if own == "" {
+		t.Fatalf("no machine of up's own runner in %+v", list)
+	}
+	code, out, raw := postRun(t, up, tok, map[string]any{"agent": "claude", "folder": t.TempDir(), "machine": own, "prompt": "hi"})
 	if code != http.StatusAccepted {
 		t.Fatalf("turn: %d %s", code, raw)
 	}
-	own := out["session"].(string)
-	waitClosed(t, up.store, own)
+	ownSession := out["session"].(string)
+	waitClosed(t, up.store, ownSession)
 	if got := vendor.seen(); len(got) != 2 || got[0] != "/v1/messages Bearer "+fakeSubscription || got[1] != got[0] {
 		t.Fatalf("the vendor saw %v", got)
 	}
-	if far, mine := calls(j.Session), calls(own); far != 1 || mine != 1 {
+	if far, mine := calls(j.Session), calls(ownSession); far != 1 || mine != 1 {
 		t.Fatalf("up's record holds %d of the far runner's calls and %d of its own runner's, want one each", far, mine)
 	}
 }

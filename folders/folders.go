@@ -10,14 +10,17 @@
 // only to the runner that reports it (queue.Take), so a session runs on its
 // folder's machine. A runner that keeps its data folder keeps the id.
 //
-// Two processes of one data folder share the file: agentbus up registers the
-// folders a person names, and its runner, a process of its own, reads them.
-// Each read takes in what the other wrote (refresh), and each write merges
-// with the file under a lock beside it, so neither loses the other's folders.
+// The machine's runner is the file's one owner: it registers the folders a
+// person types (a folder job) and reports each to control by reference and
+// name, never by path. Should two processes of one data folder open the
+// file, each read takes in what the other wrote (refresh), and each write
+// merges with the file under a lock beside it, so neither loses the other's
+// folders.
 //
 // It imports nothing of the module. Control packages never import it
-// (cmd/agentbus/layers_test.go): in agentbus up the API reaches it through
-// an interface (queue.FolderIssuer) wired by the command.
+// (cmd/agentbus/layers_test.go), and control, in agentbus up as in agentbus
+// server, never opens the file: it knows a machine's folders from that
+// machine's report (queue.Folders).
 package folders
 
 import (

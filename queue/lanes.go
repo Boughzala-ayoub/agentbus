@@ -92,12 +92,13 @@ func (q *Queue) JobDelegated(team, id string) (bool, error) {
 }
 
 // laneFilter is Take's filter of the jobs of lane l, and how many places the
-// runner has in it: its capacity of folder jobs, its machine's turns at once
-// for delegated turns (atOnce, atonce.go), or -1 for no count.
-func laneFilter(l Lane, atOnce int) (kinds string, places int) {
+// runner has in it: the folder jobs its report says it runs at once
+// (folderPlaces), its machine's turns at once for delegated turns (atOnce,
+// atonce.go), or -1 for no count.
+func laneFilter(l Lane, atOnce int, caps *Capabilities) (kinds string, places int) {
 	switch l {
 	case LaneFolders:
-		return `j.kind IN ` + folderKinds, FolderCapacity
+		return `j.kind IN ` + folderKinds, caps.folderPlaces()
 	case LaneDelegated:
 		return `j.kind NOT IN ` + folderKinds + ` AND ` + delegatedJob("j"), atOnce
 	default:

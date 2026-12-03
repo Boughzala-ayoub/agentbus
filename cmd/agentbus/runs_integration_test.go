@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/staysup/agentbus/folders"
 	"github.com/staysup/agentbus/jobs"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/settings"
@@ -80,6 +81,7 @@ type runEvent struct {
 	Session   string `json:"session"`
 	Agent     string `json:"agent"`
 	Folder    string `json:"folder"`
+	FolderRef string `json:"folder_ref"`
 	Hold      string `json:"hold"`
 	ExitCode  *int   `json:"exit_code"`
 	ResumeID  string `json:"resume_id"`
@@ -208,8 +210,10 @@ func TestRunSetsBaseURLInChildOnlyAndClosesWithExitCode(t *testing.T) {
 	if got := strings.Join(kinds, " "); got != "session.created run.started turn.started context.added run.ended" || evs[1].Hold != c.Hold {
 		t.Fatalf("events %s: %+v", got, evs)
 	}
-	if evs[1].Agent != "claude" || evs[1].Folder != folder {
-		t.Fatalf("run.started %+v, want agent claude and the folder", evs[1])
+	// The folder by its reference only: its path stays on its machine, in
+	// agentbus up as in server (DESIGN_0_6_11 3.1a).
+	if evs[1].Agent != "claude" || evs[1].Folder != "" || evs[1].FolderRef != folders.Ref(folder) {
+		t.Fatalf("run.started %+v, want agent claude and the folder's reference, no path", evs[1])
 	}
 
 	r := readReport(t, report)
@@ -414,7 +418,17 @@ func TestRunRefusals(t *testing.T) {
 		{"unknown field", `{"folder":` + jsonStr(folder) + `,"bogus":1}`, badWorkspace},
 	} {
 		before := svc.store.Last()
-		code, out, raw := postAPI(t, svc, tok, "/api/v0/workspaces", []byte(tc.body))
+		// A typed folder is checked on its machine: the request answers 202,
+		// and its retry under the same key the refusal.
+		var code int
+		var out map[string]any
+		var raw string
+		var m map[string]any
+		if json.Unmarshal([]byte(tc.body), &m) == nil && m["folder"] != nil && m["bogus"] == nil {
+			code, out, raw = postWorkspace(t, svc, tok, m)
+		} else {
+			code, out, raw = postAPI(t, svc, tok, "/api/v0/workspaces", []byte(tc.body))
+		}
 		if code != http.StatusBadRequest || out["error"] != tc.want {
 			t.Errorf("workspace %s: %d %.200s, want 400 %q", tc.name, code, raw, tc.want)
 		}
@@ -612,7 +626,9 @@ func TestRunTurnCarriesAgentAndFolder(t *testing.T) {
 		t.Fatalf("run %d %s", code, raw)
 	}
 	waiting := out["session"].(string)
-	if s := snapSession(t, svc, tok, waiting); s["agent"] != "claude" || s["folder"] != folder || s["open"] != true {
+	// No path on control: the session names its workspace, whose folder is
+	// a reference (DESIGN_0_6_11 3.1a).
+	if s := snapSession(t, svc, tok, waiting); s["agent"] != "claude" || s["folder"] != "" || s["workspace"] == "" || s["open"] != true {
 		t.Fatalf("a running child's session before any model call: %v", s)
 	}
 	os.WriteFile(release, nil, 0o600)
@@ -637,11 +653,12 @@ func TestRunTurnCarriesAgentAndFolder(t *testing.T) {
 		}
 		return false
 	})
-	if turn.Agent != "claude" || turn.Folder != folder {
-		t.Fatalf("turn.started %+v, want agent claude and folder %s", *turn, folder)
+	// No path on control's record (DESIGN_0_6_11 3.1a).
+	if turn.Agent != "claude" || turn.Folder != "" {
+		t.Fatalf("turn.started %+v, want agent claude and no path", *turn)
 	}
-	if s := snapSession(t, svc, tok, id); s["agent"] != "claude" || s["folder"] != folder || s["open"] != false {
-		t.Fatalf("session %v, want claude, the folder, and not open", s)
+	if s := snapSession(t, svc, tok, id); s["agent"] != "claude" || s["folder"] != "" || s["open"] != false {
+		t.Fatalf("session %v, want claude, no path, and not open", s)
 	}
 
 	// The same call pointed at control by hand, with no turn's token: up's
@@ -805,7 +822,8 @@ func TestFirstCopyTurnIsWalled(t *testing.T) {
 
 // A folder typed as ~ or ~/... is the home of the user the folder's machine's
 // runner runs as: that runner expands it and registers the folder by its
-// expanded path, so the workspace shows the absolute path.
+// expanded path, so the workspace's reference is the expanded path's. The
+// workspace keeps no path: control knows its folder by reference only.
 func TestWorkspaceFolderUnderHome(t *testing.T) {
 	home := t.TempDir()
 	svc := runService(t, home, nil, 0) // sets HOME to a clean temp folder
@@ -820,14 +838,13 @@ func TestWorkspaceFolderUnderHome(t *testing.T) {
 		{"~/project/", project},
 		{"~", userHome},
 	} {
-		b, _ := json.Marshal(map[string]any{"folder": tc.typed})
-		code, out, raw := postAPI(t, svc, tok, "/api/v0/workspaces", b)
+		code, out, raw := postWorkspace(t, svc, tok, map[string]any{"folder": tc.typed})
 		if code != http.StatusCreated {
 			t.Errorf("folder %q: %d %.200s, want 201", tc.typed, code, raw)
 			continue
 		}
-		if out["folder"] != tc.want {
-			t.Errorf("folder %q: workspace folder %v, want %q", tc.typed, out["folder"], tc.want)
+		if out["folder_ref"] != folders.Ref(tc.want) || out["folder"] != nil {
+			t.Errorf("folder %q: workspace folder %v %v, want the reference of %q and no path", tc.typed, out["folder_ref"], out["folder"], tc.want)
 		}
 	}
 }

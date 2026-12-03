@@ -25,9 +25,9 @@ import (
 // the workspace's latest turn that recorded a changeset.
 type Workspace struct {
 	ID        string `json:"workspace"`
-	Folder    string `json:"folder,omitempty" doc:"The person's folder the workspace runs in."`
+	Folder    string `json:"folder,omitempty" doc:"The person's folder the workspace runs in, for a workspace made before 0.6.11. Absent since: control keeps no path, and GET /api/v0/folders names the folder of folder_ref and machine."`
 	FolderRef string `json:"folder_ref,omitempty" doc:"The folder's reference (fld_ and 16 hex digits), as its connector issued it."`
-	Machine   string `json:"machine,omitempty" doc:"The connector that owns the folder (con_ and 16 hex digits). Absent for this service's own machine."`
+	Machine   string `json:"machine,omitempty" doc:"The machine that owns the folder (con_ and 16 hex digits). Absent only on a workspace recorded before machines were named."`
 	Sandbox   bool   `json:"sandbox" doc:"True for a copy behind a wall (mode copy or sandbox), false for the person's real folder (mode direct). Kept for clients from before mode."`
 	// Mode is the workspace's mode, one of ModeDirect, ModeCopy and
 	// ModeSandbox, from its workspace.created: Sandbox false is direct, and

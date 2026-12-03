@@ -26,11 +26,7 @@ func TestTurnRulesPinnedAtStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := testFolders(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, Settings: db, Folders: fr})
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, Settings: db})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +85,7 @@ func TestCopyTurnPinsCopyRules(t *testing.T) {
 	if _, _, err := db.SetPolicy(p, settings.Any); err != nil {
 		t.Fatal(err)
 	}
-	fr, err := testFolders(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, Settings: db, Folders: fr})
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, Settings: db})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,11 +132,7 @@ func startTwice(t *testing.T, st settings.Store, edit func()) (first, again Atte
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := testFolders(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, Settings: st, Folders: fr})
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, Settings: st})
 	if err != nil {
 		t.Fatal(err)
 	}

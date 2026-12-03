@@ -95,9 +95,9 @@ const (
 
 // WorkspaceRequest is the body of POST /api/v0/workspaces.
 type WorkspaceRequest struct {
-	Folder    string `json:"folder,omitempty" doc:"An absolute path, or one starting with ~/ for the home of the user that machine's runner runs as, to a directory on the machine named by machine, that the runner can read. Typing it is the grant: that machine's runner checks and registers it, and the workspace keeps only its reference. One of folder or folder_ref is required."`
+	Folder    string `json:"folder,omitempty" doc:"An absolute path, or one starting with ~/ for the home of the user that machine's runner runs as, to a directory on the machine named by machine, that the runner can read. Typing it is the grant: that machine's runner checks and registers it, and the workspace keeps only its reference. The request answers 202 with the check, and the workspace is made once the folder is registered. One of folder or folder_ref is required."`
 	FolderRef string `json:"folder_ref,omitempty" doc:"A folder's reference (fld_ and 16 hex digits), from GET /api/v0/folders, in place of folder."`
-	Machine   string `json:"machine,omitempty" doc:"The machine that holds the folder (con_ and 16 hex digits). With folder: the machine whose runner checks it. Absent: this service's own machine, or the only one online."`
+	Machine   string `json:"machine,omitempty" doc:"The machine that holds the folder (con_ and 16 hex digits). With folder: the machine whose runner checks it; absent, the only machine online. With folder_ref: absent, the one machine whose report lists the folder."`
 	// Folders, in place of folder and folder_ref: a workspace with several
 	// folders, all on one machine. Its copy holds each folder side by side
 	// under one top, named by the folder's last path part.
@@ -195,62 +195,68 @@ func (a *API) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	sandbox := body.Sandbox == nil || *body.Sandbox
 	hash := requestHash(withMaker(withMode([]string{body.Folder, body.FolderRef, body.Machine, strconv.FormatBool(sandbox)}, body), maker)...)
+	if body.Folder != "" {
+		// A typed folder is checked on its machine first, as a job; the
+		// workspace is made once it is registered (typedfolder.go).
+		if a.cfg.Queue == nil {
+			writeError(w, http.StatusNotFound, noTurns)
+			return
+		}
+		if !typedFolderShape(body.Folder) {
+			writeError(w, http.StatusBadRequest, badFolder)
+			return
+		}
+		sb := sandbox
+		a.typedWorkspace(w, body.Machine, []string{body.Folder}, body.IdempotencyKey, hash,
+			event.Event{Sandbox: &sb, Mode: body.eventMode(), Origin: maker})
+		return
+	}
 	id := queue.NewID("ws_")
 	a.idempotentCreate(w, event.WorkspaceCreated, "$.workspace", body.IdempotencyKey, hash, workspaceConflict, id,
 		func() (event.Event, bool) {
 			ref, conn := body.FolderRef, body.Machine
-			if body.Folder != "" {
-				if a.cfg.Queue == nil {
-					writeError(w, http.StatusNotFound, noTurns)
-					return event.Event{}, false
-				}
-				if !typedFolderShape(body.Folder) {
-					writeError(w, http.StatusBadRequest, badFolder)
-					return event.Event{}, false
-				}
-				var status int
+			if conn == "" && a.cfg.Queue != nil {
+				// A folder_ref with no machine is on the machine whose report
+				// holds it, when only one does: control has no machine of its
+				// own, in agentbus up as in agentbus server. A bare service with
+				// no queue (a test) runs no turns and keeps the empty machine.
 				var msg string
-				ref, conn, status, msg = a.typedFolder(r.Context(), body.Folder, body.Machine)
-				switch {
-				case status == 0 && msg != "":
-					return event.Event{}, false // the caller went away
-				case status == http.StatusInternalServerError:
-					a.internal(w)
-					return event.Event{}, false
-				case msg != "":
-					writeError(w, status, msg)
-					return event.Event{}, false
-				}
-			} else if conn == "" {
-				// A folder_ref with no machine runs on this service's own
-				// machine, which the folder registry names. A service that runs
-				// turns (a queue) but owns no folders -- a server -- cannot name
-				// the machine, so it refuses here rather than storing an empty
-				// machine that fails apply and changes later; send machine. A
-				// bare service with no queue (a test) runs no turns and keeps the
-				// empty machine.
-				if own := a.cfg.Folders; own != nil {
-					conn = own.Machine()
-				} else if a.cfg.Queue != nil {
-					writeError(w, http.StatusBadRequest, "a folder_ref needs machine, from GET /api/v0/folders")
+				if conn, msg = a.machineOfRef(ref); msg != "" {
+					if msg == "internal" {
+						a.internal(w)
+					} else {
+						writeError(w, http.StatusBadRequest, msg)
+					}
 					return event.Event{}, false
 				}
 			}
 			sb := sandbox
-			// The folder path is kept only when this machine owns the folder
-			// (DisplayFolder); on a server the reference is the only pointer.
 			return event.Event{ID: "wc_" + id, Kind: event.WorkspaceCreated, Time: a.cfg.Now().UTC(),
-				Workspace: id, Folder: queue.DisplayFolder(a.cfg.Folders, ref, conn),
-				FolderRef: ref, Machine: conn, Sandbox: &sb, Mode: body.eventMode(), Origin: maker}, true
+				Workspace: id, FolderRef: ref, Machine: conn, Sandbox: &sb, Mode: body.eventMode(), Origin: maker}, true
 		},
-		func(wsID string) {
-			out, ok, err := a.cfg.Store.Workspace(ids.WorkspaceID(wsID))
-			if err != nil || !ok {
-				a.internal(w)
-				return
-			}
-			writeJSON(w, http.StatusCreated, out)
-		})
+		func(wsID string) { a.replyWorkspace(w, wsID) })
+}
+
+// machineOfRef is the machine whose report holds the folder ref, when exactly
+// one does; else msg says why not ("internal" for a read that failed).
+func (a *API) machineOfRef(ref string) (machine, msg string) {
+	all, err := a.cfg.Queue.Folders(queue.DefaultTeam)
+	if err != nil {
+		return "", "internal"
+	}
+	for _, f := range all {
+		if f.Ref != ref || f.Machine == machine {
+			continue
+		}
+		if machine != "" {
+			return "", "folder_ref " + ref + " is on more than one machine; name its machine as machine, from GET /api/v0/folders"
+		}
+		machine = f.Machine
+	}
+	if machine == "" {
+		return "", "a folder_ref needs machine, from GET /api/v0/folders"
+	}
+	return machine, ""
 }
 
 // badMode: a mode that names none, or one sandbox contradicts.

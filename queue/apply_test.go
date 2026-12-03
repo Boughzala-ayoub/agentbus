@@ -532,7 +532,7 @@ func TestFolderPlacesBesideTurns(t *testing.T) {
 		t.Fatal("a runner of capacity 1 took a second delegated turn")
 	}
 	for i := range FolderCapacity + 1 {
-		if _, err := q.RegisterFolder(DefaultTeam, conA, "/p/"+string(rune('a'+i))); err != nil {
+		if _, _, err := q.RegisterFolder(DefaultTeam, FolderRequest{Machine: conA, Paths: []string{"/p/" + string(rune('a'+i))}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -951,5 +951,33 @@ func TestAppliedStateNeedsARecord(t *testing.T) {
 	q.ReadAppliedWith(nil)
 	if _, _, _, err := q.AppliableCursor(DefaultTeam, "ws_x"); !errors.Is(err, ErrNoRecord) {
 		t.Fatalf("no record: %v", err)
+	}
+}
+
+// A runner's folder places are its report's (inventory.folder_jobs), not a
+// number of control's: one that reports 2 runs 2 folder jobs at once, and
+// one that reports none (its enroll, before a report) the default.
+func TestFolderPlacesFromReport(t *testing.T) {
+	q, _ := open(t)
+	r := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Connector: conA})
+	if _, err := q.RunnerBeat(r.ID, Beat{Generation: 1, Probed: true, Report: &Capabilities{Wall: testWall(), Connector: conA,
+		Inventory: &Inventory{FolderJobs: Class{Total: 2}, CPUs: 4}}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, _, err := q.RegisterFolder(DefaultTeam, FolderRequest{Machine: conA, Paths: []string{"/p/" + string(rune('a'+i))}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 2 {
+		if takesFolder(t, q, r) == "" {
+			t.Fatalf("folder job %d was not taken", i+1)
+		}
+	}
+	if got := takesFolder(t, q, r); got != "" {
+		t.Fatalf("a third folder job was taken by a runner that reports 2 places: %s", got)
+	}
+	if got := (&Capabilities{}).folderPlaces(); got != FolderCapacity {
+		t.Fatalf("no report: %d places, want %d", got, FolderCapacity)
 	}
 }

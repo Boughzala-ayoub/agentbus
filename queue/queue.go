@@ -458,6 +458,18 @@ type Spec struct {
 	// its turn without its folder being checked again.
 	Typed        string `json:"-"`
 	TypedMachine string `json:"-"`
+	// TypedFolders, for a folder job of several typed folders: their paths,
+	// in order, handed to the runner that takes it and never stored (Folder
+	// holds the path of a job of one).
+	TypedFolders []string `json:"typed_folders,omitempty"`
+	// MakeWorkspace, on a folder job: the workspace.created a request asked
+	// for on the typed folders, which control's finisher writes once the
+	// job succeeds, with each typed folder's reference filled in
+	// (jobs.keepOutcomes). Its folder references for typed folders are
+	// empty, and it names no path.
+	// It is an event.Event as JSON: the queue's types reach the folder side
+	// (connector), which uses nothing of the record.
+	MakeWorkspace json.RawMessage `json:"make_workspace,omitempty"`
 	// Command and CommandTimeout, for an exec job: the shell command line
 	// (run by /bin/sh -c in the workspace's folder) and the most seconds it
 	// may run before the runner stops it.
@@ -876,10 +888,10 @@ type Queue struct {
 	// applyMu makes Apply's read of a session's applies and its new job
 	// one step. One process keeps a queue (the record's lock says so).
 	applyMu sync.Mutex
-	// typed holds the path of each folder job that waits, by job id: in
+	// typed holds the paths of each folder job that waits, by job id: in
 	// memory only, never in the file (folder.go).
 	typedMu sync.Mutex
-	typed   map[string]string
+	typed   map[string]typedPaths
 	// changes reads a job's changes from the record (ReadChangesWith).
 	changes ChangesReader
 	// reply reads a turn's whole reply from the record (ReadReplyWith), in
@@ -1887,7 +1899,7 @@ func (q *Queue) Take(runnerID string, lease time.Duration, lane Lane) (job Job, 
 				reported = &c
 			}
 		}
-		kinds, places := laneFilter(lane, turnsAtOnce(atOnce, reported))
+		kinds, places := laneFilter(lane, turnsAtOnce(atOnce, reported), reported)
 		if places >= 0 {
 			var busy int
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM attempts a JOIN jobs j ON j.id = a.job WHERE a.runner = ? AND a.state IN ('taken','running') AND `+kinds,
@@ -1950,8 +1962,16 @@ func (q *Queue) Take(runnerID string, lease time.Duration, lane Lane) (job Job, 
 		ok = true
 		return nil
 	})
-	if ok && job.Kind == KindFolder {
-		job.Spec.Folder = q.typedPath(job.ID)
+	if err == nil && ok && job.Kind == KindFolder {
+		// Only once the take committed: a rolled-back take keeps the paths
+		// for the take that follows. One path goes in Folder, as a runner of any 0.6 build reads it;
+		// several in TypedFolders only, so a runner that knows only Folder
+		// refuses the job rather than check one of them.
+		if paths := q.takeTyped(job.ID); len(paths) == 1 {
+			job.Spec.Folder = paths[0]
+		} else {
+			job.Spec.TypedFolders = paths
+		}
 	}
 	if err == nil && ok && job.Kind == KindUpdate {
 		// Its merge base is read now, when it runs (update.go).
@@ -2148,11 +2168,13 @@ func (q *Queue) Lost(ids []string) (map[string]bool, error) {
 // finisher, is never reported as expired.
 func (q *Queue) Sweep() (int, error) {
 	var n int
+	now := q.now()
 	err := q.tx(func(tx *sql.Tx) error {
 		var err error
-		n, err = sweepTx(tx, q.now())
+		n, err = sweepTx(tx, now)
 		return err
 	})
+	q.forgetTyped(now)
 	if err == nil && n > 0 {
 		q.wake()
 	}

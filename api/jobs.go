@@ -71,7 +71,7 @@ var runnerRoutes = []route{
 		doc: "Long poll, up to 30 seconds, for a job (with its new attempt and lease) or a cleanup (a copy to remove). " +
 			"A runner of another runner protocol gets 400 saying so; an older one has the refusal kept on its row. " +
 			"A job of a session goes to the runner that holds its workspace, and a job that names a machine (spec.machine) to that machine's runner only. " +
-			"The body's lane says which of the runner's places the take is for: folders, a folder job of the runner's own machine (an apply, a preview, a typed folder's check), in one of its 4 folder places of their own, so an apply never waits behind running turns; " +
+			"The body's lane says which of the runner's places the take is for: folders, a folder job of the runner's own machine (an apply, a preview, a typed folder's check), in one of the folder places its report names (inventory.folder_jobs), places of their own, so an apply never waits behind running turns; " +
 			"delegated, a turn an agent started, within the settings' limit; interactive, the person's own turns and the workspace jobs. " +
 			"A runner is asked for work about once a second; one not seen for a minute is offline, so an apply of its folder is refused (503, the folder's machine is offline) and a session's turns wait in the queue until it is back. " +
 			"A job of a kind the runner does not run ends as a setup failure with a one-sentence refused. " +

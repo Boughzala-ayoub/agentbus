@@ -29,11 +29,7 @@ func TestSandboxTurnPinsThePersonsRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := testFolders(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, Settings: db, Folders: fr})
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, Settings: db})
 	if err != nil {
 		t.Fatal(err)
 	}

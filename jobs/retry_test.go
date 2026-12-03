@@ -36,7 +36,10 @@ func newRetryEnv(t *testing.T) *retryEnv {
 	t.Cleanup(func() { q.Close(); st.Close() })
 	q.ReadRetryLimitsWith(func() (queue.Limits, error) { return queue.Limits{}, nil })
 	q.ReadCostWith(func([]string) (float64, error) { return 0, nil })
-	r, err := q.RegisterRunner(queue.DefaultTeam, "r", nil, "hash", nil)
+	// Its report names its default turns at once, as every runner's does
+	// (protocol 11): control makes up none for a machine that reports none.
+	r, err := q.RegisterRunner(queue.DefaultTeam, "r", nil, "hash",
+		&queue.Capabilities{Inventory: &queue.Inventory{Turns: queue.Class{Total: 2}, FolderJobs: queue.Class{Total: queue.FolderCapacity}}})
 	if err != nil {
 		t.Fatal(err)
 	}

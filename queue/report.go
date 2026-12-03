@@ -44,9 +44,9 @@ import (
 // Inventory is what a runner can run at once, per class. The classes stay
 // apart so an apply never waits behind turns (folderKinds).
 type Inventory struct {
-	Turns      Class `json:"turns" doc:"Turns agents start, at once: the machine's turns at once, from its row on control (capacity in GET /api/v0/runners). A runner reports none since 0.6.11; control fills it in."`
+	Turns      Class `json:"turns" doc:"Turns agents start, at once, by default: the machine's own default, which its runner works out (half its CPUs, at least 2 and at most 8) and reports. A value set on the machine's row replaces it (capacity in GET /api/v0/runners). 0 from a runner that reports none: its machine runs no delegated turn until it does."`
 	FolderJobs Class `json:"folder_jobs" doc:"Folder jobs (an apply, a preview, a folder's check), at once."`
-	CPUs       int   `json:"cpus,omitempty" doc:"The machine's logical CPUs, as the runner counts them. A machine's turns at once is half of them, 2 to 8, until someone sets it. Absent from a runner before 0.6.11."`
+	CPUs       int   `json:"cpus,omitempty" doc:"The machine's logical CPUs, as the runner counts them: what its default turns at once is worked out from, on the machine. Absent from a runner before 0.6.11."`
 }
 
 // Class is one class of a runner's inventory. How many are used is not
@@ -60,7 +60,7 @@ func (v *Inventory) check() string {
 	if v == nil {
 		return ""
 	}
-	// turns may be absent: control owns it since 0.6.11 (atonce.go).
+	// turns may be 0, from a runner that reports no default (atonce.go).
 	if v.Turns.Total < 0 || v.Turns.Total > 64 || v.FolderJobs.Total < 1 || v.FolderJobs.Total > 64 {
 		return "each inventory class needs a total of 1 to 64 (turns may be 0)"
 	}
@@ -298,8 +298,8 @@ func (q *Queue) RunnerBeat(runnerID string, b Beat) (BeatAnswer, error) {
 	var ans BeatAnswer
 	err := q.tx(func(tx *sql.Tx) error {
 		var held int64
-		var caps, since sql.NullString
-		err := tx.QueryRow(`SELECT generation, caps, since FROM runners WHERE id = ?`, runnerID).Scan(&held, &caps, &since)
+		var caps, since, folderSince sql.NullString
+		err := tx.QueryRow(`SELECT generation, caps, since, folder_since FROM runners WHERE id = ?`, runnerID).Scan(&held, &caps, &since, &folderSince)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -333,10 +333,11 @@ func (q *Queue) RunnerBeat(runnerID string, b Beat) (BeatAnswer, error) {
 			}
 			next := nextSince(old.CLIs, sinceOf(since), b.Report.CLIs, now)
 			sb, _ := json.Marshal(sinceNanos(next))
+			fb, _ := json.Marshal(sinceNanos(nextFolderSince(old.Folders, sinceOf(folderSince), b.Report.Folders, now)))
 			cb, _ := json.Marshal(b.Report)
-			if _, err := tx.Exec(`UPDATE runners SET caps = ?, generation = ?, since = ?,
+			if _, err := tx.Exec(`UPDATE runners SET caps = ?, generation = ?, since = ?, folder_since = ?,
 				reported = CASE WHEN ? THEN ? ELSE reported END WHERE id = ?`,
-				string(cb), b.Generation, string(sb), b.Probed, nanos(now), runnerID); err != nil {
+				string(cb), b.Generation, string(sb), string(fb), b.Probed, nanos(now), runnerID); err != nil {
 				return fmt.Errorf("queue: write runner: %w", err)
 			}
 		case b.Generation == held && !b.Probed:
@@ -399,6 +400,25 @@ func nextSince(old []harness.Report, since map[string]time.Time, rows []harness.
 			continue
 		}
 		out[row.Name] = now
+	}
+	return out
+}
+
+// nextFolderSince is each folder row's Since in a new report: kept from
+// before when the row was there, else now. A folder the report no longer
+// holds is gone from control with it (3.1a): the report is replaced whole.
+func nextFolderSince(old []FolderInfo, since map[string]time.Time, rows []FolderInfo, now time.Time) map[string]time.Time {
+	was := make(map[string]bool, len(old))
+	for _, o := range old {
+		was[o.Ref] = true
+	}
+	out := make(map[string]time.Time, len(rows))
+	for _, row := range rows {
+		if t, kept := since[row.Ref]; was[row.Ref] && kept {
+			out[row.Ref] = t
+			continue
+		}
+		out[row.Ref] = now
 	}
 	return out
 }

@@ -47,8 +47,7 @@ func TestOwnLoginStartAndRecord(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fr, _ := testFolders(t)
-			s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Folders: fr, Record: st})
+			s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Record: st})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,9 +123,8 @@ func TestOwnLoginDecidedOnceAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { q.Close(); st.Close() })
-	fr, _ := testFolders(t)
 	serve := func() *httptest.Server {
-		s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Folders: fr, Record: st})
+		s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Record: st})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,8 +259,7 @@ func newOwnWorld(t *testing.T, own bool) *ownWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, _ := testFolders(t)
-	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Folders: fr, Record: st})
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Record: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,8 +459,7 @@ func TestOwnLoginBodyOfAnotherTurnsCallRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, _ := testFolders(t)
-	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Folders: fr, Record: st})
+	s, err := New(Config{Queue: q, Token: mainTok, EnrollToken: enrollTok, MaxWait: 200 * time.Millisecond, Record: st})
 	if err != nil {
 		t.Fatal(err)
 	}

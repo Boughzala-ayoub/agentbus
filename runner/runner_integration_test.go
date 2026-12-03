@@ -194,7 +194,7 @@ func newWorld(t *testing.T, capacity int, record ...bool) *world {
 	// Control reads the same settings as the runner, as in agentbus up: a
 	// turn runs under the rules control pins on its attempt.
 	cfg := jobs.Config{Queue: q, Token: mainTok, EnrollToken: enrollTok,
-		Lease: jobs.Lease, Heartbeat: 50 * time.Millisecond, MaxWait: 200 * time.Millisecond, Folders: fr, Blobs: bs,
+		Lease: jobs.Lease, Heartbeat: 50 * time.Millisecond, MaxWait: 200 * time.Millisecond, Blobs: bs,
 		Settings: set}
 	if withRecord {
 		cfg.Record = st
@@ -725,7 +725,7 @@ func TestFoldersTypedAtOnceAllListed(t *testing.T) {
 			if err := os.MkdirAll(fmt.Sprintf("%s-%d", p, round), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			j, err := w.q.RegisterFolder(queue.DefaultTeam, w.r.cfg.Folders.Machine(), fmt.Sprintf("%s-%d", p, round))
+			j, _, err := w.q.RegisterFolder(queue.DefaultTeam, queue.FolderRequest{Machine: w.r.cfg.Folders.Machine(), Paths: []string{fmt.Sprintf("%s-%d", p, round)}})
 			if err != nil {
 				t.Fatal(err)
 			}

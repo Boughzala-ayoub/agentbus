@@ -66,10 +66,9 @@ func systemLogin() loginDeps {
 		http: &http.Client{Timeout: 15 * time.Second},
 		self: self,
 		caps: func() *queue.Capabilities {
-			// Its CPUs, so the machine's turns at once is its own default
-			// from approval on (queue.DefaultTurnsAtOnce).
-			return &queue.Capabilities{OS: runtime.GOOS, Arch: runtime.GOARCH,
-				Inventory: &queue.Inventory{FolderJobs: queue.Class{Total: queue.FolderCapacity}, CPUs: runtime.NumCPU()}}
+			// Its default turns at once, so the machine has it from approval
+			// on (runner.DefaultTurnsAtOnce).
+			return &queue.Capabilities{OS: runtime.GOOS, Arch: runtime.GOARCH, Inventory: runner.MachineInventory()}
 		},
 		signals: func(ctx context.Context) (context.Context, context.CancelFunc) {
 			return signal.NotifyContext(ctx, os.Interrupt)

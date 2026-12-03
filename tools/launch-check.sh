@@ -130,8 +130,19 @@ wait_turn() {
 
 # new_session MODE: a workspace of the project in MODE and a session in it.
 # Sets ws and session.
+# A typed folder is checked on its machine first: the request answers 202
+# with the check, and the same request again, by its idempotency_key,
+# answers the workspace (201) once the machine's runner has registered it.
 new_session() {
-  api POST /api/v0/workspaces "{\"folder\":\"$proj\",\"mode\":\"$1\"}"
+  sessions=$((${sessions:-0} + 1))
+  key="launch-check-$$-$sessions"
+  n=0
+  while :; do
+    api POST /api/v0/workspaces "{\"folder\":\"$proj\",\"mode\":\"$1\",\"idempotency_key\":\"$key\"}"
+    [ "$code" = 202 ] && [ "$n" -lt 30 ] || break
+    sleep 1
+    n=$((n + 1))
+  done
   ws=$(field workspace)
   [ "$code" = 201 ] && [ -n "$ws" ] || { why="POST /api/v0/workspaces ($1) answered $code: $resp"; return 1; }
   api POST /api/v0/sessions "{\"workspace\":\"$ws\"}"

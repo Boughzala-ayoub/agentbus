@@ -340,9 +340,11 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// Connect removed with no 410 period, its token files left untouched).
 	// 81 with DELETE /api/v0/subscriptions/{id} back as the person's Remove
 	// of a token file Connect left (slice 6, design section 6): only that
-	// call removes one, and it starts no turn.
-	if len(ops) != 81 {
-		t.Errorf("%d endpoints, want 81: %v", len(ops), ops)
+	// call removes one, and it starts no turn. 83 with POST /api/v0/folders
+	// and GET /api/v0/folder-checks/{id} (0.6.11): a typed folder is a
+	// folder job to its machine, and no turn starts.
+	if len(ops) != 83 {
+		t.Errorf("%d endpoints, want 83: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",

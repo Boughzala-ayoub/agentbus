@@ -113,11 +113,6 @@ type Config struct {
 	// request from there.
 	Hosts []string
 
-	// Folders are this machine's folders, in agentbus up: a folder a
-	// request names by path is kept as its reference (queue.ResolveFolders).
-	// Nil, as in agentbus server, takes references only.
-	Folders queue.FolderIssuer
-
 	// Agents are the saved agents: /api/v0/agents, and the agent a turn
 	// names. Nil lists none, saves none, and lets a turn name a harness only.
 	Agents *agents.Store

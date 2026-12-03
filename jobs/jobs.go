@@ -175,8 +175,16 @@ const (
 // control's record holds them as it holds a relayed call's. A runner of 9
 // would leave every plan turn's calls with no body on control, and one of
 // 10 under a control of 9 would have every batch with a body refused for
-// its unknown fields, so each is refused.
-const ProtocolVersion = 10
+// its unknown fields, so each is refused. 11: the report's shape is the
+// machine's own decisions (DESIGN_0_6_11 3.0): its inventory names its
+// default turns at once, which control no longer works out from its CPUs;
+// copies says whether it can mount an overlay and why not; each folder row
+// names the method a new copy of it gets (method, fallback); isolation is
+// retired. A runner of 10 reports no default, so its machine would run no
+// delegated turn, and one of 11 under a control of 10 would be refused for
+// keys that control does not know; each is refused, and control keeps the
+// refusal on its row.
+const ProtocolVersion = 11
 
 // Config is what the server needs.
 type Config struct {
@@ -199,10 +207,6 @@ type Config struct {
 	// Settings are the policy and the instructions a runner reads for each
 	// turn (GET /api/v0/runner/settings). Nil sends the defaults.
 	Settings settings.Store
-	// Folders are this machine's folders, in agentbus up: a job's folder
-	// path becomes its reference there (queue.ResolveFolders). Nil, as in
-	// agentbus server, takes references only.
-	Folders queue.FolderIssuer
 	// Blobs is the control plane's blob store (blobs.go). Nil keeps none.
 	Blobs interface {
 		blobs.Source
@@ -837,7 +841,8 @@ type TakeRequest struct {
 	Protocol int `json:"protocol"`
 	// Lane is which of the runner's places the take is for (queue.Lane):
 	// folders, a folder job of the runner's own machine (an apply, a typed
-	// folder's check), in one of its queue.FolderCapacity folder places;
+	// folder's check), in one of the folder places its report names
+	// (inventory.folder_jobs);
 	// delegated, a turn an agent started, in one of its delegated places
 	// (its machine's turns at once); interactive, the person's
 	// own turns and the workspace jobs, which are not counted.

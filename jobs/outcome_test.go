@@ -15,6 +15,7 @@ import (
 
 	"github.com/staysup/agentbus/applied"
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/store"
 	"github.com/staysup/agentbus/workspace"
@@ -205,7 +206,7 @@ func TestTurnAppliedKept(t *testing.T) {
 // machine, not the job, so the many folder jobs of one folder record it once.
 func TestFolderRegisteredKept(t *testing.T) {
 	e := newOutcomeEnv(t)
-	if _, err := e.q.RegisterFolder(queue.DefaultTeam, testConnector, "/home/user/proj"); err != nil {
+	if _, _, err := e.q.RegisterFolder(queue.DefaultTeam, queue.FolderRequest{Machine: testConnector, Paths: []string{"/home/user/proj"}}); err != nil {
 		t.Fatal(err)
 	}
 	e.tok = enrollConnector(t, e.srv)
@@ -215,7 +216,7 @@ func TestFolderRegisteredKept(t *testing.T) {
 		t.Fatalf("finish: %d", code)
 	}
 	// A second workspace types the same folder: another job, the same reference.
-	if _, err := e.q.RegisterFolder(queue.DefaultTeam, testConnector, "/home/user/proj"); err != nil {
+	if _, _, err := e.q.RegisterFolder(queue.DefaultTeam, queue.FolderRequest{Machine: testConnector, Paths: []string{"/home/user/proj"}}); err != nil {
 		t.Fatal(err)
 	}
 	_, base2 := e.take(t, queue.KindFolder)
@@ -242,6 +243,66 @@ func TestFolderRegisteredKept(t *testing.T) {
 	}
 	if reg[0].FolderRef != "fld_0123456789abcdef" || reg[0].Machine != testConnector || reg[0].Folder != "" || reg[0].Session != "" {
 		t.Fatalf("folder.registered: %+v", reg[0])
+	}
+}
+
+// A folder job that carries a workspace (a POST /api/v0/workspaces on typed
+// folders) makes it once its runner registered them: workspace.created under
+// the job's own workspace id, each typed folder's reference filled in, in
+// order, beside the folder_ref the request named. Its result names the
+// workspace. One whose folders turn out to be one folder makes none, and
+// its result says why.
+func TestFolderJobMakesWorkspace(t *testing.T) {
+	e := newOutcomeEnv(t)
+	sb := true
+	made := event.Event{Sandbox: &sb, IdempotencyKey: "k1", RequestHash: "h1", Folders: []event.WorkspaceFolderEntry{
+		{Name: "a"}, {Name: "known", FolderRef: "fld_1111111111111111"}, {Name: "b"}}}
+	j, _, err := e.q.RegisterFolder(queue.DefaultTeam, queue.FolderRequest{Machine: testConnector, Paths: []string{"/p/a", "/p/b"}, Make: mustJSON(made)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tok = enrollConnector(t, e.srv)
+	_, base := e.take(t, queue.KindFolder)
+	// The runner also names a workspace, which is control's to name: it is
+	// ignored, and the workspace the check promised is still made.
+	res := queue.Result{FolderRefs: []string{"fld_aaaaaaaaaaaaaaaa", "fld_bbbbbbbbbbbbbbbb"}, Workspace: "ws_0000000000000000"}
+	if code := e.finish(t, base, queue.Finished, "", res); code != 200 {
+		t.Fatalf("finish: %d", code)
+	}
+	ws := queue.WorkspaceOfJob(j.ID)
+	got, found, err := e.st.Workspace(ids.WorkspaceID(ws))
+	if err != nil || !found {
+		t.Fatalf("workspace %s: %v %v", ws, found, err)
+	}
+	if got.Machine != testConnector || len(got.Folders) != 3 || got.Folders[0].FolderRef != "fld_aaaaaaaaaaaaaaaa" ||
+		got.Folders[1].FolderRef != "fld_1111111111111111" || got.Folders[2].FolderRef != "fld_bbbbbbbbbbbbbbbb" || got.Folders[0].Folder != "" {
+		t.Fatalf("the workspace made: %+v", got)
+	}
+	if id, hash, found, err := e.st.CreatedByKey(event.WorkspaceCreated, "$.workspace", "k1"); err != nil || !found || id != ws || hash != "h1" {
+		t.Fatalf("by its key: %s %s %v %v", id, hash, found, err)
+	}
+	ended := waitEnded(t, e.q, j.ID)
+	if r, _ := queue.ReadResult(ended.Result); r.Workspace != ws || r.Refused != "" {
+		t.Fatalf("result: %s", ended.Result)
+	}
+
+	// The two typed folders are one folder on their machine.
+	one := event.Event{Sandbox: &sb, Folders: []event.WorkspaceFolderEntry{{Name: "a"}, {Name: "b"}}}
+	j2, _, err := e.q.RegisterFolder(queue.DefaultTeam, queue.FolderRequest{Machine: testConnector, Paths: []string{"/p/a", "/p/a/"}, Make: mustJSON(one)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, base = e.take(t, queue.KindFolder)
+	res = queue.Result{FolderRefs: []string{"fld_aaaaaaaaaaaaaaaa", "fld_aaaaaaaaaaaaaaaa"}}
+	if code := e.finish(t, base, queue.Finished, "", res); code != 200 {
+		t.Fatalf("finish: %d", code)
+	}
+	ended = waitEnded(t, e.q, j2.ID)
+	if r, _ := queue.ReadResult(ended.Result); r.Workspace != "" || r.Refused != "folders names the same folder twice" {
+		t.Fatalf("result: %s", ended.Result)
+	}
+	if _, found, _ := e.st.Workspace(ids.WorkspaceID(queue.WorkspaceOfJob(j2.ID))); found {
+		t.Fatal("a workspace of one folder twice was made")
 	}
 }
 
@@ -687,5 +748,22 @@ func waitEnded(t *testing.T, q *queue.Queue, id string) queue.Job {
 		if j.Ended != nil || time.Now().After(deadline) {
 			return j
 		}
+	}
+}
+
+// A workspace of two typed folders whose runner answered one reference is
+// refused, never made with a folder that has no reference (CodeRabbit,
+// 2026-12-03): every typed folder needs its own.
+func TestMadeWorkspaceNeedsEveryReference(t *testing.T) {
+	two := event.Event{Folders: []event.WorkspaceFolderEntry{{Name: "a"}, {Name: "b"}}}
+	j := queue.Job{ID: "job_0123456789abcdef", Spec: queue.Spec{Machine: "con_0123456789abcdef"}}
+	if e, refused := madeWorkspace(two, []string{"fld_0123456789abcdef"}, j, time.Now()); refused == "" {
+		t.Fatalf("made with too few references: %+v", e.Folders)
+	}
+	if _, refused := madeWorkspace(two, []string{"fld_0123456789abcdef", "fld_fedcba9876543210"}, j, time.Now()); refused != "" {
+		t.Fatalf("refused with every reference: %s", refused)
+	}
+	if _, refused := madeWorkspace(event.Event{}, nil, j, time.Now()); refused == "" {
+		t.Fatal("made with no folder")
 	}
 }

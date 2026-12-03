@@ -323,6 +323,24 @@ func (x *xproc) act(ws, action string, body any) event.Event {
 }
 
 // post sends POST path with a JSON body (a map or nil) and the main token.
+// postWorkspace posts a workspace body with an idempotency_key, again
+// until the answer is not 202 (a typed folder's check, still running) or 503
+// (no machine online yet, as while up's runner starts), as a client does, and
+// answers the last.
+func (x *xproc) postWorkspace(wsBody map[string]any) (int, []byte) {
+	x.t.Helper()
+	with := map[string]any{"idempotency_key": testKey(x.t)}
+	for k, v := range wsBody {
+		with[k] = v
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		code, b := x.post("/api/v0/workspaces", with)
+		if (code != http.StatusAccepted && code != http.StatusServiceUnavailable) || time.Now().After(deadline) {
+			return code, b
+		}
+	}
+}
+
 func (x *xproc) post(path string, body any) (int, []byte) {
 	x.t.Helper()
 	return x.do("POST", path, body)
@@ -411,7 +429,7 @@ func (x *xproc) startTurnX(body map[string]any) (int, turnStart) {
 				wsBody[to] = v
 			}
 		}
-		code, wb := x.post("/api/v0/workspaces", wsBody)
+		code, wb := x.postWorkspace(wsBody)
 		if code/100 != 2 {
 			return code, turnStart{}
 		}
