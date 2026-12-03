@@ -779,7 +779,7 @@ func TestDeliveryStaysInTheAskersTree(t *testing.T) {
 	}
 	// And it watches its own session, delivering into another empty session.
 	read, last := endedRecord(t, q)
-	if _, err := q.RegisterWatchOn(DefaultTeam, OnTurnCompleted, OnFilter{Session: string(child.Session)}, "s_empty_b", "", mk, &testLimits, last()); err != nil {
+	if _, err := q.RegisterWatchOn(DefaultTeam, OnTurnCompleted, OnFilter{Session: string(child.Session)}, "s_empty_b", "", "", mk, &testLimits, last()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := q.End(r.ID, ca.ID, ca.Number, Finish{Status: Finished, Result: json.RawMessage(`{"session":"` + child.Session + `","state":"finished"}`)}); err != nil {

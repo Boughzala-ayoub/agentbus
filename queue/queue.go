@@ -266,7 +266,10 @@ CREATE TABLE IF NOT EXISTS deliveries (
 -- it has read to; it does not go off when it fires. limits are the
 -- caps of the turn that made the on, as its rules said when it registered it:
 -- the turn the on delivers is held to them (budget.go). chain held a copy of
--- the maker's tree before 0.6.x; it is no longer written or read.
+-- the maker's tree before 0.6.x; it is no longer written or read. report,
+-- on an on over a session, is when it delivers: '' or done, once the session
+-- has nothing in flight; every, each turn. held is the turn whose result a done
+-- on keeps until then (watchon.go).
 CREATE TABLE IF NOT EXISTS ons (
 	id       TEXT PRIMARY KEY,
 	team     TEXT NOT NULL REFERENCES teams(id),
@@ -282,7 +285,9 @@ CREATE TABLE IF NOT EXISTS ons (
 	limits   TEXT,
 	action   TEXT,
 	cursor   INTEGER,
-	filter   TEXT
+	filter   TEXT,
+	report   TEXT,
+	held     TEXT
 );
 CREATE INDEX IF NOT EXISTS ons_live ON ons(team, event, off);
 -- B15 (his call, 2026-11-19): an on is deduped by its idempotency_key ONLY, the
@@ -869,6 +874,10 @@ type Queue struct {
 	delegatedAtOnce DelegatedSetting
 	// refused records a delivery an on refused (ReportRefusedWith).
 	refused RefusedReporter
+	// idleSeen, in tests only, runs once a held result's session is seen
+	// idle and its latest turn read, before the delivery is written
+	// (releaseHeld): where a turn queued concurrently lands.
+	idleSeen func()
 	// cost reads what turns cost from the record (ReadCostWith), for the
 	// cost cap (budget.go).
 	cost CostReader
@@ -1363,11 +1372,15 @@ func (q *Queue) TurnsAhead(team, id string) ([]Job, error) {
 // queue's own jobs), and a job of a request tree that a cap binds is checked
 // in this transaction, whichever path asked for it.
 func (q *Queue) create(team, kind, key string, spec Spec, links Links, budget *Limits, session string, deliver *Delivery) (job Job, created bool, err error) {
-	return q.createAt(team, kind, key, spec, links, budget, session, deliver, nil)
+	return q.createAt(team, kind, key, spec, links, budget, session, deliver, nil, nil)
 }
 
 // createAt is create for a job no runner takes before notBefore (nil: at once).
-func (q *Queue) createAt(team, kind, key string, spec Spec, links Links, budget *Limits, session string, deliver *Delivery, notBefore *time.Time) (job Job, created bool, err error) {
+// guard, when set, runs in the job's own transaction once the key names no
+// job yet, before anything is written: an error from it makes nothing and is
+// returned. A delivery that must still be due when it is made says so there
+// (releaseHeld).
+func (q *Queue) createAt(team, kind, key string, spec Spec, links Links, budget *Limits, session string, deliver *Delivery, notBefore *time.Time, guard func(*sql.Tx) error) (job Job, created bool, err error) {
 	// Every turn in a copy (an isolated copy, or a worktree) runs in its
 	// workspace's wall, Copy or Sandbox, on a runner that can build it;
 	// control decides it, never a caller.
@@ -1412,6 +1425,11 @@ func (q *Queue) createAt(team, kind, key string, spec Spec, links Links, budget 
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("queue: read job: %w", err)
+			}
+		}
+		if guard != nil {
+			if err := guard(tx); err != nil {
+				return err
 			}
 		}
 		// A job runs on the runner that holds its workspace's copy, so its

@@ -83,6 +83,15 @@ All notable changes to AgentBus. Full notes for each release are on the
   bwrap, socat and ripgrep.
 
 ### Changed
+- **Asked work reports back once, when it is done.** A session a turn opens (`ask_agent`,
+  `review_turn`, `run_command`, or `POST /api/v0/sessions` with a turn's token) no longer wakes its
+  opener on every turn. A turn that ends while the session still has something of its own in flight
+  (a turn queued or running, a result delivered into it and not yet read, an ask, review or command
+  it started that has not come back) sends nothing. Once nothing is in flight, the opener gets one
+  message: the latest turn's result, failed and stopped turns too. The opener may choose otherwise
+  per ask: `report` on `POST /api/v0/sessions` and on `ask_agent` is `done` (the default), `every`
+  (each turn, as before) or `none` (read the record). `POST /api/v0/ons` takes `report` `done` or
+  `every`. An on registered before this release keeps reporting every turn, as it did.
 - **Direct no longer applies permission rules.** Allow, Ask and Forbid apply only in Sandbox. A
   Direct session works in your folder like your terminal: nothing is held for you and nothing is
   refused by a rule, from its next turn. Use Sandbox for a session that should ask first. The

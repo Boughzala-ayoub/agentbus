@@ -341,6 +341,8 @@ func addColumns(db *sql.DB) error {
 		{"ons", "action", "TEXT"},
 		{"ons", "cursor", "INTEGER"},
 		{"ons", "filter", "TEXT"},
+		{"ons", "report", "TEXT"},
+		{"ons", "held", "TEXT"},
 		{"runners", "generation", "INTEGER NOT NULL DEFAULT 0"},
 		{"runners", "reported", "INTEGER"},
 		{"runners", "probe_ms", "INTEGER NOT NULL DEFAULT 0"},

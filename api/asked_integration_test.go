@@ -773,10 +773,11 @@ func TestOnsDoNotCountAsAskedWork(t *testing.T) {
 // The coordinator's case (0.6.8, landing gap of 2026-11-27): a coordinator
 // asks a builder with ask_agent, and the builder asks for a review with
 // review_turn. The one on ask_agent registered over the builder's session
-// carries EVERY turn of it that ends to the coordinator: the builder's own
-// turn, then the builder's later turn that carries the review's result. No
-// on is registered by hand. Before, the coordinator heard only the builder's
-// first turn, and the review reached the builder alone.
+// carries the builder's work to the coordinator once, when it is done (0.6.11):
+// not the builder's own turn, which ended with the review out, but the later
+// turn that carries the review's result. No on is registered by hand. Before
+// 0.6.8, the coordinator heard only the builder's first turn, and the review
+// reached the builder alone.
 func TestReviewResultReachesWhoAskedForTheWork(t *testing.T) {
 	perm := filepath.Join(t.TempDir(), settings.PolicyFile)
 	if err := os.WriteFile(perm, []byte("allow = [\"ask_agent\", \"review_turn\"]\n"), 0o600); err != nil {
@@ -797,18 +798,16 @@ func TestReviewResultReachesWhoAskedForTheWork(t *testing.T) {
 		t.Fatalf("review_turn from the builder: %d %s", code, out)
 	}
 	release(dir, "builder")
-	// The builder hears the review; then the coordinator hears both turns.
+	// The builder hears the review; then the coordinator hears the builder
+	// once, with the turn that read it.
 	intoBuilder := deliverUntil(t, e, builder, 1)
-	got := deliverUntil(t, e, coord.Session, 2)
-	from := map[string]bool{}
-	for _, tn := range got {
-		if tn.Origin == nil || tn.Origin.Session != builder {
-			t.Fatalf("a result in the coordinator's session not from the builder: %+v", tn.Origin)
-		}
-		from[tn.Origin.Turn] = true
+	got := deliverUntil(t, e, coord.Session, 1)
+	for range 10 {
+		time.Sleep(100 * time.Millisecond)
+		got = deliverUntil(t, e, coord.Session, 1)
 	}
-	if !from[intoBuilder[0].ID] {
-		t.Fatalf("the builder's turn that carries the review (%s) did not reach the coordinator: %v", intoBuilder[0].ID, from)
+	if len(got) != 1 || got[0].Origin == nil || got[0].Origin.Session != builder || got[0].Origin.Turn != intoBuilder[0].ID {
+		t.Fatalf("the coordinator heard %+v, want the builder's turn that carries the review (%s), once", got, intoBuilder[0].ID)
 	}
 	// One on delivers to the coordinator: the one ask_agent registered.
 	if ons := onWatches(t, e, token, coord.Session); !slices.Equal(ons, []string{builder}) {

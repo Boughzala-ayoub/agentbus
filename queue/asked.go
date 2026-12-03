@@ -164,8 +164,9 @@ func (q *Queue) SessionFolder(team, session string) (ref, machine string, repo b
 // prompt; nil names it by id. agent nil runs it on the asking turn's agent as
 // that turn was asked. budget is the caps the on recorded from the turn that
 // made it (nil for the main token's): the delivered turn is made under them,
-// so a tree over its cost cap gets no more turns this way either.
-func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, to func(session string) (DeliverTo, bool, error), name func(id string) string, agent AgentOf, budget *Limits) (string, string, error) {
+// so a tree over its cost cap gets no more turns this way either. guard is
+// createAt's: a delivery it refuses is not made, and its error is returned.
+func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, to func(session string) (DeliverTo, bool, error), name func(id string) string, agent AgentOf, budget *Limits, guard func(*sql.Tx) error) (string, string, error) {
 	c, err := q.changesOf(j)
 	if err != nil {
 		return "", "", err
@@ -297,7 +298,7 @@ func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, t
 	} else if root != "" {
 		links.Chain = &Chain{Root: root, Depth: depth}
 	}
-	d, _, err := q.create(team, KindTurn, ResultKey(onID, j.ID, toSession), spec, links, budget, string(spec.Session), nil)
+	d, _, err := q.createAt(team, KindTurn, ResultKey(onID, j.ID, toSession), spec, links, budget, string(spec.Session), nil, nil, guard)
 	var removed *RunnerRemovedError
 	var limit *LimitError
 	switch {
