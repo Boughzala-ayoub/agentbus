@@ -87,6 +87,9 @@ func checkCLIs(rows []harness.Report) string {
 		if len(h.Version) > 64 {
 			return "a clis row's version is at most 64 bytes"
 		}
+		if !harness.AccountShape(h.Account) || (h.Account != "" && h.Login != harness.LoginYes) {
+			return "a clis row's account is 64 hex digits, on a row whose login is yes"
+		}
 		if h.Installed != h.Login.Known() || (!h.Installed && h.Version != "") {
 			return "an installed clis row has login yes, no or unknown; one not installed has no login and no version"
 		}

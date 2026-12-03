@@ -86,14 +86,14 @@ var RecordJSON = &redact.JSONRule{Own: OwnKeys, Free: map[string]bool{"data": tr
 // OwnKeys are the JSON names of the fields whose values AgentBus makes
 // itself: ids, references, hashes, checkpoints and its own fixed words.
 var OwnKeys = map[string]bool{
-	"access": true, "action": true, "agent_id": true, "applied_to": true, "applied_turn": true,
+	"access": true, "account": true, "action": true, "agent_id": true, "applied_to": true, "applied_turn": true,
 	"approval": true, "change": true, "changed": true, "changeset": true, "checkpoint": true,
 	"command_limit": true, "continuity": true, "dropped_turns": true, "engine": true, "event": true,
 	"exchange": true, "folded_turns": true, "folder_ref": true, "from": true, "head_turn": true,
 	"hold": true, "id": true, "kept": true, "kind": true, "level": true,
 	"machine": true, "marked_by": true, "markers": true, "merged_checkpoint": true, "mode": true,
 	"on": true, "outcome": true, "owner": true, "recovered_from": true, "replay_from": true,
-	"request_hash": true, "reset_to": true, "result": true, "resume_id": true, "rules_version": true,
+	"request_hash": true, "reset_to": true, "result": true, "resume_id": true, "rules_version": true, "run": true,
 	"runner": true, "session": true, "sessions": true, "settings": true, "sha256": true,
 	"sha256_before": true, "state": true, "theirs_checkpoint": true, "to": true,
 	"turn": true, "turn_kind": true, "turns": true, "unkept": true, "update": true, "workspace": true,

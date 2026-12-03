@@ -255,7 +255,10 @@ const (
 	// PlanUsage: how much of a subscription's plan is used in one of its
 	// windows, as the vendor said in a model reply's headers (gateway/plan.go).
 	// Plan holds the reading. Stored when the reading changes, and again
-	// at most every few minutes while it holds. No session.
+	// at most every few minutes while it holds. It goes with the call's
+	// record: none of a session on a call control's relay credentialed, the
+	// call's session and turn on a call on the tool's own login, which the
+	// runner records.
 	PlanUsage Kind = "plan.usage"
 )
 
@@ -323,9 +326,9 @@ var Kinds = []KindInfo{
 	{DeliveryRefused, "An on did not deliver a result to session, and never will: error says why, such as a cap on asked work reached (a delivered turn counts as work the on's maker asked for, in its request tree). origin (kind result) names the work whose result it was: its session and turn. Control writes it once per on and result. Show it as a warning.", []string{"session", "error"}},
 	{CommandEnded, "A command an agent handed to AgentBus through POST /api/v0/commands ended (the route is removed; run_command now runs a turn of the agent shell, whose end is a turn.completed), whatever its outcome: finished, failed (a non-zero exit, its time limit, or its runner lost) or stopped. Control writes it once per command, after the command's job has ended. turn is the command's id (c_...), the key its delivery on watches, and origin the turn that asked for it. command holds the line, exit_code, output (the end of stdout and stderr together, at most 16 KiB), output_bytes (all it wrote), timed_out and duration_ms; state is how it ended and error says why. No session: the asking session gets the result as a later turn.", []string{"turn", "state", "command"}},
 	{ChangesPreviewed, "What applying a workspace's changes to the person's folder would do now, the dry run of POST /api/v0/workspaces/{id}/apply computed on the folder's machine, nothing written: previewed holds the files it would write or remove (with diffs), the conflicts it would refuse, the turn it would apply up to and the turns it would carry. workspace names the workspace it is of (its session field is empty, so it never enters the session namespace). Stored so GET /api/v0/workspaces/{id}/changes serves and pages it from the record, as of this event's time; a new one is stored when a preview runs again (the workspace changed, or a fresh one was asked for). The file list can be cut (truncated) when too many to send; count still counts them all.", []string{"workspace", "previewed"}},
-	{PlanUsage, "How much of a subscription's plan is used in one of its windows, as the vendor said in the headers of a model reply that carried control's credential for that subscription: plan holds the subscription (the harness, such as claude), the connect its credential came from, the window, its length in minutes, the percent used, when it resets and the vendor's status word. " +
+	{PlanUsage, "How much of a subscription's plan is used in one of its windows, as the vendor said in a model reply: plan holds the subscription (the harness, such as claude), the window, its length in minutes, the percent used, when it resets and the vendor's status word, and whose plan it is: on a call that carried control's credential, the connect it came from (connection); on a call on the tool's own login, the account key its runner's probe made (account, a one-way hash; absent when the tool names no account) and the runner (runner, set by control). " +
 		"exchange names the call it was read from. Stored when the reading changes, and again every 10 minutes at most while calls keep it the same. " +
-		"The latest per subscription, connect and window is kept; GET /api/v0/subscriptions shows those of the subscription's current connect. Only control's own gateway stores it: a runner's record is refused it. Read from a fixed list of the vendor's usage headers only; no other header. No session.", []string{"plan"}},
+		"The latest per subscription, connect, account (else runner) and window is kept, so one account on two machines is one reading; GET /api/v0/subscriptions shows those of the subscription's current connect. A reading of control's own relay has no session; one of a call on the tool's own login has the call's session and turn, since it comes with the turn's record from the runner, which control takes only for a turn on its tool's own login. Read only from the reply headers and the reply body the harness's registry entry lists; no other header.", []string{"plan"}},
 	{SessionCreated, "A session was created in a workspace with POST /api/v0/sessions, before any turn of it: session is its id, workspace the workspace its turns run in, and title its name when one was given. A session groups turns and owns only its title and archived view; its folder and mode are its workspace's. Stored once per session, keyed on the event id sc_<session>. A session may be created and left with no turn, which is harmless.", []string{"session", "workspace"}},
 	{SessionRenamed, "The session was given a name with PATCH /api/v0/sessions/{id}: title is the new name, old_title the one it had before (absent when it had none). The latest names the session in GET /api/v0/sessions; earlier names stay in the record.", []string{"session", "title"}},
 	{SessionArchived, "The session was archived or un-archived with PATCH /api/v0/sessions/{id}: archived true hid it from the default list, false (absent) un-hid it. The latest decides. Only a view: nothing is removed and the session still takes turns.", []string{"session", "archived"}},
@@ -442,6 +445,10 @@ type Event struct {
 	// not a person's request, such as Claude Code's startup quota check. Such
 	// an exchange starts no turn and has no turn id. A cockpit may hide it.
 	Probe bool `json:"probe,omitempty" doc:"The harness's own check, not a person's request. No turn. A cockpit may hide it."`
+	// Run, on every event of a probe made inside a run, is the run's turn:
+	// the probe takes no turn, and this ties it to the run whose agent made
+	// it, so the gateway that sent it can hand its record on with the run's.
+	Run string `json:"run,omitempty" doc:"On a probe's events made inside a run: the run's turn. The probe has no turn of its own."`
 	// CostUSD and CostComplete, only on model.responded. CostUSD is nil when
 	// the cost is unknown (KnownCost): no usage, or nothing in the call had a
 	// price. CostComplete false means CostUSD is a lower bound, or absent.
@@ -718,7 +725,9 @@ type ChangedFile struct {
 // model reply's headers.
 type Plan struct {
 	Subscription string `json:"subscription" doc:"The subscription the call used: the harness whose sign-in control added, such as claude or codex."`
-	Connection   string `json:"connection,omitempty" doc:"Names the connect of the subscription the call's credential came from: its connected_at. A reading is shown only while that connect is current, so a reply on an earlier sign-in never shows under a newer one."`
+	Connection   string `json:"connection,omitempty" doc:"Names the connect of the subscription the call's credential came from: its connected_at. A reading is shown only while that connect is current, so a reply on an earlier sign-in never shows under a newer one. Absent on a call on the tool's own login."`
+	Account      string `json:"account,omitempty" doc:"On a call on the tool's own login: the account key of the login, a SHA-256 in hex the runner's probe made from the fields the tool's status command names the account by, so one account on two machines is one key. No account value leaves the runner. Absent when the tool names no account; the reading is then the runner's."`
+	Runner       string `json:"runner,omitempty" doc:"On a call on the tool's own login: the runner whose record carried the reading, set by control. Absent on a reading of control's own relay."`
 	Window       string `json:"window" doc:"The vendor's name for the window: 5h or 7d for claude, primary or secondary for codex."`
 	// WindowMinutes is the window's length: fixed for claude's named
 	// windows, as codex says for its own.

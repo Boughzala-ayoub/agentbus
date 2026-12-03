@@ -95,7 +95,9 @@ func fakeAgent() {
 		if err != nil {
 			code = 1
 		}
-		fmt.Println(`{"email":"someone@example.com"}`) // must never reach a reply
+		// Both fields claude's entry names its account by (harness.Plan):
+		// neither may reach a reply or the record, only their one-way key.
+		fmt.Println(`{"email":"someone@example.com","orgId":"org-of-someone"}`)
 		os.Exit(code)
 	}
 	// First, so a test that sees the report knows SIGTERM is already ignored.

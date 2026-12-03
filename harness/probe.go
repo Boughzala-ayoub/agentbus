@@ -73,6 +73,11 @@ type Report struct {
 	// read. None: no turn yet, or no cache.
 	Models   []string   `json:"models,omitempty"`
 	ModelsAt *time.Time `json:"models_at,omitempty"`
+	// Account is the one-way key of the account its status command names
+	// (AccountKey), when it said logged in and its entry lists the fields.
+	// Plan usage is keyed by it. The status output itself never leaves the
+	// probe.
+	Account string `json:"account,omitempty"`
 }
 
 // ProbeAll probes every runnable harness, in registry order. lookPath finds a
@@ -116,9 +121,10 @@ func Probe(ctx context.Context, info Info, lookPath func(string) (string, error)
 		rep.Version = VersionToken(out)
 	}
 	if args := info.StatusArgs; len(args) > 0 {
-		switch _, code := runProbe(ctx, environ, bin, args...); code {
+		switch out, code := runProbe(ctx, environ, bin, args...); code {
 		case 0:
 			rep.Login = LoginYes
+			rep.Account = AccountKey(info, out)
 		case 1:
 			rep.Login = LoginNo
 		}

@@ -212,6 +212,12 @@ type Config struct {
 	// no relay.
 	Relay       map[string]Upstream
 	Credentials credentials.Source
+	// OwnLogin runs every plan turn (access subscription) on its tool's own
+	// login on its runner's machine, with no stand-in and no credential of
+	// control's (own.go). Off: plan turns use the subscription connected on
+	// control, through the relay. 0.6.11 slice 4 builds the path and leaves
+	// it off; a test and the live check set it (AGENTBUS_TEST_OWN_LOGIN).
+	OwnLogin bool
 }
 
 // Server is the http.Handler.
@@ -971,13 +977,29 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, rn queue.Runner) 
 		s.queueError(w, err)
 		return
 	}
-	st := AttemptStarted{Attempt: a, Cancel: c, Token: s.mint(rn.ID, a.ID, a.Number), StandIn: s.standIn(rn.ID, a.ID, a.Number)}
-	if st.StandIn == "" {
-		fail(w, http.StatusInternalServerError, "control could not make the turn's stand-in credential")
-		return
+	st := AttemptStarted{Attempt: a, Cancel: c, Token: s.mint(rn.ID, a.ID, a.Number)}
+	j, err := s.cfg.Queue.Current(rn.ID, a.ID, a.Number)
+	// A turn on its tool's own login gets no stand-in: its calls go to the
+	// vendor on the tool's own login, never through control's relay, and
+	// control holds no credential for them (own.go). Decided here, once,
+	// and pinned on the attempt (Attempt.OwnLogin): a start sent again gets
+	// the first one's decision, and the record reads it from the attempt.
+	if err == nil {
+		if st.Attempt.OwnLogin, err = s.cfg.Queue.PinLogin(rn.ID, a.ID, a.Number, s.ownLogin(j)); err != nil {
+			s.queueError(w, err)
+			return
+		}
 	}
-	if j, err := s.cfg.Queue.Current(rn.ID, a.ID, a.Number); err == nil {
-		st.Signin = s.signin(j)
+	if !st.Attempt.OwnLogin {
+		if st.StandIn = s.standIn(rn.ID, a.ID, a.Number); st.StandIn == "" {
+			fail(w, http.StatusInternalServerError, "control could not make the turn's stand-in credential")
+			return
+		}
+	}
+	if err == nil {
+		if !st.Attempt.OwnLogin {
+			st.Signin = s.signin(j)
+		}
 		if j.Kind == queue.KindTurn {
 			rules, err := s.turnRules(rn.ID, j, a)
 			var se *settings.Error

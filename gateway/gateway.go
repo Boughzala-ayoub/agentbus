@@ -12,8 +12,8 @@
 // No header value reaches an event, an error message or a log, with two
 // exceptions: the User-Agent's first token, and only when it has the shape
 // name/version, which names the harness; and the vendor's plan usage, read
-// from a fixed list of reply headers into numbers, times and one word
-// (plan.go). Error messages use fixed wording,
+// only from the reply header names the call's harness's registry entry lists
+// (harness.Plan) into numbers, times and one word (plan.go). Error messages use fixed wording,
 // because Go's own error text can quote the header that caused it.
 //
 // net/http also writes some messages to Go's global logger, and those can quote
@@ -85,6 +85,9 @@ type Gateway struct {
 	// credential, when set, is where each call gets its credential
 	// (SetCredential); nil passes the agent's own on.
 	credential Credential
+	// own, when set, is the vendor a call of a turn on its tool's own login
+	// goes to (SetOwnLogin, own.go), in place of upstream.
+	own *url.URL
 	// reads counts the credential reads made through holdThenRead, for the
 	// test that every path reads one that way.
 	reads atomic.Int64
@@ -185,17 +188,24 @@ func New(upstream *url.URL, a adapter.Adapter, sink event.Sink) *Gateway {
 
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(upstream)
+			// A call of a turn on its tool's own login goes to the vendor,
+			// never to the next hop the gateway was made with (own.go).
+			to := upstream
+			_, own := ownOf(r.In.Context())
+			if own {
+				to = g.own
+			}
+			r.SetURL(to)
 			rl := relayedOf(r.In.Context())
 			// ReverseProxy drops query parts it cannot parse before Rewrite,
 			// so the agent's query is put back, after the upstream's own.
 			switch {
-			case upstream.RawQuery == "":
+			case to.RawQuery == "":
 				r.Out.URL.RawQuery = r.In.URL.RawQuery
 			case r.In.URL.RawQuery == "":
-				r.Out.URL.RawQuery = upstream.RawQuery
+				r.Out.URL.RawQuery = to.RawQuery
 			default:
-				r.Out.URL.RawQuery = upstream.RawQuery + "&" + r.In.URL.RawQuery
+				r.Out.URL.RawQuery = to.RawQuery + "&" + r.In.URL.RawQuery
 			}
 			// A relayed call's hops are the runner's, not the agent's: they
 			// stay here, as control's relay always kept them.
@@ -224,7 +234,7 @@ func New(upstream *url.URL, a adapter.Adapter, sink event.Sink) *Gateway {
 				// control's relay (this gateway sends the exchange to it), which
 				// needs the turn's token to know the turn and strips it before
 				// the vendor itself.
-				if !(g.sendExchange && rl == nil) {
+				if !(g.sendExchange && rl == nil && !own) {
 					for _, h := range credentialHeaders {
 						r.Out.Header.Del(h)
 					}
@@ -237,7 +247,7 @@ func New(upstream *url.URL, a adapter.Adapter, sink event.Sink) *Gateway {
 					c.header(r.Out.Header)
 				}
 			}
-			if ok && g.sendExchange && rl == nil {
+			if ok && g.sendExchange && rl == nil && !own {
 				r.Out.Header.Set(ExchangeHeader, ex.id)
 			}
 			rememberCredentials(r.Out.Header, r.Out.URL)
@@ -338,9 +348,13 @@ type exchange struct {
 	// model is the model the call's path names (adapter.Call.Model), or
 	// "": the record's model for the call when its path names one.
 	model string
-	// signin: the subscription of control's the call carries, or zero
-	// (plan.go).
+	// signin: whose plan the call is on, or zero (plan.go).
 	signin Signin
+	// own: the call is of a turn on its tool's own login, sent to the
+	// vendor with the agent's own credential and recorded here (own.go).
+	// runTurn is the turn its path names, which its plan readings carry.
+	own     bool
+	runTurn string
 
 	// unknowns keeps each schema.unexpected shape once per exchange, and at
 	// most adapter.MaxUnexpected, across the request and the reply.
@@ -558,7 +572,42 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, session, runTurn
 	// Before anything of the call is read, kept or recorded.
 	rememberCredentials(r.Header, r.URL)
 	rl := relayedOf(r.Context())
+	own := false
 	if g.credential.Read != nil && rl == nil {
+		// One rule per call, by the turn its path names: a turn on its tool's
+		// own login sends its calls to the vendor with the agent's own
+		// credential, and this gateway records them (own.go); any other
+		// turn's call must carry that turn's stand-in, for control's relay.
+		// Held open before it is asked, so a turn whose agent ended (its
+		// own login closed, then its calls settled: runner.CloseOwnLogin)
+		// either waits for this call or never lets it through. Asked first,
+		// a call could pass the question, then the settle, and reach the
+		// vendor after the turn's record was sent.
+		release := func() {}
+		if runTurn != "" {
+			release = g.hold(session, runTurn)
+		}
+		si, ok := g.ownTurn(session, runTurn)
+		if !ok {
+			release()
+		} else {
+			own = true
+			r = r.WithContext(context.WithValue(r.Context(), ownKey{}, si))
+			// Held to the end, as a call that reads a credential is
+			// (holdThenRead): the turn's end is not stored while its body is
+			// still being read.
+			defer release()
+			// The one rule a credential of control's follows holds for the
+			// tool's own: it goes only on a call the adapter records. Any
+			// other is refused, sent nowhere and recorded (recorded.go), so
+			// no call of the turn reaches the vendor unrecorded.
+			if why := g.unrecorded(r); why != "" {
+				g.refuseCall(w, r, session, runTurn, false, ownUnrecorded)
+				return
+			}
+		}
+	}
+	if g.credential.Read != nil && rl == nil && !own {
 		// The call is the token's turn's, or it is answered here and goes
 		// nowhere: no hold, no event, no rewrite, no vendor.
 		if f := g.credential.Turn(r, session, runTurn); f != nil {
@@ -598,11 +647,15 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, session, runTurn
 		return
 	}
 	call, _ := adapter.Find(g.adapter, r.Method, r.URL.Path)
-	checked := rl != nil || g.credential.Read != nil
+	// A call on the tool's own login carries no credential of control's, so
+	// it is not held to the adapter's list (recorded.go), as a gateway that
+	// passes the agent's own sign-in on never was.
+	checked := (rl != nil || g.credential.Read != nil) && !own
 	if !adapter.Watches(g.adapter, r.Method, r.URL.Path) {
 		// With a credential of control's only a call the adapter names gets
-		// here (unrecorded): a service call, recorded by its status.
-		if checked && call.Service {
+		// here (unrecorded): a service call, recorded by its status. A
+		// service call on the tool's own login is recorded the same way.
+		if (checked || own) && call.Service {
 			g.serveService(w, r, session, runTurn, call)
 			return
 		}
@@ -637,12 +690,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, session, runTurn
 		call:    call,
 		name:    callName(r),
 		model:   call.Model(r.URL.Path),
+		runTurn: runTurn,
 	}
-	if rl != nil {
-		ex.signin = rl.Signin
-	} else if c := credOf(r.Context()); c != nil {
-		ex.signin = c.signin
-	}
+	g.signinOf(ex, r)
 	if runTurn != "" {
 		g.track(ex, session, runTurn)
 	}
@@ -763,8 +813,8 @@ func (g *Gateway) modifyResponse(resp *http.Response) error {
 	}
 	g.answered(ex, resp.StatusCode)
 	if ex.call.Service {
-		if ex.call.Path == "/v1internal:retrieveUserQuotaSummary" && resp.StatusCode == http.StatusOK {
-			if err := g.readAgyQuota(ex, resp); err != nil {
+		if q := quotaOf(ex); q != nil && resp.StatusCode == http.StatusOK {
+			if err := g.readQuota(ex, q, resp); err != nil {
 				return err
 			}
 		}
@@ -1091,6 +1141,11 @@ func (g *Gateway) emit(ex *exchange, evs []event.Event) {
 		e.Client = ex.client
 		e.Turn = ex.turn
 		e.Probe = ex.probe
+		if ex.probe && ex.turn == "" {
+			// The probe has no turn; its run names where it was made
+			// (event.Event Run), whichever gateway records it.
+			e.Run = ex.runTurn
+		}
 		g.queue.push(e)
 	}
 }

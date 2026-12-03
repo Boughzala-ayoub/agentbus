@@ -131,6 +131,13 @@ type Config struct {
 	// Finishes is the folder where a turn's end waits until control has it
 	// (pending.go). Empty keeps none.
 	Finishes string
+	// Outbox is the folder where each attempt's place in its record waits
+	// until control holds it all (outbox.go). Empty keeps none: the record
+	// then goes while the attempt runs, and with its end, only.
+	Outbox string
+	// Settled says no call of a turn is still being recorded on this
+	// runner's gateways (gateway.Settle with no wait). Nil: always.
+	Settled func(session, turn string) bool
 
 	// StartDelay, for tests only, holds a taken job this long before its
 	// start (AGENTBUS_TEST_START_DELAY_MS).
@@ -485,8 +492,10 @@ func (r *Runner) Run(ctx context.Context) {
 	defer reports.Wait()
 	defer stopReports()
 	var wg sync.WaitGroup
-	// The ends a runner before this one could not send (pending.go).
+	// The ends a runner before this one could not send (pending.go), and
+	// what control lacks of every attempt's record (outbox.go).
 	r.sendKept(ctx, &wg)
+	r.sendOutbox(ctx, &wg)
 	for _, lane := range []queue.Lane{queue.LaneInteractive, queue.LaneDelegated} {
 		wg.Add(1)
 		go func() {
@@ -776,8 +785,20 @@ type attempt struct {
 	spaceLost    bool // a kept end's copy is gone (sendOne)
 
 	// token is the attempt's turn token, minted by control (jobs.AttemptStarted),
-	// and standIn its agent's model credential, minted with it.
+	// and standIn its agent's model credential, minted with it. Whether the
+	// turn runs on its tool's own login is a.OwnLogin, as control's start
+	// pinned it: set under mu, as the gateway reads it. ownClosed: the
+	// agent has ended, so no call of the turn goes to the vendor on its own
+	// login any more (CloseOwnLogin).
 	token, standIn string
+	ownClosed      bool
+	// outbox: the attempt's record goes through the outbox (outbox.go), and
+	// forward keeps its cursor on disk; outSession is the session its
+	// record was last sent in.
+	outbox     bool
+	outSession string
+	// refused: control's last answer to a batch of the record refused it.
+	refused bool
 	// sent is what of the turn's record control holds (record.go).
 	fwdMu sync.Mutex
 	sent  sent
@@ -1298,7 +1319,7 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 		}
 	}
 	at.mu.Lock()
-	at.token, at.standIn, at.signin = st.Token, st.StandIn, st.Signin
+	at.token, at.standIn, at.signin, at.a.OwnLogin = st.Token, st.StandIn, st.Signin, st.Attempt.OwnLogin
 	at.settings = st.Settings
 	if st.AgentNames != nil {
 		r.namesMu.Lock()
@@ -1324,6 +1345,13 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 	// turn and poll its decision while it holds an Ask (decide.go).
 	r.registerAttempt(at)
 	defer r.unregisterAttempt(at)
+	// In the outbox before anything of the turn is recorded: a runner
+	// stopped from here on leaves its record to the next one (outbox.go).
+	if !r.openOutbox(at) {
+		at.finish(ctx, queue.Finish{Status: queue.Failed, Reason: NoOutbox})
+		return
+	}
+	defer r.endOutbox(context.WithoutCancel(ctx), at)
 
 	at.event("attempt.started", map[string]any{"runner": r.id})
 	// Its place in its copy's line (holdCopy): an attempt control decided
@@ -1567,7 +1595,7 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 	// relay would want the turn token, which the agent never gets.
 	if r.cfg.NoSecrets {
 		req.StandIn, req.Signin = at.standIn, at.signin
-		if at.standIn == "" && at.signin == "" {
+		if at.standIn == "" && at.signin == "" && !at.a.OwnLogin {
 			req.Signin = "control sent this turn no stand-in credential for its agent; update agentbus on control to this runner's version"
 		}
 	}

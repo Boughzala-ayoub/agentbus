@@ -28,10 +28,10 @@ var keptFields = map[string][]string{
 		"Command.Line", "Command.Output", "Command.Stdout", "Command.Stderr", "Commands",
 		"Changes.Files.Diff", "Changes.Files.Content", "Previewed.Files.Diff", "Data", "Title", "OldTitle"},
 	// Ids, references, hashes and checkpoints AgentBus or a vendor made.
-	"ids": {"ID", "Session", "Exchange", "Turn", "Owner", "Approval", "Runner", "Hold", "ResumeID",
+	"ids": {"ID", "Session", "Exchange", "Turn", "Run", "Owner", "Approval", "Runner", "Hold", "ResumeID",
 		"Sessions", "FolderRef", "Workspace", "Machine", "AgentID", "Changeset", "Checkpoint",
 		"Folders.FolderRef", "MadeFrom.Workspace", "MadeFrom.Checkpoint", "ReplayFrom", "RecoveredFrom",
-		"RequestHash", "RulesVersion", "Command.ID",
+		"RequestHash", "RulesVersion", "Command.ID", "Plan.Account", "Plan.Runner",
 		"Snapshot.Turns.Turn", "Snapshot.Turns.Changeset", "Snapshot.Turns.Checkpoint", "Snapshot.AppliedTurn",
 		"Snapshot.AppliedTo", "Snapshot.Update.From", "Snapshot.Update.To", "Snapshot.Update.HeadTurn",
 		"Snapshot.Update.TheirsCheckpoint", "Snapshot.Update.MergedCheckpoint", "Snapshot.MarkedBy",
@@ -63,8 +63,9 @@ var keptFields = map[string][]string{
 		"Changes.Files.Change", "Applied.Result", "Applied.By.Kind", "PutAway.Kept", "Discarded.By.Kind",
 		"Failed.Action", "Failed.By.Kind", "Updated.Result", "Updated.By.Kind", "Previewed.Files.Change",
 		"Origin.Kind", "Origin.TurnKind"},
-	// A vendor's own words, copied from its reply or a fixed list of its
-	// headers (gateway/plan.go): matched like names.
+	// A vendor's own words, copied from its reply or the fixed list of its
+	// headers in its harness's registry entry (harness.Plan): matched like
+	// names.
 	"vendor words": {"Usage.ServiceTier", "Usage.Speed", "Usage.InferenceGeo", "Plan.Status"},
 }
 

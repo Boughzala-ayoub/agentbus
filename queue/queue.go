@@ -243,6 +243,7 @@ CREATE TABLE IF NOT EXISTS attempts (
 	expected_seq INTEGER,
 	rules       TEXT,
 	settings    TEXT,
+	own_login   INTEGER,
 	UNIQUE(job, number)
 );
 CREATE INDEX IF NOT EXISTS attempts_runner ON attempts(runner, state);
@@ -761,6 +762,12 @@ type Attempt struct {
 	// attempt id is then a turn in the record. Read from its events, never
 	// kept.
 	TurnStarted bool `json:"turn_started,omitempty"`
+	// OwnLogin: the attempt's turn runs on its tool's own login on its
+	// runner's machine, so the runner's gateway sends its calls to the vendor
+	// and records them, and control's relay never sees them. Decided once,
+	// when the attempt starts (PinLogin), and read from here by control and
+	// the runner alike: nothing decides it again.
+	OwnLogin bool `json:"own_login,omitempty"`
 }
 
 // Runner is one enrolled runner.
@@ -1593,7 +1600,7 @@ func scanJob(s scanner) (Job, error) {
 // attemptCols reads an attempt, and whether its runner reported its turn
 // started (the turn.created event).
 const attemptCols = `id, job, number, runner, state, lease_until, taken, started, ended, reason, result, last_seq, expected_seq, COALESCE(rules, ''),
-	EXISTS (SELECT 1 FROM attempt_events e WHERE e.attempt = attempts.id AND e.kind = 'turn.created')`
+	EXISTS (SELECT 1 FROM attempt_events e WHERE e.attempt = attempts.id AND e.kind = 'turn.created'), COALESCE(own_login, 0)`
 
 func scanAttempt(s scanner) (Attempt, error) {
 	var a Attempt
@@ -1602,7 +1609,7 @@ func scanAttempt(s scanner) (Attempt, error) {
 	var result sql.NullString
 	var expected sql.NullInt64
 	if err := s.Scan(&a.ID, &a.Job, &a.Number, &a.Runner, &a.State, &lease, &taken, &started, &ended, &a.Reason, &result, &a.LastSeq, &expected,
-		&a.Rules, &a.TurnStarted); err != nil {
+		&a.Rules, &a.TurnStarted, &a.OwnLogin); err != nil {
 		return a, err
 	}
 	if expected.Valid {
@@ -2212,6 +2219,24 @@ func (q *Queue) PinRules(runnerID, attemptID string, number int, rules string, s
 		return nil
 	})
 	return pinned, pinnedSnap, err
+}
+
+// PinLogin records own as whether the attempt's turn runs on its tool's own
+// login (Attempt.OwnLogin), once: an attempt that has it keeps it, so a start
+// sent again, or a control restarted with other settings, gets what the
+// first start decided. It returns the attempt's decision.
+func (q *Queue) PinLogin(runnerID, attemptID string, number int, own bool) (pinned bool, err error) {
+	err = q.tx(func(tx *sql.Tx) error {
+		a, _, err := current(tx, q.now(), runnerID, attemptID, number)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE attempts SET own_login = ? WHERE id = ? AND own_login IS NULL`, own, a.ID); err != nil {
+			return fmt.Errorf("queue: write attempt: %w", err)
+		}
+		return tx.QueryRow(`SELECT COALESCE(own_login, 0) FROM attempts WHERE id = ?`, a.ID).Scan(&pinned)
+	})
+	return pinned, err
 }
 
 // Pinned is the rules and snapshot PinRules recorded on the attempt, or

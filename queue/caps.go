@@ -349,6 +349,7 @@ func addColumns(db *sql.DB) error {
 		{"runners", "since", "TEXT"},
 		{"runners", "protocol", "INTEGER NOT NULL DEFAULT 0"},
 		{"runners", "protocol_at", "INTEGER"},
+		{"attempts", "own_login", "INTEGER"},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {

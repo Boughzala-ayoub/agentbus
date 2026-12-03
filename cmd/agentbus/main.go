@@ -218,6 +218,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	// made until the runner hears the stop, so it always stops a copy that is
 	// not whole.
 	c.holdCopy = getenv("AGENTBUS_TEST_HOLD_COPY") == "1"
+	// Env only, like the hold: control runs plan turns on each tool's own
+	// login on its runner's machine (jobs.Config.OwnLogin). 0.6.11 slice 4
+	// builds that path and leaves it off; a cross-process test and the live
+	// check turn it on.
+	c.ownLogin = getenv("AGENTBUS_TEST_OWN_LOGIN") == "1"
 	if ms := getenv("AGENTBUS_TEST_HOLD_MS"); ms != "" {
 		n, err := strconv.Atoi(ms)
 		if err != nil || n <= 0 {
@@ -307,6 +312,9 @@ type config struct {
 	// holdCopy, test only (AGENTBUS_TEST_HOLD_COPY=1): a runner's copy made
 	// file by file waits after its first file until it is stopped.
 	holdCopy bool
+	// ownLogin, test only (AGENTBUS_TEST_OWN_LOGIN=1): control runs plan
+	// turns on each tool's own login (jobs.Config.OwnLogin).
+	ownLogin bool
 	// cloudCode is agy's Code Assist host; nil means cloudCode above.
 	cloudCode *url.URL
 	// openrouter is OpenRouter's API; nil means openrouter above.
@@ -756,7 +764,7 @@ func start(c config) (*service, error) {
 		}
 		js, err := jobs.New(jobs.Config{Queue: q, Token: token, EnrollToken: enrollToken, Version: build(debug.ReadBuildInfo()).Version,
 			Heartbeat: c.heartbeat, ProbeEvery: c.probeEvery, Agents: saved, Settings: cfgStore,
-			Folders: issuer, Blobs: bs, Sweeper: blobSweep, Record: st, Relay: relay, Credentials: creds})
+			Folders: issuer, Blobs: bs, Sweeper: blobSweep, Record: st, Relay: relay, Credentials: creds, OwnLogin: c.ownLogin})
 		if err != nil {
 			closeQ()
 			st.Close()
@@ -1003,6 +1011,10 @@ func start(c config) (*service, error) {
 	if c.noSecrets() {
 		relayBase = strings.TrimSuffix(c.server, "/")
 	}
+	// A turn on its tool's own login sends its calls to the vendor itself,
+	// on the tool's own login on this machine, never to control's relay
+	// (gateway/own.go): these are the vendors' own addresses.
+	ownAnth, ownChat, ownCC := anthURL, chatURL, ccURL
 	if relayBase != "" {
 		srv := relayBase + jobs.RelayPrefix
 		anthURL, orURL = mustParse(srv+relayAnthropic), mustParse(srv+relayOpenRouter)
@@ -1074,6 +1086,10 @@ func start(c config) (*service, error) {
 	// path and can land after the child has exited.
 	if eng != nil {
 		eng.SetSettle(func(session, turn string) bool {
+			// The agent has ended: no call of its turn goes to the vendor
+			// on the tool's own login from here, and the settle below waits
+			// for every call that was let through (runner.CloseOwnLogin).
+			gate.closeOwnLogin(session, turn)
 			settled := true
 			for _, g := range gws {
 				if !g.Settle(session, turn, settleTimeout) {
@@ -1095,6 +1111,13 @@ func start(c config) (*service, error) {
 	// the runner that polls control for the decision (H1).
 	holdDecider := &lazyDecider{}
 	var guardedGws []*gateway.Gateway
+	// Only the three gateways a plan turn's agent calls take a turn on its
+	// tool's own login; a key's gateways send every call to control's relay.
+	if relayBase != "" {
+		anth.SetOwnLogin(ownAnth)
+		oai.SetOwnLogin(ownChat)
+		gem.SetOwnLogin(ownCC)
+	}
 	for _, g := range gws {
 		g.KeepBodies(keep)
 		g.SetLog(svcLog.Printf)
@@ -1440,7 +1463,15 @@ func (s *service) startRunner(c config, self, enrollToken string, svcLog *logfil
 		},
 		Workdir: workdir, OldWorkdirs: oldWorkdirs, StateFile: filepath.Join(c.home, runnerState), Settings: s.settings,
 		Forward: true, NoSecrets: c.noSecrets(), StartDelay: c.startDelay, HoldCopy: c.holdCopy,
-		Finishes: filepath.Join(c.home, finishesDir)}
+		Finishes: filepath.Join(c.home, finishesDir), Outbox: filepath.Join(c.home, outboxDir),
+		Settled: func(session, turn string) bool {
+			for _, g := range s.gws {
+				if !g.Settle(session, turn, 0) {
+					return false
+				}
+			}
+			return true
+		}}
 	if c.builtin != nil && c.builtin.process {
 		retire := make(chan struct{})
 		cfg.Retire, s.retire = retire, retire

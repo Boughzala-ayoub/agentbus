@@ -48,6 +48,10 @@ func TestReportRowNames(t *testing.T) {
 		{[]harness.Report{row("opencode", harness.LoginUnknown), row("agy", harness.LoginUnknown)}, true},
 		{[]harness.Report{row("opencode", harness.LoginYes)}, false},
 		{[]harness.Report{row("agy", harness.LoginNo)}, false},
+		// The account key: 64 hex digits, on a logged-in row only.
+		{[]harness.Report{{Name: "claude", Installed: true, Login: harness.LoginYes, Account: strings.Repeat("ab", 32)}}, true},
+		{[]harness.Report{{Name: "claude", Installed: true, Login: harness.LoginNo, Account: strings.Repeat("ab", 32)}}, false},
+		{[]harness.Report{{Name: "claude", Installed: true, Login: harness.LoginYes, Account: "someone@example.com"}}, false},
 	} {
 		msg := (Capabilities{CLIs: c.rows}).Check()
 		if (msg == "") != c.ok {
