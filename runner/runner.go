@@ -797,8 +797,13 @@ type attempt struct {
 	// record was last sent in.
 	outbox     bool
 	outSession string
-	// refused: control's last answer to a batch of the record refused it.
-	refused bool
+	// refused: control's last answer to a batch of the record refused it;
+	// fived: it answered with a 5xx. fives is how many outbox passes in a
+	// row got a 5xx for the same batch, kept on disk with the entry, and
+	// outOpened when the attempt entered the outbox (outbox.go).
+	refused, fived bool
+	fives          int
+	outOpened      time.Time
 	// sent is what of the turn's record control holds (record.go).
 	fwdMu sync.Mutex
 	sent  sent
@@ -1347,8 +1352,8 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 	defer r.unregisterAttempt(at)
 	// In the outbox before anything of the turn is recorded: a runner
 	// stopped from here on leaves its record to the next one (outbox.go).
-	if !r.openOutbox(at) {
-		at.finish(ctx, queue.Finish{Status: queue.Failed, Reason: NoOutbox})
+	if why := r.openOutbox(at); why != "" {
+		at.finish(ctx, queue.Finish{Status: queue.Failed, Reason: why})
 		return
 	}
 	defer r.endOutbox(context.WithoutCancel(ctx), at)

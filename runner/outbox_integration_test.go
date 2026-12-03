@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -80,5 +81,47 @@ func TestOutboxSenderStopsWhenTheRunnerRetires(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the outbox sender did not stop when the runner retired")
+	}
+}
+
+// A runner that retires stops sending in the middle of a pass, not after
+// it: a control that holds each batch would otherwise keep it for the whole
+// outbox (Codex t_fe74a2e9e4eb62cb).
+func TestOutboxSenderStopsMidPassWhenTheRunnerRetires(t *testing.T) {
+	w := newOutboxWorld(t)
+	const n = 10
+	for i := range n {
+		first := w.awayRunner(t)
+		at := ownAttempt(first)
+		at.a.ID = fmt.Sprintf("att_%d", i)
+		first.registerAttempt(at)
+		if why := first.openOutbox(at); why != "" {
+			t.Fatal(why)
+		}
+	}
+	w.record(t, "call-1")
+	// Each batch takes control half a second to answer, so a whole pass
+	// takes five.
+	asked := make(chan struct{}, n)
+	r := w.runner(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		asked <- struct{}{}
+		time.Sleep(500 * time.Millisecond)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}), nil)
+	retire := make(chan struct{})
+	r.cfg.Retire = retire
+	var wg sync.WaitGroup
+	r.sendOutbox(context.Background(), &wg)
+	<-asked
+	close(retire)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the outbox sender finished its pass before it stopped for the retiring runner")
+	}
+	if got := w.entries(t); got != n {
+		t.Fatalf("%d attempts in the outbox after the runner retired, want all %d kept", got, n)
 	}
 }

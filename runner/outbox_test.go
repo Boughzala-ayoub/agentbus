@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -222,7 +224,157 @@ func TestOutboxOpenFailsWithoutDisk(t *testing.T) {
 	if err := os.WriteFile(r.cfg.Outbox, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r.openOutbox(ownAttempt(r)) {
+	if r.openOutbox(ownAttempt(r)) != NoOutbox {
 		t.Fatal("the outbox said it holds the turn with no place on disk")
+	}
+}
+
+// awayRunner is a runner of w whose control does not answer at all.
+func (w *outboxWorld) awayRunner(t *testing.T) *Runner {
+	t.Helper()
+	r := w.runner(t, http.NotFoundHandler(), nil)
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	r.cfg.Queue = srv.URL
+	return r
+}
+
+// stopped leaves t_1's attempt in the outbox with call-1 unsent, as a
+// runner stopped mid-turn with control away does.
+func (w *outboxWorld) stopped(t *testing.T) {
+	t.Helper()
+	first := w.awayRunner(t)
+	at := ownAttempt(first)
+	first.registerAttempt(at)
+	if why := first.openOutbox(at); why != "" {
+		t.Fatal(why)
+	}
+	w.record(t, "call-1")
+}
+
+// A batch control answers with a 5xx is tried again on later passes, and
+// given up after recordTries of them in a row, counted on disk, so a runner
+// that starts next goes on from the count (Codex t_fe74a2e9e4eb62cb: the
+// outbox retried a 5xx every pass for ever).
+func TestOutboxGivesUpAfterRepeated5xx(t *testing.T) {
+	w := newOutboxWorld(t)
+	w.stopped(t)
+	failing := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+	for pass := 1; pass <= recordTries; pass++ {
+		// A runner of its own each pass: the count is the entry's, on disk.
+		w.runner(t, failing, nil).drainOutbox(context.Background())
+		want := 1
+		if pass == recordTries {
+			want = 0
+		}
+		if n := w.entries(t); n != want {
+			t.Fatalf("after %d passes with a 5xx: %d attempts in the outbox, want %d", pass, n, want)
+		}
+	}
+}
+
+// Control away is not a 5xx: no count, the attempt stays.
+func TestOutboxKeepsAnAttemptWhileControlIsAway(t *testing.T) {
+	w := newOutboxWorld(t)
+	w.stopped(t)
+	for range recordTries + 1 {
+		w.awayRunner(t).drainOutbox(context.Background())
+	}
+	if n := w.entries(t); n != 1 {
+		t.Fatalf("%d attempts in the outbox while control is away, want 1", n)
+	}
+}
+
+// setOpened makes t_1's entry say it entered the outbox at when.
+func (w *outboxWorld) setOpened(t *testing.T, when time.Time) {
+	t.Helper()
+	p := filepath.Join(w.outbox, "att_1.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e outboxEntry
+	if err := json.Unmarshal(b, &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Opened.IsZero() {
+		t.Fatal("the entry keeps no time it entered the outbox")
+	}
+	e.Opened = when
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An attempt control still lacks part of OutboxMaxAge after it entered is
+// given up; a younger one is kept (Codex t_fe74a2e9e4eb62cb: no age cap).
+func TestOutboxGivesUpAnAttemptPastItsAge(t *testing.T) {
+	w := newOutboxWorld(t)
+	w.stopped(t)
+	w.setOpened(t, time.Now().Add(-OutboxMaxAge+time.Hour))
+	w.awayRunner(t).drainOutbox(context.Background())
+	if n := w.entries(t); n != 1 {
+		t.Fatalf("%d attempts in the outbox before their age ran out, want 1", n)
+	}
+	w.setOpened(t, time.Now().Add(-OutboxMaxAge-time.Hour))
+	// A runner that starts to leave while it sends decides nothing.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.runner(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}), nil).drainOutbox(ctx)
+	if n := w.entries(t); n != 1 {
+		t.Fatalf("%d attempts in the outbox after a leaving runner's pass, want 1", n)
+	}
+	w.awayRunner(t).drainOutbox(context.Background())
+	if n := w.entries(t); n != 0 {
+		t.Fatalf("%d attempts in the outbox after their age ran out, want 0", n)
+	}
+}
+
+// A full outbox starts no turn, with plain words, and drops nothing it holds
+// (Codex t_fe74a2e9e4eb62cb: no size cap).
+func TestOutboxFullStartsNoTurn(t *testing.T) {
+	w := newOutboxWorld(t)
+	r := w.awayRunner(t)
+	for i := range OutboxMaxEntries {
+		if err := os.WriteFile(filepath.Join(w.outbox, fmt.Sprintf("att_x%d.json", i)), []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if why := r.openOutbox(ownAttempt(r)); why != OutboxFull {
+		t.Fatalf("a full outbox said %q, want OutboxFull", why)
+	}
+	if n := w.entries(t); n != OutboxMaxEntries {
+		t.Fatalf("%d attempts in the outbox, want %d", n, OutboxMaxEntries)
+	}
+}
+
+// A turn's final forward still sends when the runner's context has ended,
+// as at a shutdown: the finish waits on it (Codex t_0348f68d5c0c5b80: the
+// stop check in forward made deliver return before the finish).
+func TestFinalForwardSendsAfterShutdown(t *testing.T) {
+	w := newOutboxWorld(t)
+	control := &fakeControl{events: map[string]bool{}}
+	r := w.runner(t, control, nil)
+	at := ownAttempt(r)
+	r.registerAttempt(at)
+	if why := r.openOutbox(at); why != "" {
+		t.Fatal(why)
+	}
+	w.record(t, "call-1")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if took, answered := at.forward(ctx, "s1", true); !took || !answered {
+		t.Fatalf("the final forward after shutdown: took %v, answered %v", took, answered)
+	}
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	if !control.events["call-1"] {
+		t.Fatal("the call did not reach control")
 	}
 }
