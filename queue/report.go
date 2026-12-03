@@ -44,8 +44,9 @@ import (
 // Inventory is what a runner can run at once, per class. The classes stay
 // apart so an apply never waits behind turns (folderKinds).
 type Inventory struct {
-	Turns      Class `json:"turns" doc:"Turns agents start, at once: the runner's capacity."`
+	Turns      Class `json:"turns" doc:"Turns agents start, at once: the machine's turns at once, from its row on control (capacity in GET /api/v0/runners). A runner reports none since 0.6.11; control fills it in."`
 	FolderJobs Class `json:"folder_jobs" doc:"Folder jobs (an apply, a preview, a folder's check), at once."`
+	CPUs       int   `json:"cpus,omitempty" doc:"The machine's logical CPUs, as the runner counts them. A machine's turns at once is half of them, 2 to 8, until someone sets it. Absent from a runner before 0.6.11."`
 }
 
 // Class is one class of a runner's inventory. How many are used is not
@@ -59,8 +60,12 @@ func (v *Inventory) check() string {
 	if v == nil {
 		return ""
 	}
-	if v.Turns.Total < 1 || v.Turns.Total > 64 || v.FolderJobs.Total < 1 || v.FolderJobs.Total > 64 {
-		return "each inventory class needs a total of 1 to 64"
+	// turns may be absent: control owns it since 0.6.11 (atonce.go).
+	if v.Turns.Total < 0 || v.Turns.Total > 64 || v.FolderJobs.Total < 1 || v.FolderJobs.Total > 64 {
+		return "each inventory class needs a total of 1 to 64 (turns may be 0)"
+	}
+	if v.CPUs < 0 || v.CPUs > 4096 {
+		return "inventory.cpus must be 0 to 4096"
 	}
 	return ""
 }
@@ -248,9 +253,9 @@ func traitWord(s string) string {
 	return string(b)
 }
 
-// Beat is one runner heartbeat as control records it.
+// Beat is one runner heartbeat as control records it. It carries no turns
+// at once: that is the machine's row's, never a beat's (atonce.go).
 type Beat struct {
-	Capacity int
 	// Labels, when not nil, replace the runner's.
 	Labels []string
 	// Generation is the report generation the runner holds now. 0 names
@@ -282,7 +287,7 @@ type BeatAnswer struct {
 }
 
 // RunnerBeat records a heartbeat of a runner that speaks control's protocol:
-// it marks the runner seen with its capacity, labels and probe interval, and
+// it marks the runner seen with its labels and probe interval, and
 // clears any refusal kept on it (RunnerRefused). A report newer than the one
 // held replaces it; each row's Since moves only when its login value
 // changed. A probed beat (Beat.Probed) whose generation control then holds
@@ -302,8 +307,8 @@ func (q *Queue) RunnerBeat(runnerID string, b Beat) (BeatAnswer, error) {
 			return fmt.Errorf("queue: read runner: %w", err)
 		}
 		now := q.now()
-		if _, err := tx.Exec(`UPDATE runners SET seen = ?, capacity = ?, probe_ms = ?, protocol = 0, protocol_at = NULL WHERE id = ?`,
-			nanos(now), b.Capacity, b.ProbeEvery.Milliseconds(), runnerID); err != nil {
+		if _, err := tx.Exec(`UPDATE runners SET seen = ?, probe_ms = ?, protocol = 0, protocol_at = NULL WHERE id = ?`,
+			nanos(now), b.ProbeEvery.Milliseconds(), runnerID); err != nil {
 			return fmt.Errorf("queue: write runner: %w", err)
 		}
 		if b.Labels != nil {

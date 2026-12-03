@@ -175,6 +175,10 @@ CREATE TABLE IF NOT EXISTS teams (
 	id      TEXT PRIMARY KEY,
 	created INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runners (
 	id         TEXT PRIMARY KEY,
 	team       TEXT NOT NULL REFERENCES teams(id),
@@ -772,10 +776,12 @@ type Attempt struct {
 
 // Runner is one enrolled runner.
 type Runner struct {
-	ID       string    `json:"id"`
-	Team     string    `json:"team"`
-	Name     string    `json:"name"`
-	Labels   []string  `json:"labels"`
+	ID     string   `json:"id"`
+	Team   string   `json:"team"`
+	Name   string   `json:"name"`
+	Labels []string `json:"labels"`
+	// Capacity is the machine's turns at once (atonce.go): its row's value,
+	// or its default from the CPUs it reported.
 	Capacity int       `json:"capacity"`
 	Created  time.Time `json:"created"`
 	Seen     time.Time `json:"seen"`
@@ -797,8 +803,11 @@ type Runner struct {
 	// Protocol is the runner protocol of its last call refused for speaking
 	// another one, and ProtocolAt when control first saw that; 0 when its
 	// last call spoke control's.
-	Protocol   int       `json:"-"`
-	ProtocolAt time.Time `json:"-"`
+	Protocol int `json:"-"`
+	// CapacitySet: Capacity is a value set on the row, not the machine's
+	// default.
+	CapacitySet bool      `json:"-"`
+	ProtocolAt  time.Time `json:"-"`
 }
 
 // AttemptEvent is one runner event of an attempt.
@@ -877,8 +886,6 @@ type Queue struct {
 	activity ActivityReader
 	// putAwayOn reads whether putting copies away is on now (putaway.go).
 	putAwayOn PutAwaySetting
-	// delegatedAtOnce reads the delegated lane's limit now (lanes.go).
-	delegatedAtOnce DelegatedSetting
 	// refused records a delivery an on refused (ReportRefusedWith).
 	refused RefusedReporter
 	// idleSeen, in tests only, runs once a held result's session is seen
@@ -1117,21 +1124,24 @@ func (q *Queue) tx(f func(*sql.Tx) error) error {
 }
 
 // RegisterRunner enrolls a runner in team, with the hash of its token and
-// what it can do (nil: not reported yet).
-func (q *Queue) RegisterRunner(team, name string, labels []string, capacity int, tokenHash string, caps *Capabilities) (Runner, error) {
+// what it can do (nil: not reported yet). Its turns at once is its machine's
+// default until someone sets it (atonce.go).
+func (q *Queue) RegisterRunner(team, name string, labels []string, tokenHash string, caps *Capabilities) (Runner, error) {
 	if labels == nil {
 		labels = []string{}
 	}
 	now := q.now().UTC()
-	r := Runner{ID: NewID("run_"), Team: team, Name: name, Labels: labels, Capacity: capacity, Created: now, Seen: now, Caps: caps}
+	r := Runner{ID: NewID("run_"), Team: team, Name: name, Labels: labels, Capacity: turnsAtOnce(sql.NullInt64{}, caps), Created: now, Seen: now, Caps: caps}
 	lb, _ := json.Marshal(labels)
 	var cb any
 	if caps != nil {
 		b, _ := json.Marshal(caps)
 		cb = string(b)
 	}
-	_, err := q.db.Exec(`INSERT INTO runners(id, team, name, labels, capacity, token_hash, created, seen, caps) VALUES(?,?,?,?,?,?,?,?,?)`,
-		r.ID, team, name, string(lb), capacity, tokenHash, nanos(now), nanos(now), cb)
+	// capacity is the column of the runners before 0.6.11, read only by the
+	// upgrade (CarryTurnsAtOnce): 0 for a row made since.
+	_, err := q.db.Exec(`INSERT INTO runners(id, team, name, labels, capacity, token_hash, created, seen, caps) VALUES(?,?,?,?,0,?,?,?,?)`,
+		r.ID, team, name, string(lb), tokenHash, nanos(now), nanos(now), cb)
 	if err != nil {
 		return r, fmt.Errorf("queue: register runner: %w", err)
 	}
@@ -1164,15 +1174,15 @@ func (q *Queue) runner(where string, arg string) (Runner, error) {
 	return r, nil
 }
 
-const runnerCols = `id, team, name, labels, capacity, created, seen, caps, generation, reported, probe_ms, since, protocol, protocol_at`
+const runnerCols = `id, team, name, labels, at_once, created, seen, caps, generation, reported, probe_ms, since, protocol, protocol_at`
 
 func scanRunner(s scanner) (Runner, error) {
 	var r Runner
 	var labels string
 	var caps, since sql.NullString
 	var created, seen, probeMS int64
-	var reported, protocolAt sql.NullInt64
-	if err := s.Scan(&r.ID, &r.Team, &r.Name, &labels, &r.Capacity, &created, &seen, &caps,
+	var reported, protocolAt, atOnce sql.NullInt64
+	if err := s.Scan(&r.ID, &r.Team, &r.Name, &labels, &atOnce, &created, &seen, &caps,
 		&r.Generation, &reported, &probeMS, &since, &r.Protocol, &protocolAt); err != nil {
 		return r, err
 	}
@@ -1191,6 +1201,7 @@ func scanRunner(s scanner) (Runner, error) {
 			r.Caps = &c
 		}
 	}
+	r.Capacity, r.CapacitySet = turnsAtOnce(atOnce, r.Caps), atOnce.Valid
 	r.Created, r.Seen = fromNanos(created), fromNanos(seen)
 	return r, nil
 }
@@ -1834,9 +1845,12 @@ func (q *Queue) Take(runnerID string, lease time.Duration, lane Lane) (job Job, 
 			return err
 		}
 		var team string
-		var capacity int
-		// A runner removed since its token was checked takes nothing.
-		err := tx.QueryRow(`SELECT team, capacity FROM runners WHERE id = ? AND removed IS NULL`, runnerID).Scan(&team, &capacity)
+		var atOnce sql.NullInt64
+		var caps sql.NullString
+		// A runner removed since its token was checked takes nothing. Its
+		// turns at once is read here, in the take's own transaction, so a
+		// change holds for this take (atonce.go).
+		err := tx.QueryRow(`SELECT team, at_once, caps FROM runners WHERE id = ? AND removed IS NULL`, runnerID).Scan(&team, &atOnce, &caps)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -1855,7 +1869,14 @@ func (q *Queue) Take(runnerID string, lease time.Duration, lane Lane) (job Job, 
 		// copy is removed by nothing.
 		// Each lane counts against its own places; interactive work is not
 		// counted (lanes.go).
-		kinds, places := q.laneOf(lane, capacity)
+		var reported *Capabilities
+		if caps.Valid {
+			var c Capabilities
+			if json.Unmarshal([]byte(caps.String), &c) == nil {
+				reported = &c
+			}
+		}
+		kinds, places := laneFilter(lane, turnsAtOnce(atOnce, reported))
 		if places >= 0 {
 			var busy int
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM attempts a JOIN jobs j ON j.id = a.job WHERE a.runner = ? AND a.state IN ('taken','running') AND `+kinds,

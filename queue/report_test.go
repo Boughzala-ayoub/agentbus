@@ -18,7 +18,7 @@ func row(name string, login harness.LoginState) harness.Report {
 // of every.
 func report(t *testing.T, q *Queue, id string, gen int64, every time.Duration, rows ...harness.Report) BeatAnswer {
 	t.Helper()
-	a, err := q.RunnerBeat(id, Beat{Capacity: 4, Generation: gen, ProbeEvery: every, Probed: true,
+	a, err := q.RunnerBeat(id, Beat{Generation: gen, ProbeEvery: every, Probed: true,
 		Report: &Capabilities{OS: "linux", Arch: "amd64", CLIs: rows, Wall: testWall()}})
 	if err != nil {
 		t.Fatal(err)
@@ -58,8 +58,16 @@ func TestReportRowNames(t *testing.T) {
 			t.Errorf("%+v: %q, want ok %v", c.rows, msg, c.ok)
 		}
 	}
-	if msg := (Capabilities{Inventory: &Inventory{Turns: Class{Total: 0}, FolderJobs: Class{Total: 4}}}).Check(); msg == "" {
+	if msg := (Capabilities{Inventory: &Inventory{FolderJobs: Class{Total: 0}}}).Check(); msg == "" {
 		t.Error("an inventory class of 0 was taken")
+	}
+	// Turns is control's since 0.6.11: a report may leave it out, and say
+	// its CPUs.
+	if msg := (Capabilities{Inventory: &Inventory{FolderJobs: Class{Total: 4}, CPUs: 10}}).Check(); msg != "" {
+		t.Errorf("an inventory with no turns: %q", msg)
+	}
+	if msg := (Capabilities{Inventory: &Inventory{FolderJobs: Class{Total: 4}, CPUs: -1}}).Check(); msg == "" {
+		t.Error("a negative CPU count was taken")
 	}
 }
 
@@ -83,18 +91,18 @@ func TestReportGeneration(t *testing.T) {
 	if a := report(t, q, r.ID, 2, time.Minute, row("claude", harness.LoginNo)); !a.Stale || a.Runner.Caps.CLIs[0].Login != harness.LoginYes {
 		t.Fatalf("a report of the generation held was kept: %+v", a)
 	}
-	a, err := q.RunnerBeat(r.ID, Beat{Capacity: 4, Generation: 3, ProbeEvery: time.Minute})
+	a, err := q.RunnerBeat(r.ID, Beat{Generation: 3, ProbeEvery: time.Minute})
 	if err != nil || !a.Ask || a.Runner.Generation != 2 {
 		t.Fatalf("a beat of a generation control does not hold: %+v %v", a, err)
 	}
 	reported := a.Runner.Reported
 	c.add(time.Second)
-	a, err = q.RunnerBeat(r.ID, Beat{Capacity: 4, Generation: 2, ProbeEvery: time.Minute, Probed: true})
+	a, err = q.RunnerBeat(r.ID, Beat{Generation: 2, ProbeEvery: time.Minute, Probed: true})
 	if err != nil || a.Ask || a.Stale || !a.Runner.Reported.After(reported) {
 		t.Fatalf("a beat of the generation held: %+v %v", a, err)
 	}
 	// A restarted runner's identity check names none, and changes nothing.
-	a, err = q.RunnerBeat(r.ID, Beat{Capacity: 4, ProbeEvery: time.Minute})
+	a, err = q.RunnerBeat(r.ID, Beat{ProbeEvery: time.Minute})
 	if err != nil || a.Ask || a.Stale || a.Runner.Generation != 2 || a.Runner.Caps.CLIs[0].Name != "claude" {
 		t.Fatalf("an identity check: %+v %v", a, err)
 	}
@@ -128,14 +136,14 @@ func TestReportGoesStale(t *testing.T) {
 	// A report the wall loop sends (not probed), changed or not, leaves the
 	// rows' age: only a probe says they are true now.
 	for gen, rep := range map[int64]*Capabilities{1: nil, 2: {OS: "linux", CLIs: []harness.Report{row("claude", harness.LoginYes)}}} {
-		if _, err := q.RunnerBeat(r.ID, Beat{Capacity: 4, Generation: gen, ProbeEvery: every, Report: rep}); err != nil {
+		if _, err := q.RunnerBeat(r.ID, Beat{Generation: gen, ProbeEvery: every, Report: rep}); err != nil {
 			t.Fatal(err)
 		}
 		if rd, _ := read(); rd.Reason != ReasonStale {
 			t.Fatalf("an unprobed beat of generation %d made the rows fresh: %+v", gen, rd)
 		}
 	}
-	if _, err := q.RunnerBeat(r.ID, Beat{Capacity: 4, Generation: 2, ProbeEvery: every, Probed: true}); err != nil {
+	if _, err := q.RunnerBeat(r.ID, Beat{Generation: 2, ProbeEvery: every, Probed: true}); err != nil {
 		t.Fatal(err)
 	}
 	if rd, _ := read(); rd.Login != harness.LoginYes {
@@ -210,7 +218,7 @@ func TestRunnerRefusedOlder(t *testing.T) {
 		!rd.Since.Equal(first) || len(got.Traits(c.now())) != 0 {
 		t.Fatalf("refused runner: %+v %+v", got, rd)
 	}
-	a, err := q.RunnerBeat(r.ID, Beat{Capacity: 4, Generation: 1, ProbeEvery: time.Minute, Probed: true})
+	a, err := q.RunnerBeat(r.ID, Beat{Generation: 1, ProbeEvery: time.Minute, Probed: true})
 	if err != nil || a.Runner.Protocol != 0 || a.Runner.ReadCLI("claude", c.now()).Login != harness.LoginYes {
 		t.Fatalf("after a beat in control's protocol: %+v %v", a.Runner, err)
 	}
@@ -221,7 +229,7 @@ func TestRunnerRefusedOlder(t *testing.T) {
 func TestTraits(t *testing.T) {
 	q, c := open(t)
 	r := capsRunner(t, q, nil, nil)
-	a, err := q.RunnerBeat(r.ID, Beat{Capacity: 4, Generation: 1, ProbeEvery: time.Minute, Probed: true, Report: &Capabilities{OS: "darwin", Arch: "arm64",
+	a, err := q.RunnerBeat(r.ID, Beat{Generation: 1, ProbeEvery: time.Minute, Probed: true, Report: &Capabilities{OS: "darwin", Arch: "arm64",
 		Wall: &WallReport{Engine: "srt", Levels: []string{WallCopy, WallSandbox}},
 		CLIs: []harness.Report{row("claude", harness.LoginYes), row("codex", harness.LoginNo), {Name: "agy"},
 			row("CUSTOM_REVIEWER", harness.LoginYes)}}})

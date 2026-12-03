@@ -34,7 +34,7 @@ func TestListRunners(t *testing.T) {
 	}
 	// Its report comes on a heartbeat, once it has probed its CLIs.
 	r0 := e.req(t, "POST", "/api/v0/runner/heartbeat", strings.NewReader(`{"capacity":4,"protocol":9,"generation":1,"probed":true,"capabilities":{"os":"darwin","arch":"arm64","connector":"`+machine+`",`+
-		`"inventory":{"turns":{"total":4},"folder_jobs":{"total":4}},`+
+		`"inventory":{"turns":{"total":64},"folder_jobs":{"total":4},"cpus":8},`+
 		`"wall":{"engine":"srt","levels":["copy","sandbox"]},`+
 		`"clis":[{"name":"claude","installed":true,"version":"2.1.319","login":"yes"},{"name":"codex","installed":false}]}}`))
 	r0.Header.Set("Authorization", "Bearer "+run.Token)
@@ -48,7 +48,7 @@ func TestListRunners(t *testing.T) {
 	// Connectors a 0.4 control enrolled: one on the runner's machine, one on
 	// a machine with no runner yet.
 	for _, c := range []string{machine, gone} {
-		if _, err := e.q.RegisterRunner(queue.DefaultTeam, "old", nil, 4, queue.HashToken(queue.NewID("tok_")),
+		if _, err := e.q.RegisterRunner(queue.DefaultTeam, "old", nil, queue.HashToken(queue.NewID("tok_")),
 			&queue.Capabilities{Role: queue.RoleConnector, Connector: c}); err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +86,12 @@ func TestListRunners(t *testing.T) {
 		t.Errorf("runner harnesses %+v", r.Harnesses)
 	}
 	want := []string{"ARCH_ARM64", "CLI_CLAUDE", "CLI_CLAUDE_LOGGED_IN", "OS_DARWIN", "WALL_COPY", "WALL_SANDBOX"}
-	if r.ReportedAt == nil || r.Inventory == nil || r.Inventory.Turns.Total != 4 || r.Inventory.FolderJobs.Total != 4 || !slices.Equal(r.Traits, want) || r.OlderProtocol != 0 {
+	// Its turns at once is its row's: the default from its 8 CPUs, never the
+	// 64 its report and its beat sent.
+	if r.CapacitySet || r.Delegated.AtOnce != 4 {
+		t.Errorf("runner turns at once: set %v, delegated %+v, want its default 4", r.CapacitySet, r.Delegated)
+	}
+	if r.ReportedAt == nil || r.Inventory == nil || r.Inventory.Turns.Total != 4 || r.Inventory.CPUs != 8 || r.Inventory.FolderJobs.Total != 4 || !slices.Equal(r.Traits, want) || r.OlderProtocol != 0 {
 		t.Errorf("runner report: reported %v inventory %+v traits %v older %d", r.ReportedAt, r.Inventory, r.Traits, r.OlderProtocol)
 	}
 	if c.Role != "connector" || c.Machine != gone || c.Labels == nil || c.Harnesses == nil || len(c.Harnesses) != 0 {
@@ -207,5 +212,70 @@ func TestPendingMachines(t *testing.T) {
 	}
 	if code, _ := post("/api/v0/runners/run_0000000000000000/remove", "", ""); code != http.StatusNotFound {
 		t.Fatalf("remove none: %d", code)
+	}
+}
+
+// A machine's turns at once is set on its row by the main token, 1 to 64, or
+// returned to its default with null; the list shows it at once, and a beat
+// does not change it. A turn token, or a body out of range, is refused.
+func TestSetTurnsAtOnce(t *testing.T) {
+	e := newJobsEnv(t)
+	rn, err := e.q.RegisterRunner(queue.DefaultTeam, "mac", nil, queue.HashToken(queue.NewID("tok_")),
+		&queue.Capabilities{OS: "darwin", Inventory: &queue.Inventory{FolderJobs: queue.Class{Total: 4}, CPUs: 6}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(body, tok string) (int, string) {
+		t.Helper()
+		r := e.req(t, "PUT", "/api/v0/runners/"+rn.ID+"/turns-at-once", strings.NewReader(body))
+		if tok != "" {
+			r.Header.Set("Authorization", "Bearer "+tok)
+		}
+		resp, raw := do(t, r)
+		return resp.StatusCode, raw
+	}
+	listed := func() RunnerInfo {
+		t.Helper()
+		_, raw := do(t, e.req(t, "GET", "/api/v0/runners", nil))
+		var list RunnerList
+		if err := json.Unmarshal([]byte(raw), &list); err != nil || len(list.Runners) != 1 {
+			t.Fatalf("list %s %v", raw, err)
+		}
+		return list.Runners[0]
+	}
+	if r := listed(); r.Capacity != 3 || r.CapacitySet || r.Delegated.AtOnce != 3 || r.Inventory.Turns.Total != 3 {
+		t.Fatalf("before: %+v, want the default 3 of 6 CPUs", r)
+	}
+	code, raw := put(`{"turns_at_once":5}`, "")
+	var got RunnerInfo
+	if code != 200 || json.Unmarshal([]byte(raw), &got) != nil || got.Capacity != 5 || !got.CapacitySet {
+		t.Fatalf("set 5: %d %s", code, raw)
+	}
+	if r := listed(); r.Capacity != 5 || !r.CapacitySet || r.Delegated.AtOnce != 5 || r.Inventory.Turns.Total != 5 {
+		t.Fatalf("listed after set: %+v", r)
+	}
+	if _, err := e.q.RunnerBeat(rn.ID, queue.Beat{}); err != nil {
+		t.Fatal(err)
+	}
+	if r := listed(); r.Capacity != 5 {
+		t.Fatalf("after a beat: %d, want 5", r.Capacity)
+	}
+	for _, bad := range []string{`{"turns_at_once":0}`, `{"turns_at_once":65}`, `{"turns_at_once":"4"}`, `{"turns_at_once":2.5}`, `{}`, `{"turns_at_once":4,"x":1}`, `[]`} {
+		if code, raw := put(bad, ""); code != 400 {
+			t.Errorf("%s: %d %s, want 400", bad, code, raw)
+		}
+	}
+	if code, raw := put(`{"turns_at_once":4}`, turnsTok); code != http.StatusForbidden {
+		t.Errorf("with the turns token: %d %s, want 403", code, raw)
+	}
+	if code, _ := put(`{"turns_at_once":null}`, ""); code != 200 {
+		t.Fatalf("null: %d", code)
+	}
+	if r := listed(); r.Capacity != 3 || r.CapacitySet {
+		t.Fatalf("after null: %+v, want the default 3", r)
+	}
+	r := e.req(t, "PUT", "/api/v0/runners/run_0000000000000000/turns-at-once", strings.NewReader(`{"turns_at_once":4}`))
+	if resp, raw := do(t, r); resp.StatusCode != 404 {
+		t.Errorf("no such runner: %d %s", resp.StatusCode, raw)
 	}
 }

@@ -48,12 +48,6 @@ type Config struct {
 	EnrollToken string
 	Name        string
 	Labels      []string
-	// Capacity is the most delegated turns (turns agents started) this
-	// machine runs at once, whatever the settings say; control takes the
-	// smaller of the two. 0 means jobs.MaxCapacity: the settings decide
-	// ([limits] max_delegated_at_once). The person's own turns are never
-	// counted (queue/lanes.go).
-	Capacity int
 	// Version is this runner's release, such as 0.6.0 ("dev" for a build from
 	// a clone). The runner refuses to start against a control whose release is
 	// older, so control is upgraded first. Empty, or either side not a release,
@@ -228,9 +222,6 @@ var ErrNotSignedIn = errors.New("this machine is not signed in to this control, 
 // accepts it, else with the enrollment token. Without one it answers
 // ErrNotSignedIn.
 func Enroll(ctx context.Context, cfg Config) (*Runner, error) {
-	if cfg.Capacity == 0 {
-		cfg.Capacity = jobs.MaxCapacity
-	}
 	if cfg.StopWait == 0 {
 		cfg.StopWait = time.Minute
 	}
@@ -258,7 +249,7 @@ func Enroll(ctx context.Context, cfg Config) (*Runner, error) {
 		// Generation 0 names no report: the identity check alone. Control
 		// answers the generation it holds, which this process counts on from.
 		status, err := call(ctx, r.short, cfg.Queue+"/api/v0/runner/heartbeat", st.Token,
-			jobs.RunnerBeat{Capacity: cfg.Capacity, Labels: cfg.Labels, Protocol: jobs.ProtocolVersion}, &rn)
+			jobs.RunnerBeat{Labels: cfg.Labels, Protocol: jobs.ProtocolVersion}, &rn)
 		if err != nil {
 			return nil, err
 		}
@@ -294,7 +285,7 @@ func Enroll(ctx context.Context, cfg Config) (*Runner, error) {
 	}
 	var e jobs.Enrolled
 	status, err := call(ctx, cfg.HTTP, cfg.Queue+"/api/v0/runner/register", cfg.EnrollToken,
-		jobs.EnrollRequest{Name: cfg.Name, Labels: cfg.Labels, Capacity: cfg.Capacity, Protocol: jobs.ProtocolVersion,
+		jobs.EnrollRequest{Name: cfg.Name, Labels: cfg.Labels, Protocol: jobs.ProtocolVersion,
 			Capabilities: r.caps(nil, nil)}, &e)
 	if err != nil {
 		return nil, err
@@ -1816,15 +1807,9 @@ func (r *Runner) prepare(ctx context.Context, at *attempt) *queue.Result {
 				return &queue.Result{Refused: "the permissions cannot be read, so the turn did not start; fix them and send the turn again"}
 			}
 			// The workspace's sandbox is the one switch for copy-or-folder; the
-			// isolation setting only chooses the backend. "none" is not a backend
-			// but the old way to turn the wall off, which sandbox:false now does,
-			// so a sandbox turn ignores it and isolates the default way (his rule,
-			// 2026-11-21; parked review finding P2.5).
-			setting := p.Isolation
-			if setting == settings.IsolationNone {
-				setting = settings.IsolationAuto
-			}
-			if b, ok := isolation.For(setting, folder); ok {
+			// isolation setting only chooses the backend. A stored "none" reads
+			// as auto in the settings package (Policy.readRetiredValues).
+			if b, ok := isolation.For(p.Isolation, folder); ok {
 				return r.isolate(ctx, at, b, isolation.Request{Folder: folder, Ref: at.ref})
 			}
 		}

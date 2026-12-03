@@ -188,8 +188,8 @@ agents, so keep it to yourself.
 
 `agentbus up`, `server` and `runner` continue Claude and Codex sessions by sending the earlier
 turns' history through the gateway (`-replay`, on by default; `-replay=false` uses the vendor's own
-resume). The history is kept within 40% of the model's window (`budget` in
-`/api/v0/settings/compaction`). Older long tool output becomes stubs the agent can fetch back, and
+resume). The history is kept within 40% of the model's window (`context.history_budget` in
+`/api/v0/settings/permissions`). Older long tool output becomes stubs the agent can fetch back, and
 the oldest turns become a short summary. The record keeps every byte.
 
 ## Settings

@@ -100,7 +100,7 @@ func (s *Server) loginStart(w http.ResponseWriter, r *http.Request) {
 	// No token is read: a machine signing in has none yet.
 	var b EnrollRequest
 	if _, ok := decodeRunner(r, &b); !ok {
-		fail(w, http.StatusBadRequest, "the body must be one JSON object with name, capacity, protocol and optionally labels")
+		fail(w, http.StatusBadRequest, "the body must be one JSON object with name, protocol and optionally labels")
 		return
 	}
 	if msg := s.checkEnroll(b); msg != "" {
@@ -113,7 +113,7 @@ func (s *Server) loginStart(w http.ResponseWriter, r *http.Request) {
 	}
 	rt := newRunnerToken()
 	code := newCode()
-	l, err := s.cfg.Queue.StartLogin(queue.DefaultTeam, b.Name, b.Labels, b.Capacity, queue.HashToken(rt), code, b.Capabilities)
+	l, err := s.cfg.Queue.StartLogin(queue.DefaultTeam, b.Name, b.Labels, queue.HashToken(rt), code, b.Capabilities)
 	if errors.Is(err, queue.ErrTooManyLogins) {
 		fail(w, http.StatusTooManyRequests, "too many machines are waiting for approval: approve or refuse them on the Runners page, or wait 15 minutes")
 		return

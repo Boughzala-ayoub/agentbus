@@ -36,7 +36,7 @@ func TestAcceptedRunnerTokenIsPinned(t *testing.T) {
 	// A new token each run: the known values are the process's, so a fixed
 	// one would be known already on a second run (-count=2).
 	tok := "abr_FAKEbeforeRestart" + queue.NewID("")
-	if _, err := q.RegisterRunner(queue.DefaultTeam, "r", nil, 1, queue.HashToken(tok), nil); err != nil {
+	if _, err := q.RegisterRunner(queue.DefaultTeam, "r", nil, queue.HashToken(tok), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := redact.Known.Hide(tok); got == redact.Marker {
@@ -86,7 +86,7 @@ func runningAttempt(t *testing.T) (*Server, queue.Runner, queue.Attempt) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rn, err := q.RegisterRunner(queue.DefaultTeam, "r", nil, 1, queue.HashToken("abr_"+queue.NewID("")), nil)
+	rn, err := q.RegisterRunner(queue.DefaultTeam, "r", nil, queue.HashToken("abr_"+queue.NewID("")), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

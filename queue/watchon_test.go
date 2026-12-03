@@ -248,7 +248,7 @@ func TestWatchOnOncePerPair(t *testing.T) {
 // The turn may still ask for as many jobs as its caps allow.
 func TestOnsDoNotCountAsAskedWork(t *testing.T) {
 	q, _ := open(t)
-	lim := Limits{MaxDepth: 2, MaxPerTurn: 1, MaxPerTree: 1}
+	lim := Limits{}
 	p := job(t, q, "")
 	mk := Maker{Session: p.Session, Turn: p.Turn}
 	for _, s := range []string{"s_1", "s_2", "s_3"} {
@@ -321,8 +321,9 @@ func TestBuilderAsksAgainAfterHearingBack(t *testing.T) {
 // its own session's results delivered there; each delivered turn did the same
 // again, six times with both job limits at 1, since a delivery counted against
 // nothing. A delivered turn is now a turn of the tree of the on's maker, asked
-// by it (his rule, 2026-11-28): the chain stops at the tree cap, and the
-// refusal is reported with its plain reason.
+// by it (his rule, 2026-11-28): the chain stops at the tree's cap, and the
+// refusal is reported with its plain reason. Since 0.6.11 the cap is the cost
+// per tree, the one cap left.
 func TestWatchChainStopsAtTheLimits(t *testing.T) {
 	q, _ := open(t)
 	r := runner(t, q, 5)
@@ -332,10 +333,17 @@ func TestWatchChainStopsAtTheLimits(t *testing.T) {
 	q.ReportRefusedWith(func(on, session string, work Job, why string) {
 		refused = append(refused, refusal{on, session, work.Turn, why})
 	})
-	lim := Limits{MaxDepth: 10, MaxPerTurn: 1, MaxPerTree: 1}
+	lim := Limits{MaxCostUSD: 1}
 	root := job(t, q, "")
 	maker := root
 	delivered := 0
+	// The tree has cost its cap once one turn was delivered.
+	q.ReadCostWith(func([]string) (float64, error) {
+		if delivered >= 1 {
+			return 1, nil
+		}
+		return 0, nil
+	})
 	for i := 1; i <= 6; i++ {
 		next := fmt.Sprintf("s_next%d", i)
 		if _, err := q.RegisterWatchOn(DefaultTeam, OnTurnCompleted, OnFilter{Session: maker.Session}, next, "", "",
@@ -358,23 +366,10 @@ func TestWatchChainStopsAtTheLimits(t *testing.T) {
 		maker = ds[0]
 	}
 	if delivered != 1 {
-		t.Fatalf("the chain delivered %d turns, want 1 (tree cap 1)", delivered)
+		t.Fatalf("the chain delivered %d turns, want 1 (the cost cap reached after it)", delivered)
 	}
-	if len(refused) != 1 || !strings.Contains(refused[0].why, "(Turns per request tree in Settings, Limits)") || refused[0].session != "s_next2" || refused[0].turn != maker.Turn {
+	if len(refused) != 1 || !strings.Contains(refused[0].why, "(Cost per request tree in Settings, Limits)") || refused[0].session != "s_next2" || refused[0].turn != maker.Turn {
 		t.Fatalf("refusals reported: %+v, want one for the second delivery with the tree cap", refused)
-	}
-	// The depth cap holds the same way: a maker at the cap gets no delivery.
-	q2, _ := open(t)
-	r2 := runner(t, q2, 5)
-	read2, last2 := endedRecord(t, q2)
-	p := job(t, q2, "")
-	if _, err := q2.RegisterWatchOn(DefaultTeam, OnTurnCompleted, OnFilter{Session: p.Session}, "s_deep", "", "",
-		Maker{Session: p.Session, Turn: p.Turn}, &Limits{MaxDepth: 0, MaxPerTurn: 10, MaxPerTree: 10}, last2()); err != nil {
-		t.Fatal(err)
-	}
-	runEnd(t, q2, r2, p)
-	if n, err := q2.FireWatchOns(DefaultTeam, read2, nil, nil, nil); err != nil || n != 0 || len(deliveriesOf(t, q2, "s_deep")) != 0 {
-		t.Fatalf("a delivery past the depth cap: %d %v", n, err)
 	}
 }
 

@@ -344,9 +344,6 @@ type config struct {
 	// noReplay turns own replay off: claude's and codex's next turns use the
 	// vendor's resume. The zero value, replay on, is the default.
 	noReplay bool
-	// capacity is a runner's -capacity: the most delegated turns its machine
-	// runs at once. Zero means the settings decide (runner.Config.Capacity).
-	capacity int
 	// For tests: how often a runner heartbeats, and how long POST
 	// /api/v0/turns waits for a turn to start. Zero means the defaults.
 	heartbeat, turnWait time.Duration
@@ -643,6 +640,13 @@ func start(c config) (*service, error) {
 			st.Close()
 			return nil, err
 		}
+		// Turns at once moved from the settings to each machine's row
+		// (0.6.11): the one step that carries a value set before, once.
+		if err := carryTurnsAtOnce(sdb, q, c.logf); err != nil {
+			closeQ()
+			st.Close()
+			return nil, err
+		}
 		// Jobs stored before folder references name paths: this machine's
 		// folders keep them, and the jobs keep references.
 		if issuer != nil {
@@ -854,8 +858,8 @@ func start(c config) (*service, error) {
 	var replayBase func(string, string) (engine.ReplayPlan, error)
 	if !c.noReplay {
 		claudeReplay, codexReplay, chatReplay = replay.New(st), replay.NewCodex(st), replay.NewChatCompletions(st)
-		// The history budget is the person's setting on control (the budget
-		// of GET /api/v0/settings/compaction), read at each turn's start: from
+		// The history budget is the person's setting on control (the policy's
+		// context.history_budget), read at each turn's start: from
 		// control's database, or on a runner from the server (settings.Remote),
 		// so every runner keeps the same budget.
 		budget := settings.BudgetOf(cfgStore)
@@ -1428,7 +1432,6 @@ func (s *service) sweep(svcLog *logfile.Log, name func(string) string) {
 // builtin.go), keeps its own blob store (blob-cache/), with control's behind
 // it, and sends control only what it lacks, over HTTP.
 func (s *service) startRunner(c config, self, enrollToken string, svcLog *logfile.Log) error {
-	capacity := runnerCapacity(c.capacity)
 	name := c.runnerName
 	if name == "" {
 		name, _ = os.Hostname()
@@ -1446,7 +1449,7 @@ func (s *service) startRunner(c config, self, enrollToken string, svcLog *logfil
 	workdir, oldWorkdirs := copyDirs(c.home)
 	useOwnGit(c.logf, svcLog.Printf)
 	var saidSocketsClosed atomic.Bool
-	cfg := runner.Config{Queue: self, EnrollToken: enrollToken, Name: name, Capacity: capacity,
+	cfg := runner.Config{Queue: self, EnrollToken: enrollToken, Name: name,
 		Version: build(debug.ReadBuildInfo()).Version,
 		Engine:  s.eng, Store: s.store, Logf: svcLog.Printf, Labels: c.labels,
 		LookPath: c.lookPath, Environ: c.environ,
@@ -1511,7 +1514,7 @@ func (s *service) startRunner(c config, self, enrollToken string, svcLog *logfil
 	if s.remote != nil {
 		s.remote.Enrolled(rn.ID(), rn.Token())
 	}
-	svcLog.Printf("runner.start id=%s capacity=%d machine=%s folders=%d", rn.ID(), capacity, s.folders.Machine(), len(s.folders.List(queue.MaxFolders)))
+	svcLog.Printf("runner.start id=%s machine=%s folders=%d", rn.ID(), s.folders.Machine(), len(s.folders.List(queue.MaxFolders)))
 	if s.retire != nil {
 		go s.watchRetire(c, rn.Agents, rn.Busy, rn.Away, s.retire)
 	}
@@ -2613,4 +2616,39 @@ func handler(g *gateway.Gateway) http.Handler {
 		return nil
 	}
 	return g
+}
+
+// carryTurnsAtOnce runs turns at once's one upgrade step on control's queue
+// (queue.CarryTurnsAtOnce), with the limits.max_delegated_at_once the settings
+// upgrade kept when it retired the key. Safe on every start: the queue runs
+// the step once.
+func carryTurnsAtOnce(sdb *settings.DB, q *queue.Queue, logf func(string, ...any)) error {
+	setting, set := 0, false
+	if sdb != nil {
+		raw, ok, err := sdb.Retired("limits.max_delegated_at_once")
+		if err != nil {
+			return err
+		}
+		if ok && settingInt(raw, &setting) && setting >= 1 {
+			set = true
+		}
+	}
+	n, err := q.CarryTurnsAtOnce(setting, set)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		logf("turns at once moved to each machine's row: %d machines keep the number they ran (the smaller of the old setting and their -capacity)", n)
+	}
+	return nil
+}
+
+// settingInt reads raw, a stored JSON number, into n.
+func settingInt(raw []byte, n *int) bool {
+	v, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return false
+	}
+	*n = v
+	return true
 }

@@ -51,19 +51,9 @@ type ResultOf struct {
 	Agent   string `json:"agent,omitempty"`   // the saved agent, or harness, that did it
 }
 
-// turnsOrReviews is n turns or reviews, in words: what an agent may ask
-// for. A job is the queue's word, not the API's.
-
 // noAgentToHear is why a result is not delivered when the only agent to hear
 // it is one with no model. Fixed wording.
 const noAgentToHear = "the work ran on agent shell and no turn asked for it, so no agent is there to read its result: register the on from a turn, or read the result at GET /api/v0/turns/{id}"
-
-func turnsOrReviews(n int) string {
-	if n == 1 {
-		return "1 turn or review"
-	}
-	return fmt.Sprintf("%d turns or reviews", n)
-}
 
 // CreateTurnLinked makes a turn job, with links and the caps held to lim,
 // checked in the same transaction. lim binds asked work only (links name the

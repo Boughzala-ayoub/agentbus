@@ -13,7 +13,7 @@ import (
 
 func capsRunner(t *testing.T, q *Queue, labels []string, caps *Capabilities) Runner {
 	t.Helper()
-	r, err := q.RegisterRunner(DefaultTeam, "r", labels, 4, HashToken(NewID("tok_")), caps)
+	r, err := q.RegisterRunner(DefaultTeam, "r", labels, HashToken(NewID("tok_")), caps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestTakeRoutesByHarness(t *testing.T) {
 	}
 
 	// Now no runner has codex: the one that had it reports it gone.
-	if _, err := q.RunnerBeat(both.ID, Beat{Capacity: 4, Generation: 1, Report: &Capabilities{CLIs: found("claude")}}); err != nil {
+	if _, err := q.RunnerBeat(both.ID, Beat{Generation: 1, Report: &Capabilities{CLIs: found("claude")}}); err != nil {
 		t.Fatal(err)
 	}
 	j2 := makeJob(t, q, Spec{Harness: "codex", Folder: "/x"})
@@ -350,11 +350,11 @@ func TestFoldersOfTwoConnectors(t *testing.T) {
 func TestHeartbeatReplacesLabels(t *testing.T) {
 	q, _ := open(t)
 	r := capsRunner(t, q, []string{"agentbus"}, nil)
-	got, err := q.RunnerBeat(r.ID, Beat{Capacity: 4, Labels: []string{"agentbus", "gpu"}})
+	got, err := q.RunnerBeat(r.ID, Beat{Labels: []string{"agentbus", "gpu"}})
 	if err != nil || len(got.Runner.Labels) != 2 || got.Runner.Labels[1] != "gpu" {
 		t.Fatalf("%+v %v", got.Runner.Labels, err)
 	}
-	if got, _ := q.RunnerBeat(r.ID, Beat{Capacity: 4}); len(got.Runner.Labels) != 2 {
+	if got, _ := q.RunnerBeat(r.ID, Beat{}); len(got.Runner.Labels) != 2 {
 		t.Fatalf("a heartbeat without labels changed them: %+v", got.Runner.Labels)
 	}
 }

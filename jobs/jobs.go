@@ -122,7 +122,9 @@ const (
 	MaxWait = 30 * time.Second
 	// MaxBody bounds a request body. A prompt can be 256 KiB.
 	MaxBody = 2 << 20
-	// MaxCapacity bounds what one runner may say it can run at once.
+	// MaxCapacity bounds the capacity an older runner sends, which control
+	// ignores since 0.6.11: turns at once is the machine's row's
+	// (queue/atonce.go).
 	MaxCapacity = 64
 	// MaxBatch bounds one events batch.
 	MaxBatch = 500
@@ -301,20 +303,6 @@ func New(cfg Config) (*Server, error) {
 		}
 		_, on := p.PutAwayAfter()
 		return on
-	})
-	// The delegated limit is read at every take, so a change of the settings
-	// holds for the next turn a runner takes, with no restart. A policy that
-	// cannot be read keeps the default: the person's own turns are not
-	// counted, so nothing they send waits on it.
-	cfg.Queue.ReadDelegatedWith(func() int {
-		if putAwaySettings == nil {
-			return settings.DefaultMaxDelegatedAtOnce
-		}
-		p, _, err := putAwaySettings.Policy()
-		if err != nil {
-			return settings.DefaultMaxDelegatedAtOnce
-		}
-		return p.DelegatedAtOnce()
 	})
 	s := &Server{cfg: cfg, token: sha256.Sum256([]byte(cfg.Token)), enrol: sha256.Sum256([]byte(cfg.EnrollToken)), mux: http.NewServeMux(),
 		tokenKey: sha256.Sum256([]byte("agentbus runner turn tokens\x00" + cfg.Token)), sealer: standInSealer(cfg.Token)}
@@ -542,7 +530,9 @@ type RemovedReport struct {
 // when the reply asks, and every queue.ReportEvery probe intervals. Labels,
 // when sent, replace the runner's.
 type RunnerBeat struct {
-	Capacity int      `json:"capacity"`
+	// Capacity is ignored since 0.6.11: turns at once is set on the
+	// machine's row on control, never by a beat. A runner before it sends it.
+	Capacity int      `json:"capacity,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
 	// Protocol is the runner protocol the runner speaks: ProtocolVersion.
 	Protocol int `json:"protocol"`
@@ -590,7 +580,7 @@ func (s *Server) runnerBeat(w http.ResponseWriter, r *http.Request, rn queue.Run
 	protocol, ok := decodeRunner(r, &b)
 	switch {
 	case !ok:
-		fail(w, http.StatusBadRequest, "the body must be one JSON object with capacity, protocol, generation and optionally labels and capabilities")
+		fail(w, http.StatusBadRequest, "the body must be one JSON object with protocol, generation and optionally labels and capabilities")
 		return
 	case protocol < ProtocolVersion:
 		// A runner of an older build: its heartbeat still says the machine
@@ -607,8 +597,8 @@ func (s *Server) runnerBeat(w http.ResponseWriter, r *http.Request, rn queue.Run
 	case protocol != ProtocolVersion:
 		fail(w, http.StatusBadRequest, protocolWhy)
 		return
-	case b.Capacity < 1 || b.Capacity > MaxCapacity:
-		fail(w, http.StatusBadRequest, "capacity must be 1 to 64")
+	case b.Capacity < 0 || b.Capacity > MaxCapacity:
+		fail(w, http.StatusBadRequest, "capacity, when sent, must be 1 to 64; it is ignored")
 		return
 	case b.Generation < 0 || (b.Capabilities != nil && b.Generation < 1):
 		fail(w, http.StatusBadRequest, "generation must be 0 or more, and 1 or more with capabilities")
@@ -624,7 +614,7 @@ func (s *Server) runnerBeat(w http.ResponseWriter, r *http.Request, rn queue.Run
 			return
 		}
 	}
-	got, err := s.cfg.Queue.RunnerBeat(rn.ID, queue.Beat{Capacity: b.Capacity, Labels: b.Labels, Generation: b.Generation,
+	got, err := s.cfg.Queue.RunnerBeat(rn.ID, queue.Beat{Labels: b.Labels, Generation: b.Generation,
 		Report: b.Capabilities, Probed: b.Probed, ProbeEvery: s.cfg.ProbeEvery})
 	if err != nil {
 		s.internal(w)
@@ -734,10 +724,11 @@ func (s *Server) removed(w http.ResponseWriter, r *http.Request, rn queue.Runner
 
 // EnrollRequest is the body of POST /api/v0/runner/register.
 type EnrollRequest struct {
-	Name     string   `json:"name"`
-	Labels   []string `json:"labels,omitempty"`
-	Capacity int      `json:"capacity"`
-	Protocol int      `json:"protocol"`
+	Name   string   `json:"name"`
+	Labels []string `json:"labels,omitempty"`
+	// Capacity is ignored since 0.6.11 (RunnerBeat.Capacity).
+	Capacity int `json:"capacity,omitempty"`
+	Protocol int `json:"protocol"`
 	// Capabilities: what the runner can do (queue.Capabilities). A runner
 	// sends its report later, on a heartbeat, once it has probed its CLIs.
 	Capabilities *queue.Capabilities `json:"capabilities,omitempty"`
@@ -768,7 +759,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	var b EnrollRequest
 	if _, ok := decodeRunner(r, &b); !ok {
-		fail(w, http.StatusBadRequest, "the body must be one JSON object with name, capacity, protocol and optionally labels")
+		fail(w, http.StatusBadRequest, "the body must be one JSON object with name, protocol and optionally labels")
 		return
 	}
 	if msg := s.checkEnroll(b); msg != "" {
@@ -776,7 +767,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rt := newRunnerToken()
-	rn, err := s.cfg.Queue.RegisterRunner(queue.DefaultTeam, b.Name, b.Labels, b.Capacity, queue.HashToken(rt), b.Capabilities)
+	rn, err := s.cfg.Queue.RegisterRunner(queue.DefaultTeam, b.Name, b.Labels, queue.HashToken(rt), b.Capabilities)
 	if err != nil {
 		s.internal(w)
 		return
@@ -792,8 +783,8 @@ func (s *Server) checkEnroll(b EnrollRequest) string {
 	if b.Protocol != ProtocolVersion {
 		return protocolWhy
 	}
-	if b.Name == "" || len(b.Name) > 128 || b.Capacity < 1 || b.Capacity > MaxCapacity || len(b.Labels) > 64 {
-		return "name must be 1 to 128 bytes, capacity 1 to 64, and at most 64 labels"
+	if b.Name == "" || len(b.Name) > 128 || b.Capacity < 0 || b.Capacity > MaxCapacity || len(b.Labels) > 64 {
+		return "name must be 1 to 128 bytes, capacity (ignored) 0 to 64, and at most 64 labels"
 	}
 	if msg := checkLabels(b.Labels); msg != "" {
 		return msg
@@ -833,7 +824,7 @@ type TakeRequest struct {
 	// folders, a folder job of the runner's own machine (an apply, a typed
 	// folder's check), in one of its queue.FolderCapacity folder places;
 	// delegated, a turn an agent started, in one of its delegated places
-	// (the settings' limit, at most its capacity); interactive, the person's
+	// (its machine's turns at once); interactive, the person's
 	// own turns and the workspace jobs, which are not counted.
 	Lane queue.Lane `json:"lane"`
 }

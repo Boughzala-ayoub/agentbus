@@ -44,7 +44,10 @@ func (r *Runner) caps(harnesses []harness.Report, walled *wall.Result) *queue.Ca
 		}
 	}
 	c := &queue.Capabilities{OS: runtime.GOOS, Arch: runtime.GOARCH, Isolation: isolation.Available(), CLIs: harnesses,
-		Inventory: &queue.Inventory{Turns: queue.Class{Total: r.cfg.Capacity}, FolderJobs: queue.Class{Total: queue.FolderCapacity}}}
+		// Turns at once is the machine's row's on control, not the runner's:
+		// it reports its CPUs, which the row's default is worked out from
+		// (queue.DefaultTurnsAtOnce), and no turns.
+		Inventory: &queue.Inventory{FolderJobs: queue.Class{Total: queue.FolderCapacity}, CPUs: runtime.NumCPU()}}
 	if walled != nil {
 		c.Wall = &queue.WallReport{Engine: wall.Engine, Version: walled.Version, Levels: walled.Levels, Problem: walled.Problem, NoSockets: walled.NoSockets}
 	}
@@ -183,7 +186,7 @@ func (r *Runner) beat(ctx context.Context, probe bool) bool {
 	// At most twice: control may ask for the report a beat named, or refuse
 	// a generation older than its own, and the second send answers either.
 	for range 2 {
-		b := jobs.RunnerBeat{Capacity: r.cfg.Capacity, Labels: r.cfg.Labels, Protocol: jobs.ProtocolVersion, Generation: r.gen, Probed: probe}
+		b := jobs.RunnerBeat{Labels: r.cfg.Labels, Protocol: jobs.ProtocolVersion, Generation: r.gen, Probed: probe}
 		if full {
 			b.Capabilities = c
 		}

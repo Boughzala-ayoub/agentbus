@@ -203,11 +203,20 @@ func newWorld(t *testing.T, capacity int, record ...bool) *world {
 		t.Fatal(err)
 	}
 	set := settings.NewFiles(setDir)
-	r, err := Enroll(ctx, Config{Queue: plane.URL, EnrollToken: enrollTok, Name: "test", Capacity: capacity,
+	r, err := Enroll(ctx, Config{Queue: plane.URL, EnrollToken: enrollTok, Name: "test",
 		Engine: eng, Store: st, StopWait: 5 * time.Second, Logf: t.Logf, Workdir: filepath.Join(dir, "worktrees"), Folders: fr,
 		FolderSide: connector.Jobs{Connector: conn}, Lender: conn, Blobs: bs, BlobSink: worldSink(bs), Settings: set,
 		Wall: func(context.Context) wall.Result { return worldProbe() }})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The machine's turns at once is set on its row on control (0.6.11);
+	// 0 is the old default of 8, so the machine running the test does not
+	// decide.
+	if capacity == 0 {
+		capacity = 8
+	}
+	if _, err := q.SetTurnsAtOnce(queue.DefaultTeam, r.ID(), &capacity); err != nil {
 		t.Fatal(err)
 	}
 	w.q, w.st, w.eng, w.plane, w.cancel, w.done, w.folder, w.log, w.r, w.settings = q, st, eng, plane, cancel, make(chan struct{}), t.TempDir(), log, r, set
@@ -268,7 +277,7 @@ func (w *world) createAsked(t *testing.T, spec queue.Spec) queue.Job {
 	}
 	j, _, err := w.q.CreateTurnLinked(queue.DefaultTeam, "", spec,
 		queue.Links{Chain: &queue.Chain{Root: "person", Depth: 1, By: queue.NewID("t_"), BySession: "person"}},
-		queue.Limits{MaxDepth: 2, MaxPerTurn: 10, MaxPerTree: 30}, nil)
+		queue.Limits{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -768,7 +777,7 @@ func TestEnrollRefusesOlderControl(t *testing.T) {
 		}
 		plane := httptest.NewServer(s)
 		defer plane.Close()
-		_, err = Enroll(context.Background(), Config{Queue: plane.URL, EnrollToken: enrollTok, Name: name, Capacity: 1,
+		_, err = Enroll(context.Background(), Config{Queue: plane.URL, EnrollToken: enrollTok, Name: name,
 			Version: runnerVersion, Engine: eng, Store: st, Workdir: filepath.Join(dir, wt)})
 		return err
 	}
@@ -810,7 +819,7 @@ func TestSavedIdentityRefusesOlderControl(t *testing.T) {
 	}
 	// A runner control already knows, and its saved identity.
 	tok := queue.NewID("abr_")
-	rn, err := q.RegisterRunner(queue.DefaultTeam, "saved", nil, 1, queue.HashToken(tok), nil)
+	rn, err := q.RegisterRunner(queue.DefaultTeam, "saved", nil, queue.HashToken(tok), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -826,7 +835,7 @@ func TestSavedIdentityRefusesOlderControl(t *testing.T) {
 	}
 	plane := httptest.NewServer(s)
 	defer plane.Close()
-	_, err = Enroll(context.Background(), Config{Queue: plane.URL, EnrollToken: enrollTok, Name: "saved", Capacity: 1,
+	_, err = Enroll(context.Background(), Config{Queue: plane.URL, EnrollToken: enrollTok, Name: "saved",
 		Version: "0.6.0", StateFile: stateFile, Engine: eng, Store: st, Workdir: filepath.Join(dir, "wt")})
 	if err == nil || !strings.Contains(err.Error(), "upgrade control first") {
 		t.Fatalf("a saved-identity runner did not refuse pre-0.6 control: %v", err)
@@ -1083,7 +1092,7 @@ func TestCommandWaitsForALostAttemptsAgent(t *testing.T) {
 	line := "RUNNER_FAKE_AGENT=1 RUNNER_FAKE_LOG='" + w.log + "' '" + self + "' alone"
 	cmd, _, err := w.q.CreateCommand(queue.DefaultTeam, "", queue.Spec{Workspace: ws, Command: line},
 		queue.Links{Chain: &queue.Chain{By: o.Turn, BySession: o.Session, Root: o.Session, Depth: 1}},
-		queue.Limits{MaxDepth: 5, MaxPerTurn: 10, MaxPerTree: 10}, nil)
+		queue.Limits{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1195,12 +1204,12 @@ func TestSavedIdentityReplacesTheOldReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok := queue.NewID("abr_")
-	rn, err := q.RegisterRunner(queue.DefaultTeam, "saved", nil, 1, queue.HashToken(tok), nil)
+	rn, err := q.RegisterRunner(queue.DefaultTeam, "saved", nil, queue.HashToken(tok), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The last process's report: a wall, generation 7.
-	if _, err := q.RunnerBeat(rn.ID, queue.Beat{Capacity: 1, Generation: 7, Probed: true,
+	if _, err := q.RunnerBeat(rn.ID, queue.Beat{Generation: 7, Probed: true,
 		Report: &queue.Capabilities{Wall: &queue.WallReport{Engine: "srt", Levels: []string{queue.WallCopy}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -1214,7 +1223,7 @@ func TestSavedIdentityReplacesTheOldReport(t *testing.T) {
 	}
 	plane := httptest.NewServer(s)
 	defer plane.Close()
-	if _, err := Enroll(context.Background(), Config{Queue: plane.URL, EnrollToken: enrollTok, Name: "saved", Capacity: 1,
+	if _, err := Enroll(context.Background(), Config{Queue: plane.URL, EnrollToken: enrollTok, Name: "saved",
 		StateFile: stateFile, Engine: eng, Store: st, Workdir: filepath.Join(dir, "wt")}); err != nil {
 		t.Fatal(err)
 	}

@@ -350,6 +350,9 @@ func addColumns(db *sql.DB) error {
 		{"runners", "protocol", "INTEGER NOT NULL DEFAULT 0"},
 		{"runners", "protocol_at", "INTEGER"},
 		{"attempts", "own_login", "INTEGER"},
+		// 0.6.11: turns at once, set on the machine's row (atonce.go). NULL is
+		// the machine's default.
+		{"runners", "at_once", "INTEGER"},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {

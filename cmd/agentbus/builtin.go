@@ -216,7 +216,7 @@ func held(path string) bool {
 // its own, so the person's Ctrl-C to up and the terminal closing reach up
 // only. Its own lines go to logs/runner.out.
 func (s *service) spawnRunner(rc config) error {
-	// No -capacity: the settings decide, as for any runner ([limits]).
+	// Its turns at once is its machine's row's on control, as for any runner.
 	args := []string{modeRunner, "-server", rc.server}
 	if rc.noReplay {
 		args = append(args, "-replay=false")
