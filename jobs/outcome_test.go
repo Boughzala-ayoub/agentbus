@@ -363,6 +363,23 @@ func (e *outcomeEnv) ended(t *testing.T, id string) queue.Job {
 	}
 }
 
+// turnEnded waits up to 10 seconds for the record to hold turn job j's
+// turn.ended, the finisher's last write for it. A turn.ended names no
+// session, so it is read by its turn alone.
+func (e *outcomeEnv) turnEnded(t *testing.T, j queue.Job) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, ok, err := e.st.EventByID("", j.Turn, endedID(j.ID)); err != nil {
+			t.Fatal(err)
+		} else if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the record holds no turn.ended for job %s", j.ID)
+		}
+	}
+}
+
 func turnChanges(to string) *workspace.Changes {
 	return &workspace.Changes{Kind: workspace.KindSnapshot, Count: 1, From: "cp1", To: to,
 		Files: []workspace.Change{{Path: "a.txt", Change: "added", Size: 1, SHA256: "h1"}}}
@@ -437,6 +454,11 @@ func TestOutcomeBeforeFinish(t *testing.T) {
 					}
 					switch kind {
 					case queue.KindTurn:
+						// The finisher writes turn.ended after the job's end
+						// (endAccepted), so the job can read as ended before
+						// it. Wait for it: a failure armed below is for the
+						// finish sent after, not for the finisher's last write.
+						e.turnEnded(t, j)
 						if c, err := Changes(e.st, j); err != nil || c == nil || c.Count != 1 {
 							t.Fatalf("changes %+v %v", c, err)
 						}
