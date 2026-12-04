@@ -37,10 +37,14 @@ func askEnv(t *testing.T) (*env, string) {
 func askEnvWith(t *testing.T, perm string) (*env, string) {
 	t.Helper()
 	dir := t.TempDir()
+	// The fake waits for its release, which the test always writes. Its cap
+	// (30000 x 0.02 s, ten minutes) only ends a fake a failed test left
+	// behind: at 30 s it ended a turn the test was still using, on loaded
+	// Ubuntu CI under -race (TestAskCaps, 2026-12-04).
 	script := `for a; do p="$a"; done; echo '{"type":"result","session_id":"sid-'$$'"}'; ` +
 		`case "$p" in "[AgentBus]"*) printf '%s' "$p" > "$D/delivered-$$"; exit 0;; quick|"Review a change"*|"Review the changes"*) exit 0;; esac; ` +
 		`printf '%s\n' "$@" > "$D/args-$p"; env > "$D/env-$p.tmp"; pwd > "$D/pwd-$p.tmp"; mv "$D/pwd-$p.tmp" "$D/pwd-$p"; mv "$D/env-$p.tmp" "$D/env-$p"; ` +
-		`i=0; while [ ! -e "$D/release-$p" ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done`
+		`i=0; while [ ! -e "$D/release-$p" ] && [ $i -lt 30000 ]; do sleep 0.02; i=$((i+1)); done`
 	wire := func(agent, baseURL string, _ run.Access) (run.Launch, error) {
 		return run.Launch{Path: "/bin/sh", Args: []string{"-c", script, "sh"},
 			Env: []string{"PATH=/usr/bin:/bin", "D=" + dir, "ANTHROPIC_BASE_URL=" + baseURL}}, nil
