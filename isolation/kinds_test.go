@@ -26,6 +26,12 @@ func testGitEnv() []string {
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_ATTR_NOSYSTEM=1",
 		"GIT_OPTIONAL_LOCKS=0",
+		// No background maintenance: git 2.47 and later runs it detached
+		// after a commit, so a fixture repo's .git could change while a test
+		// reads it (objects/maintenance.lock, seen on macOS CI 2026-12-04).
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=maintenance.auto", "GIT_CONFIG_VALUE_0=false",
+		"GIT_CONFIG_KEY_1=gc.auto", "GIT_CONFIG_VALUE_1=0",
 	)
 }
 
