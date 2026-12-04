@@ -66,7 +66,9 @@ func (e *env) firstTurn(t *testing.T, folder, agent, prompt string, sandbox bool
 func tokenOf(t *testing.T, dir, prompt string) string {
 	t.Helper()
 	p := filepath.Join(dir, "env-"+prompt)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	// The limit only ends a test whose turn never starts; under -race on a
+	// loaded CI runner a queued turn took over 10 seconds (2026-12-04).
+	for deadline := time.Now().Add(deliverWait); ; time.Sleep(10 * time.Millisecond) {
 		b, err := os.ReadFile(p)
 		if err == nil {
 			if strings.Contains(string(b), token) {
@@ -94,7 +96,8 @@ func release(dir, prompt string) { os.WriteFile(filepath.Join(dir, "release-"+pr
 func pwdOf(t *testing.T, dir, prompt string) string {
 	t.Helper()
 	p := filepath.Join(dir, "pwd-"+prompt)
-	for deadline := time.Now().Add(10 * time.Second); ; {
+	// Same limit as tokenOf: TestAskFanOutAndDeliver hit 10 seconds on CI.
+	for deadline := time.Now().Add(deliverWait); ; {
 		if b, err := os.ReadFile(p); err == nil {
 			return strings.TrimSpace(string(b))
 		}
