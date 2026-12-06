@@ -324,6 +324,18 @@ CREATE TABLE IF NOT EXISTS on_fires (
 	created INTEGER NOT NULL,
 	PRIMARY KEY (on_id, key)
 );
+-- One position in the record per team and record kind, read by every on over a
+-- session (watchon.go, FireWatchOns): the seq the check has read to. The tick
+-- reads the record once from here and hands each event to the ons that watch
+-- its session, so its work follows the events and the ons holding a result,
+-- not the number of ons (#219). An on's own cursor stays the seq it starts
+-- reading after.
+CREATE TABLE IF NOT EXISTS watch_cursors (
+	team TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	seq  INTEGER NOT NULL,
+	PRIMARY KEY (team, kind)
+);
 CREATE TABLE IF NOT EXISTS attempt_events (
 	attempt TEXT NOT NULL REFERENCES attempts(id),
 	seq     INTEGER NOT NULL,
@@ -912,6 +924,9 @@ type Queue struct {
 	// idle and its latest turn read, before the delivery is written
 	// (releaseHeld): where a turn queued concurrently lands.
 	idleSeen func()
+	// watchSeen, in tests only, runs for each on over a session the tick
+	// looks at: one an event concerns, or one holding a result (FireWatchOns).
+	watchSeen func(on string)
 	// cost reads what turns cost from the record (ReadCostWith), for the
 	// cost cap (budget.go).
 	cost CostReader

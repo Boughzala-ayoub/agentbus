@@ -460,6 +460,24 @@ func addColumns(db *sql.DB) error {
 	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS ons_idem ON ons(team, idem_key) WHERE idem_key != ''`); err != nil {
 		return fmt.Errorf("queue: index ons.idem_key: %w", err)
 	}
+	// The ons over a session, by the session they watch, and the ons that
+	// hold a result: the tick (FireWatchOns) finds the ons an event concerns,
+	// and the ons it must check again, through these, never by reading every
+	// on (#219). Made here, after the ALTERs that give filter and held.
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS ons_watched ON ons(team, (` + watchedSession + `)) WHERE subject = '' AND off IS NULL`); err != nil {
+		return fmt.Errorf("queue: index ons by watched session: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS ons_held ON ons(team, created) WHERE held IS NOT NULL AND off IS NULL`); err != nil {
+		return fmt.Errorf("queue: index ons holding a result: %w", err)
+	}
+	// A queue from before the shared position: its live ons over a session
+	// each kept their own cursor. The shared one starts at the lowest, so no
+	// on misses an event; an on whose cursor is past an event skips it.
+	if _, err := db.Exec(`INSERT OR IGNORE INTO watch_cursors(team, kind, seq)
+		SELECT team, 'turn.ended', MIN(COALESCE(cursor, 0)) FROM ons
+		WHERE subject = '' AND filter IS NOT NULL AND off IS NULL AND event = 'turn.completed' GROUP BY team`); err != nil {
+		return fmt.Errorf("queue: start the shared record position: %w", err)
+	}
 	// B15: an on is deduped by its key only, so the pre-B15 one-on-per-subject
 	// uniqueness is dropped — several ons may watch one turn. An older queue
 	// that has the ons_subject index loses it here.
