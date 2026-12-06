@@ -723,6 +723,14 @@ func start(c config) (*service, error) {
 			st.Close()
 			return nil, err
 		}
+		// A turn that ended before 0.6.12 kept none of its own updates'
+		// changesets, so nothing kept them from the sweep: give them back
+		// from the record before the first sweep (#248).
+		if _, err := jobs.MigrateTurnUpdates(st, q); err != nil {
+			closeQ()
+			st.Close()
+			return nil, err
+		}
 		// Every file of a snapshot or of a turn's changes goes through the
 		// control plane's blob store.
 		if bs, err = blobs.Open(filepath.Join(c.home, "blobs")); err != nil {

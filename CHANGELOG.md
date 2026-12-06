@@ -5,6 +5,21 @@ All notable changes to AgentBus. Full notes for each release are on the
 
 ## Unreleased
 
+### Fixed
+- **Apply keeps your edit after a turn takes in your folder (#211).** A turn's update_files is
+  recorded when the turn ends. An apply made while that turn ran could then write an earlier turn's
+  file again over your later edit. Now a workspace is not applied or previewed while one of its
+  turns has called update_files and not ended: the answer is 409, and one apply once the turn ends
+  carries its work and the earlier turns'. update_files answers 409 while an apply of the workspace
+  runs, and the agent calls it again once it ends.
+- **A turn's update_files changesets are kept while its workspace is open (#248).** They were
+  removed an hour after the turn, and every Preview and Apply of the workspace failed then. A turn
+  from 0.6.10 or 0.6.11 gets them back from the record at start, if they are still in the store.
+- **A refused command no longer changes how the rest of the turn is replayed (#247).** After a
+  guard refusal, the gateway now changes only the refused call and its output in each later
+  request. Before, it sorted every key of the request, so replay took the rest of the turn for
+  another thread and dropped the earlier turns' history from it.
+
 ## 0.6.11 (2026-12-04)
 
 ### Upgrading: log in to your tools
