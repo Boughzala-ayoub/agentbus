@@ -428,7 +428,7 @@ func (a *API) gateAppCall(r *http.Request, c *caller, st servedTool, args map[st
 		a.recordToolRefused(g, st, args, rule)
 		return false, toolFail(refusedToolText(rule))
 	case gateway.Ask:
-		return a.holdToolCall(r, g, st, args, rules.Ask)
+		return a.holdToolCall(r, g, st, args)
 	default:
 		return true, toolResult{}
 	}

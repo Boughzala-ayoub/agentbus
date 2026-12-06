@@ -79,7 +79,7 @@ func (a *API) gateToolCall(r *http.Request, inner *http.Request, c *caller, st s
 	}
 	switch dec {
 	case gateway.Ask:
-		return a.holdToolCall(r, g, st, args, rules.Ask)
+		return a.holdToolCall(r, g, st, args)
 	default:
 		return true, toolResult{}
 	}
@@ -109,7 +109,7 @@ func (a *API) authorizeToolCall(inner *http.Request, rt *route, g run.Grant) (re
 // approval.requested, polls control's own record, and on an allow returns to
 // run the call in the same turn; a refuse or a timeout refuses it with a plain
 // message and records approval.decided so nothing stays pending.
-func (a *API) holdToolCall(r *http.Request, g *run.Grant, st servedTool, args map[string]any, ask []string) (ok bool, result toolResult) {
+func (a *API) holdToolCall(r *http.Request, g *run.Grant, st servedTool, args map[string]any) (ok bool, result toolResult) {
 	// Admission: hold at most maxToolHolds calls at once (api.go). Past the cap a
 	// call is refused here, before an approval is recorded, so an agent firing
 	// many parallel tool calls cannot hold them all open and starve control.
@@ -122,16 +122,10 @@ func (a *API) holdToolCall(r *http.Request, g *run.Grant, st servedTool, args ma
 
 	id := newApprovalID()
 	cmd := renderToolCall(st.def.Name, args)
-	// What a later "always" moves from ask to allow: EVERY ask entry that matches
-	// this tool, by the gate's own matcher — so an entry written as a path, or
-	// several equivalent entries, are all cleared, not just one (one left behind
-	// keeps matching and the next call asks again). Plus the tool's own name, so
-	// "always" adds it to allow even when no ask entry matched (the effect default
-	// held the call).
-	moveRules := gateway.MatchingRules(ask, st.def.Name)
-	if !contains(moveRules, st.def.Name) {
-		moveRules = append(moveRules, st.def.Name)
-	}
+	// What a later "always" adds to allow: the tool itself, as tool:<name>,
+	// never a bare name (which would allow a shell command too) and never a
+	// wildcard. allowCommands takes the ask entries naming the tool out of ask.
+	moveRules := []string{gateway.ToolRule(st.def.Name)}
 	a.changed(event.Event{
 		Kind: event.ApprovalRequested, Session: g.Session, Turn: g.Turn, Approval: id,
 		ToolName: st.def.Name, Commands: []string{cmd}, Rule: moveRules[0],
@@ -286,7 +280,15 @@ func renderToolCall(name string, args map[string]any) string {
 // newApprovalID is a fresh id for a tool-call approval, tied to its request and
 // decision in the record. The tool gate runs on control, which reads the answer
 // from its own record by this id, so it needs no attempt scoping.
-func newApprovalID() string { return "ap-tool-" + randomHex(8) }
+func newApprovalID() string { return toolApprovalPrefix + randomHex(8) }
+
+// toolApprovalPrefix starts the id of every approval the tool gate records.
+// A runner's approvals never start with it: control holds each to its
+// attempt's prefix (jobs).
+const toolApprovalPrefix = "ap-tool-"
+
+// isToolApproval says whether id is an approval of the tool gate's.
+func isToolApproval(id string) bool { return strings.HasPrefix(id, toolApprovalPrefix) }
 
 // toolFail is a tool result that tells the agent the call did not run.
 func toolFail(msg string) toolResult {

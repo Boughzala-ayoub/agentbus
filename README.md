@@ -80,6 +80,8 @@ You pick a mode when you start a session. The choice is remembered.
   once. Copy has no permission rules, so nothing waits for you.
 - **Sandbox.** Copy, with your permission rules on. Allow, Ask and Forbid in
   [Settings](#settings) decide every command and tool, so a call can wait for you or be refused.
+  The rules guard against mistakes. They are not a security boundary: a program that runs other
+  code can get past them. The wall and Apply are the boundary.
 
 Copy protects your code. It does not protect your machine or your secrets: see
 [Known limits](#known-limits).
@@ -242,6 +244,9 @@ See [CHANGELOG.md](CHANGELOG.md) for the switch.
   `~/.aws`, `~/.ssh`, git credentials, a `.env`.
 - **Docker can write your folder from Copy and Sandbox.** That change skips Review and Apply. Use
   Direct for Docker work.
+- **Forbid and Ask guard against mistakes, not a determined agent.** They read the command the
+  agent writes. An interpreter with inline code, a shell reading a file, or an option that names a
+  command can run what a rule names. See [SECURITY.md](SECURITY.md#what-is-a-security-boundary).
 - **OpenCode runs on an OpenRouter or xAI key, for now.** Its own login does not work through
   AgentBus yet.
 
