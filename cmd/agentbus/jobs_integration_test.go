@@ -197,7 +197,11 @@ func TestUpRunsAJobOnItsOwnRunner(t *testing.T) {
 	}
 	var kinds []string
 	for _, e := range runEvents(t, svc.store, res.Session) {
-		kinds = append(kinds, e.Kind)
+		// The session's status is recorded after the queue commits it, in its
+		// own order beside the turn's events, so it may come after run.ended.
+		if e.Kind != "session.status_changed" {
+			kinds = append(kinds, e.Kind)
+		}
 	}
 	if len(kinds) < 4 || kinds[len(kinds)-1] != "run.ended" {
 		t.Fatalf("record of the job's session: %v", kinds)

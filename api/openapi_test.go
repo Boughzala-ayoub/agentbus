@@ -100,6 +100,25 @@ func TestOpenAPIApprovalsListDescribesStoreFailure(t *testing.T) {
 	}
 }
 
+// Reporting exposes control's stopped status, while the status route refuses
+// callers that try to set it. Both descriptions must name the same source.
+func TestOpenAPIReportingStoppedComesFromAgentBus(t *testing.T) {
+	doc := loadSpec(t)
+	for _, path := range []string{"/api/v0/ons", "/api/v0/sessions"} {
+		op := doc.Paths.Find(path).Post
+		field := op.RequestBody.Value.Content.Get("application/json").Schema.Value.Properties["report"].Value.Description
+		for _, description := range []string{op.Description, field} {
+			if !strings.Contains(description, "AgentBus sets stopped") || strings.Contains(description, "stopped, set with POST") {
+				t.Errorf("%s reporting must distinguish automatic stopped: %s", path, description)
+			}
+		}
+	}
+	e := statusEnv(t).env
+	if code, _, out := setStatus(t, e, token, "s_asker", "stopped"); code != http.StatusBadRequest {
+		t.Fatalf("caller sets stopped: %d %s, want 400", code, out)
+	}
+}
+
 // Every operation has a short summary that names its action, the heading
 // and the menu entry on /docs, and a description whose first line says what
 // it does. Each is in one listed tag, and Turns comes first.
@@ -264,8 +283,9 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 		for m := range item.Operations() {
 			ops = append(ops, m+" "+p)
 			if strings.HasPrefix(p, "/api/v0/sessions") && m != http.MethodGet &&
-				m+" "+p != "PATCH /api/v0/sessions/{id}" && m+" "+p != "POST /api/v0/sessions" {
-				t.Errorf("%s %s: /sessions takes GET, POST to create a session in a workspace, and PATCH to rename or archive", m, p)
+				m+" "+p != "PATCH /api/v0/sessions/{id}" && m+" "+p != "POST /api/v0/sessions" &&
+				m+" "+p != "POST /api/v0/sessions/{id}/status" {
+				t.Errorf("%s %s: /sessions takes GET, POST to create a session in a workspace, PATCH to rename or archive, and POST to set its status", m, p)
 			}
 		}
 	}
@@ -337,9 +357,12 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// of a token file Connect left (slice 6, design section 6): only that
 	// call removes one, and it starts no turn. 83 with POST /api/v0/folders
 	// and GET /api/v0/folder-checks/{id} (0.6.11): a typed folder is a
-	// folder job to its machine, and no turn starts.
-	if len(ops) != 83 {
-		t.Errorf("%d endpoints, want 83: %v", len(ops), ops)
+	// folder job to its machine, and no turn starts. 84 with POST
+	// /api/v0/sessions/{id}/status (0.6.14), which stores a status and
+	// starts no turn. 85 with GET /api/v0/sessions/{id}/status (0.6.14), its
+	// read with the ETag a status write names.
+	if len(ops) != 85 {
+		t.Errorf("%d endpoints, want 85: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",

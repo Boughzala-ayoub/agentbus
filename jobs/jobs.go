@@ -641,6 +641,16 @@ func (s *Server) runnerBeat(w http.ResponseWriter, r *http.Request, rn queue.Run
 			return
 		}
 	}
+	// The plan readings go to the record before the report is stored: once
+	// a client can read the report (reported_at), the plan usage it carries
+	// is readable too (found in the 0.6.14 gate: a client that read the
+	// report read no plan usage). Only a report newer than the one held,
+	// which RunnerBeat then takes, is recorded: a stale one's older reading
+	// would read as the latest. Beats of one runner come one at a time
+	// (runner.beat), so the generation rn was read with still holds.
+	if b.Capabilities != nil && b.Generation > rn.Generation {
+		s.recordPlans(rn, b.Capabilities)
+	}
 	got, err := s.cfg.Queue.RunnerBeat(rn.ID, queue.Beat{Labels: b.Labels, Generation: b.Generation,
 		Report: b.Capabilities, Probed: b.Probed, ProbeEvery: s.cfg.ProbeEvery})
 	if err != nil {
@@ -652,7 +662,9 @@ func (s *Server) runnerBeat(w http.ResponseWriter, r *http.Request, rn queue.Run
 			Generation: got.Runner.Generation})
 		return
 	}
-	s.recordPlans(rn, b.Capabilities)
+	if got.Changed {
+		s.reported(rn)
+	}
 	writeJSON(w, http.StatusOK, RunnerBeatReply{Runner: got.Runner, ControlVersion: s.cfg.Version, Generation: got.Runner.Generation,
 		Report: got.Ask, ProbeMS: s.cfg.ProbeEvery.Milliseconds()})
 }
@@ -838,6 +850,18 @@ func (s *Server) enrolled(rn queue.Runner) {
 		if _, err := s.cfg.Record.AppendOnce(event.Event{ID: queue.NewID("evt_"), Kind: event.RunnerEnrolled, Time: rn.Created, Runner: rn.ID}); err != nil && s.Logf != nil {
 			s.Logf("store.error what=%s", event.RunnerEnrolled)
 		}
+	}
+}
+
+// reported records that a runner's report changed what a client reads of
+// its CLIs (queue.BeatAnswer.Changed): runner.reported, which a client
+// follows on the events stream to read the report again now.
+func (s *Server) reported(rn queue.Runner) {
+	if s.cfg.Record == nil {
+		return
+	}
+	if _, err := s.cfg.Record.AppendOnce(event.Event{ID: queue.NewID("evt_"), Kind: event.RunnerReported, Time: time.Now().UTC(), Runner: rn.ID}); err != nil && s.Logf != nil {
+		s.Logf("store.error what=%s", event.RunnerReported)
 	}
 }
 

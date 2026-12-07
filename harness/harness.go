@@ -142,8 +142,8 @@ type Info struct {
 	// ModelsCache is a file the unmodified harness writes in its config
 	// folder of a session's home (ConfigDir) that lists the models its
 	// sign-in may use, and ReadModelsCache reads only their names from it.
-	// A runner reads it after each turn and reports the names to control
-	// (Report.Models). Empty: none.
+	// A runner reads it after each turn, and on each probe in its own home,
+	// and reports the names to control (Report.Models). Empty: none.
 	ModelsCache     string
 	ReadModelsCache func([]byte) []string
 	// LoginCommand is the vendor's own command that logs the tool in on a
@@ -165,6 +165,11 @@ type Info struct {
 	// Settings, kept on control, and added by control's relay to the
 	// agent's calls. Nil: it offers no access "api".
 	APIKey *APIKey
+	// ErrorEnd is the line of its stdout that says a run ended in an
+	// error, and where in it the harness wrote why: a failed turn's error
+	// is that text (ErrorEnd.Read), before any line of its stderr. Nil: it
+	// writes none, and the error comes from its stderr alone.
+	ErrorEnd *ErrorEnd
 	// Failures are the failures of this harness whose cause is known and
 	// that its own error line does not explain (Plain).
 	Failures []Failure
@@ -191,6 +196,54 @@ type Off struct {
 // is shown as Say, plain words that say what to do.
 type Failure struct {
 	Match, Say string
+}
+
+// ErrorEnd is how one harness's stdout says a run ended in an error: a JSON
+// object on one line whose fields When names hold the values given (a string
+// or a bool), and the field Text names holding why, as the harness wrote it.
+// A field is named by its path, its keys joined with dots ("error.message").
+// Each harness's own shape is data in its file, read by the one Read below.
+type ErrorEnd struct {
+	When map[string]any
+	Text string
+}
+
+// Read is why the run ended in an error, when line is e's line: the text at
+// e.Text, as the harness wrote it, or ok false. The text is the agent's own
+// output: whoever records it cleans and bounds it.
+func (e ErrorEnd) Read(line []byte) (text string, ok bool) {
+	var v map[string]any
+	if json.Unmarshal(line, &v) != nil {
+		return "", false
+	}
+	for path, want := range e.When {
+		if got, found := fieldAt(v, path); !found || got != want {
+			return "", false
+		}
+	}
+	t, _ := fieldAt(v, e.Text)
+	if text, _ = t.(string); strings.TrimSpace(text) == "" {
+		return "", false
+	}
+	return text, true
+}
+
+// fieldAt is the value at path in v, its keys joined with dots.
+func fieldAt(v map[string]any, path string) (any, bool) {
+	keys := strings.Split(path, ".")
+	for i, k := range keys {
+		x, ok := v[k]
+		if !ok {
+			return nil, false
+		}
+		if i == len(keys)-1 {
+			return x, true
+		}
+		if v, ok = x.(map[string]any); !ok {
+			return nil, false
+		}
+	}
+	return nil, false
 }
 
 // Plain is line, the error line of a failed turn of this harness, in plain
@@ -246,6 +299,22 @@ type Access struct {
 	Disabled bool     // listed, but no agent can use it yet
 	Models   []string // to offer; a new subscription agent names none, an OpenRouter one the first
 	AnyModel bool     // any model name is accepted
+}
+
+// UsesLogin says an agent on a can use the tool's own login on the machine
+// that runs the turn: a is kind Subscription, and not disabled. Every other
+// access runs on a key, or reaches no model, so it has no login to check.
+func (a Access) UsesLogin() bool { return a.Kind == Subscription && !a.Disabled }
+
+// UsesLogin says some access of info UsesLogin. When none does, the tool
+// has no login a person signs in to for AgentBus, as OpenCode on a key.
+func UsesLogin(info Info) bool {
+	for _, a := range info.Access {
+		if a.UsesLogin() {
+			return true
+		}
+	}
+	return false
 }
 
 // Offers says h can run an agent on access kind, "" being Subscription: it

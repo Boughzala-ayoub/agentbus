@@ -1292,6 +1292,26 @@ func (s *service) sweep(svcLog *logfile.Log, name func(string) string) {
 		beside.Add(1)
 		go func() { defer beside.Done(); s.blobSwp.Run(ctx) }()
 	}
+	// The status outbox: each change of a session's status the queue
+	// committed goes to the record, in order, as soon as it is committed
+	// (queue/watchstatus.go). The watch tick drains too, so a change whose
+	// signal was missed waits one tick at most.
+	if s.store != nil {
+		beside.Add(1)
+		go func() {
+			defer beside.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-s.queue.StatusWritten():
+					if err := s.queue.DrainStatuses(); err != nil {
+						svcLog.Printf("queue.status_drain_failed")
+					}
+				}
+			}
+		}()
+	}
 	// The built-in ons: a sandbox workspace whose work was applied or discarded
 	// gets a put-away, queued to run once it has been quiet ([workspaces]
 	// put_away_after_minutes). Registered once by key; a new one reads the
@@ -1531,7 +1551,7 @@ func (s *service) recordEvents(kind string, after int64, limit int) ([]queue.Rec
 	}
 	out := make([]queue.RecordEvent, len(evs))
 	for i, e := range evs {
-		out[i] = queue.RecordEvent{ID: e.ID, Seq: e.Seq, Time: e.Time, Workspace: e.Workspace, Turn: e.Turn}
+		out[i] = queue.RecordEvent{ID: e.ID, Seq: e.Seq, Time: e.Time, Workspace: e.Workspace, Turn: e.Turn, Session: e.Session}
 	}
 	return out, nil
 }

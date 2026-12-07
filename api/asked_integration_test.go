@@ -155,7 +155,7 @@ func recordReader(st *store.Store) queue.RecordReader {
 		}
 		out := make([]queue.RecordEvent, len(evs))
 		for i, e := range evs {
-			out[i] = queue.RecordEvent{ID: e.ID, Seq: e.Seq, Time: e.Time, Workspace: e.Workspace, Turn: e.Turn}
+			out[i] = queue.RecordEvent{ID: e.ID, Seq: e.Seq, Time: e.Time, Workspace: e.Workspace, Turn: e.Turn, Session: e.Session}
 		}
 		return out, nil
 	}
@@ -346,6 +346,62 @@ func TestAskAgentAppDelivers(t *testing.T) {
 	// session comes back too.
 	if got := onWatches(t, e, token, root.Session); !slices.Equal(got, []string{session, session3}) {
 		t.Fatalf("ons after delivery: %v, want both still listed", got)
+	}
+}
+
+// Status notices must remain AgentBus messages. The receiving agent reads
+// and ends each result turn before the shared workspace can run the next.
+// The asker itself has no done subscription.
+func TestStatusOutboxRepliesReleaseWorkspaceLane(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("explicit=%t", explicit), func(t *testing.T) {
+			perm := filepath.Join(t.TempDir(), settings.PolicyFile)
+			if err := os.WriteFile(perm, []byte("allow = [\"ask_agent\"]\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e, dir := askEnvWith(t, perm)
+			root := e.firstTurn(t, gitRepo(t), "claude", "root", true)
+			tok := tokenOf(t, dir, "root")
+			var turns, sessions []string
+			for id := 1; id <= 2; id++ {
+				call := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"ask_agent","arguments":{"agent":"claude","prompt":"quick"}}}`, id)
+				turn, session := callAskAgent(t, e, tok, call)
+				turns, sessions = append(turns, turn), append(sessions, session)
+			}
+			ons, err := e.q.ListOns(queue.DefaultTeam)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, on := range ons {
+				if on.Filter.Session == root.Session {
+					t.Fatal("asker unexpectedly has a subscription")
+				}
+			}
+			release(dir, "root")
+			for i, turn := range turns {
+				waitEnded(t, e, turn)
+				if explicit {
+					code, _, raw := setStatus(t, e, token, sessions[i], "answered")
+					if code != 200 {
+						t.Fatalf("answered: %d %s", code, raw)
+					}
+				}
+			}
+			got := deliverUntil(t, e, root.Session, 2)
+			for _, turn := range got {
+				waitEnded(t, e, turn.ID)
+			}
+			files, err := filepath.Glob(filepath.Join(dir, "delivered-*"))
+			if err != nil || len(files) != 2 {
+				t.Fatalf("received result files: %d, %v", len(files), err)
+			}
+			for _, file := range files {
+				body, err := os.ReadFile(file)
+				if err != nil || !strings.HasPrefix(string(body), "[AgentBus]") || !strings.Contains(string(body), "Status: ") {
+					t.Fatalf("received notice: %q, %v", body, err)
+				}
+			}
+		})
 	}
 }
 

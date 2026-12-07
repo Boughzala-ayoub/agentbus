@@ -40,6 +40,11 @@ func (agy) Info() Info {
 		// Only its own Google login on the turn's machine, or a Gemini API
 		// key set in Settings (APIKey).
 		// It speaks the Gemini format only, so OpenRouter cannot serve it.
+		// --output-format json prints one object; an error end has status
+		// ERROR and why in error, while its stderr starts with a sign-in URL
+		// (agy 1.5.25, 2026-12-07, no login: "authentication failed or timed
+		// out").
+		ErrorEnd: &ErrorEnd{When: map[string]any{"status": "ERROR"}, Text: "error"},
 		Access: []Access{
 			// The names agy models listed on its own login (agy 1.5.21,
 			// 2026-12-02); gemini-3.8-flash-medium, listed before, was

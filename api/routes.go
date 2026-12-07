@@ -64,6 +64,9 @@ type route struct {
 	// versioned routes send the setting's version in ETag, and a write takes
 	// it back in If-Match (settings.go).
 	versioned bool
+	// etag, on a route that is not versioned, documents the ETag its 200
+	// sends; ifMatch documents the If-Match its write takes (status.go).
+	etag, ifMatch string
 	// deprecated marks the route deprecated in the spec: it still answers,
 	// and leaves the spec in a later release.
 	deprecated bool
@@ -118,12 +121,13 @@ var (
 	qStore = param{name: "store", doc: "The store id of your cursor. Sent with after, or neither is sent."}
 	qAfter = param{name: "after", doc: "The seq of your cursor: events after it are sent.", integer: true}
 
-	storeFailed = fail(http.StatusInternalServerError, "The store could not be read or written.")
-	tooMany     = fail(http.StatusTooManyRequests, "Too many at once; close one, or wait, and retry.")
-	stopping    = fail(http.StatusServiceUnavailable, "The service is stopping.")
-	badRequest  = fail(http.StatusBadRequest, "The request is refused; error says why.")
-	noSession   = fail(http.StatusNotFound, "No such session.")
-	mismatch    = ok(http.StatusConflict, StoreMismatch{}, "The cursor belongs to another store. Start over from the snapshot.")
+	statusETagDoc = "The seq of the session's latest status, quoted. Send it in If-Match to set the status."
+	storeFailed   = fail(http.StatusInternalServerError, "The store could not be read or written.")
+	tooMany       = fail(http.StatusTooManyRequests, "Too many at once; close one, or wait, and retry.")
+	stopping      = fail(http.StatusServiceUnavailable, "The service is stopping.")
+	badRequest    = fail(http.StatusBadRequest, "The request is refused; error says why.")
+	noSession     = fail(http.StatusNotFound, "No such session.")
+	mismatch      = ok(http.StatusConflict, StoreMismatch{}, "The cursor belongs to another store. Start over from the snapshot.")
 
 	// idempotentConflictReply is the 409 every store-backed create POST can
 	// give when an idempotency_key is reused with other fields.
@@ -202,7 +206,7 @@ var routes = slices.Concat([]route{
 			"and ahead says how many of the session's turns are before it.\n\n" +
 			"A session made by POST /api/v0/sessions can take its next turn whatever its turns ran (a shell turn alone too), unless it is closed: AgentBus builds each turn's context from its own record, by own replay or with the earlier turns as text before the prompt, never only from a vendor's resume id. The session's resumable says so. Its next turn can still end failed, with the reason: for one, when own replay waits for a model call of an earlier turn whose request or reply is not stored yet. " +
 			"A session first seen from a terminal (no POST /api/v0/sessions made it) continues only by the vendor's resume, once a run gave it a resume id. Until then its turn is still queued, and ends failed with the reason (this session cannot be continued from here), so the record says what was tried. A delivered result (an on) into such a session ends the same way.\n\n" +
-			"A session a turn token opened reports to the opening turn's session, whoever starts the turn: by default once, when the session has nothing of its own in flight, with its latest turn's reply (POST /api/v0/sessions, report); a turn here adds no second delivery. To have the reply delivered to another session too, register an on over its session first (POST /api/v0/ons, event turn.completed, filter.session). The delivery field was removed in 0.6.8: a body that sends it is 410.\n\n" +
+			"A session a turn token opened reports to the opening turn's session, whoever starts the turn: by default once on each final status (answered, input-required, failed, rejected, stopped) when it is set, with its turn's reply once that turn ends, even while a child is open, and with a quiet-unanswered notice when a turn ends with no status and no work of its own in flight (POST /api/v0/sessions, report); a turn here adds no second delivery. To have the reply delivered to another session too, register an on over its session first (POST /api/v0/ons, event turn.completed, filter.session). The delivery field was removed in 0.6.8: a body that sends it is 410.\n\n" +
 			"agent shell is no saved agent and has no model: its turn runs the prompt, and nothing else, as one shell command line (/bin/sh -c), from 1 byte to 16 KiB, in the session's workspace, with the runner's environment and home and no AgentBus variables, so no turn token. In Copy and Sandbox it runs in the workspace's copy, inside its wall; in Direct, in the folder as it is. When it exits, whatever it left running is ended too. The turn's output is the end of what it wrote (16 KiB) and the turn's exit_code how it ended; a non-zero exit ends it failed with reason exit. " +
 			"It gets no earlier turn (its turn.started says continuity none), and the session's agent stays the one its model turns ran on. It is still one of the session's turns: the session's next model turn is shown the line, its exit code and the end of its output (at most 4 KiB, with a note naming GET /api/v0/turns/{id} when that was cut), whatever its continuity: in its replayed history, or as text before its prompt when it is the agent's first turn or would resume a vendor conversation that lacks the line. What it writes in a copy is the workspace's work, reviewed and applied with the rest. Its time limit is 30 minutes unless timeout_minutes says otherwise.\n\n" +
 			"Two callers may send one. The main token, in any session: the person's own line (a \"!\" in a chat), queued behind the session's earlier turns like any turn; no command rule decides it, since the person typed it. " +
@@ -276,8 +280,8 @@ var routes = slices.Concat([]route{
 		summary: "Register an on",
 		doc: "Register a standing instruction over an event kind on the record: turn.completed in the session filter.session names, from now on, has its reply delivered to a session as that session's next turn. " +
 			"For example, a coordinator watches a builder's session and hears when the builder's work is done.\n\n" +
-			"report says when. done, the default: a turn of the watched session that ends while that session still has something of its own in flight (a turn queued or running, a result delivered into it and not yet read, an ask, review or command it started that has not come back) is held, not delivered; once nothing is in flight, the latest such turn's reply is delivered, once, however it ended, failed and stopped too. " +
-			"every: each turn of the watched session that ends after it is registered is delivered, however it ended. " +
+			"report says when. done (the default): the session's final statuses (answered, input-required, failed, rejected, stopped), each once, when it is set, with the reply of the turn it is tied to once that turn ends, even while a child of it is still open. Agents and the person set answered, input-required, failed or rejected with POST /api/v0/sessions/{id}/status. AgentBus sets stopped when a turn is stopped, failed when a turn fails while waiting for approval or ends failed with no status of its own, and input-required with unanswered=true (a quiet-unanswered notice) when a turn ends with no status and no work of its own in flight (a turn queued or running, a result delivered into it and not yet read, an ask, review or command it started that has not come back); one that ends with work in flight tells nothing yet. A status a later turn carries forward (a result or retry turn keeps an answer an agent or the person set) is not told again; the same status set again in a later turn is a new change, and is told. working and waiting-for-approval are recorded and shown, never told under done. Each asker receives notices once, in the record's order; a notice waiting for its turn's reply holds later notices to that asker only. " +
+			"every: each turn of the watched session that ends after it is registered is delivered, however it ended, and each of its status changes once, as it is recorded. " +
 			"Either way it stays until DELETE /api/v0/ons/{id} removes it. " +
 			"A turn token may watch a session it may read, its own too, and the replies go to a session it may read: its own when it leaves session out. " +
 			"The main token may watch any session and names the session to deliver to. " +
@@ -567,7 +571,7 @@ var routes = slices.Concat([]route{
 		summary: "Create a session",
 		doc: "Create a session in a workspace: a conversation whose turns run there. Send workspace (from POST /api/v0/workspaces) and optionally title. The reply names the session; run its turns with POST /api/v0/turns.\n\n" +
 			"A session owns only its title and its archived view; its folder and mode are its workspace's. With idempotency_key a retry returns the same session and makes nothing new.\n\n" +
-			"A session a turn token opens reports to that turn, whoever starts its turns (an ask, a follow-up POST /api/v0/turns, a result AgentBus delivers into it): a reply is delivered to the opening turn's session as its next turn. report chooses when. done, the default: once the session's work is done, the reply of its latest turn; a turn that ends while the session still has something of its own in flight (a turn queued or running, a result delivered into it and not yet read, an ask, review or command it started that has not come back) sends nothing, and a turn that fails or is stopped with nothing in flight is delivered too. every: each turn's reply as it ends. none: nothing; read the record or register an on yourself. An agent that wants to say something midway sends it itself. " +
+			"A session a turn token opens reports to that turn, whoever starts its turns (an ask, a follow-up POST /api/v0/turns, a result AgentBus delivers into it): a reply is delivered to the opening turn's session as its next turn. report chooses when. done (the default): the session's final statuses (answered, input-required, failed, rejected, stopped), each once, when it is set, with the reply of the turn it is tied to once that turn ends, even while a child of it is still open. Agents and the person set answered, input-required, failed or rejected with POST /api/v0/sessions/{id}/status. AgentBus sets stopped when a turn is stopped, failed when a turn fails while waiting for approval or ends failed with no status of its own, and input-required with unanswered=true (a quiet-unanswered notice) when a turn ends with no status and no work of its own in flight (a turn queued or running, a result delivered into it and not yet read, an ask, review or command it started that has not come back); one that ends with work in flight tells nothing yet. A status a later turn carries forward (a result or retry turn keeps an answer an agent or the person set) is not told again; the same status set again in a later turn is a new change, and is told. working and waiting-for-approval are recorded and shown, never told under done. Each asker receives notices once, in the record's order; a notice waiting for its turn's reply holds later notices to that asker only. every: each status change once, as it is recorded, and each turn's reply as it ends. none: nothing; read the record or register an on yourself. An agent that wants to say something midway sends it itself. " +
 			"It is an on over the session (GET /api/v0/ons lists it, by the opening turn), held to that turn's caps as POST /api/v0/ons is, and that turn may remove it with DELETE /api/v0/ons/{id}. A retry with idempotency_key makes no second one. A session the main token opens reports to no session.",
 		body: SessionRequest{},
 		replies: createReplies(ok(201, CreateSessionResponse{}, "The session."), fail(404, "No such workspace."),
@@ -614,6 +618,37 @@ var routes = slices.Concat([]route{
 			fail(403, "A turn token's request is refused: error says why."), noSession, storeFailed},
 		at:    atSession,
 		serve: (*API).updateSession},
+	{method: "GET", path: "/api/v0/sessions/{id}/status", op: "getSessionStatus", action: run.ActRead,
+		tag:     "Sessions",
+		summary: "Get a session's status",
+		doc: "How the session's latest request stands, as control's queue holds it: the status, the turn it is tied to, and seq, the number of the change that set it. " +
+			"ETag is that seq: send it back in If-Match to set the status (POST /api/v0/sessions/{id}/status). A session with no request yet, or from before 0.6.14, may have none: seq 0, no status.",
+		replies: []reply{ok(200, StatusNow{}, "The session's status."), noSession, storeFailed},
+		etag:    statusETagDoc,
+		at:      atSession,
+		serve:   (*API).getSessionStatus},
+	{method: "POST", path: "/api/v0/sessions/{id}/status", op: "setSessionStatus", action: run.ActRun,
+		tag:     "Sessions",
+		summary: "Set a session's status",
+		doc: "Say how the session's request stands: send status, one of working, answered, input-required, failed or rejected. Control's queue holds it, and records it as a session.status_changed once stored; GET /api/v0/sessions/{id}/status and GET /api/v0/sessions show the latest as the session's status. " +
+			"working means the request is in hand; answered means the agent has supplied its answer; input-required means it needs more information; failed means it could not complete the request; rejected means it declined the request. " +
+			"The same status for the same turn is stored once: a repeat changes nothing and answers changed false with the stored change's seq. The next turn of the session may set it again, and that is a new change.\n\n" +
+			"A write names the version it read: send If-Match with the ETag of GET /api/v0/sessions/{id}/status (or of this route's last answer), or * to set it whatever it is. Without If-Match the main token's write is 428; one based on a status that has changed since is 412, and nothing is stored. " +
+			"A turn token may leave If-Match out, since call_api sends no header: its status is tied to its own turn, and is refused with 409 once a later turn of the session has started, as the queue (not the record) says, so an agent may set its status before its turn's start has reached the record. A turn token that sends If-Match is held to it as well.\n\n" +
+			"An asker is told of each status once, when it is set, never because a later turn carried it forward. A done subscription is told only of final statuses (answered, input-required, failed, rejected, stopped), with the reply and changes once that status's turn ends, even when child work remains open. An every subscription is told of working and waiting-for-approval at once; each turn's reply already reaches it as the turn ends.\n\n" +
+			"AgentBus sets the rest itself, from control's queue, never from the order events reach the record: working when a runner takes a turn of the session (a turn that delivers a result or retries keeps answered, input-required, failed or rejected that an agent or the person set), waiting-for-approval while a call of that turn is held for a person, working again once every held call is answered. When the turn that ended last ends with no running turn after it: failed when it was waiting and failed, or failed with no status of its own; stopped when it was stopped (including a request stopped before it started); input-required, unanswered, when the session goes quiet after a finished turn with no status of its own, once nothing it asked for is still out. A request that fails or is stopped before it starts ends then, and gets its own status like any other: the status is always that of the request that ended last, so it only moves forward. waiting-for-approval and stopped are refused here.\n\n" +
+			"A turn token sets the status of its own session only, whatever else it may read. The main token may set any session's, tied to its latest started turn. The session must be known. Only control records statuses: a runner's own API answers 404.",
+		body: StatusRequest{},
+		replies: []reply{ok(200, StatusSet{}, "The session's status, stored now or already."), badRequest,
+			fail(403, "A turn token's request for a session other than its own."),
+			fail(404, "No such session, or this service is a runner, which records no status."),
+			fail(409, "A turn token's turn is not the session's latest started turn."),
+			fail(412, "The status changed since the version in If-Match was read: GET it again."),
+			fail(428, "If-Match is missing, or is not a status's ETag or *."), storeFailed},
+		etag:    statusETagDoc,
+		ifMatch: "The ETag of GET /api/v0/sessions/{id}/status, as it came, or * to set the status whatever it is. Required of the main token; a turn token may leave it out.",
+		at:      atSession,
+		serve:   (*API).setSessionStatus},
 	{method: "GET", path: "/api/v0/sessions/{id}/events", op: "sessionEvents", action: run.ActRead,
 		tag:     "Sessions",
 		summary: "Read a session's events",
@@ -743,7 +778,9 @@ var routes = slices.Concat([]route{
 			"and the access and models each offers, for a form that saves an agent. Each also lists what of its own AgentBus turns off on every turn, in every mode, " +
 			"and says which of those it cannot turn off. Each runner probes its own machine when it starts " +
 			"and once a minute after, and reports it; this service never runs an agent's program to answer. " +
-			"Just after a runner starts, the answer waits for its first report, up to 15 seconds.",
+			"Just after a runner starts or restarts, the answer waits for its first report, up to 15 seconds. " +
+			"uses_login says whether a harness, and each of its access, uses the tool's own login: when false there is nothing to sign in to. " +
+			"for_agents is false for a harness no agent is saved on (the shell). A runner.reported event on GET /api/v0/events says when a runner's report changed.",
 		replies: []reply{ok(200, HarnessList{}, "The harnesses."), badRequest},
 		at:      atNothing,
 		serve:   plain((*API).listHarnesses)},
@@ -754,6 +791,7 @@ var routes = slices.Concat([]route{
 		doc: "The runners control knows, one per machine, for a person: each one's name, id, machine, role, labels, whether it is online, " +
 			"when it was last seen, and its report: each CLI installed or not, its version and its login (yes, no, ineligible or unknown, with since and, for unknown, reason), its inventory, and its traits. Online means it asked for work in the last minute. " +
 			"The report's age is read by control's clock: once reported_at is 3 probe intervals old, every login reads unknown (reason stale) and the runner has no traits, whatever it said last. " +
+			"reported_at is absent while the runner has not reported its CLIs since it started: it is still checking them, which a client tells apart from a login reported unknown. A runner.reported event on GET /api/v0/events says when its report changed, so a client reads this list again then. " +
 			"A machine that runs an older AgentBus is listed with older_protocol, and its logins read unknown (reason older_agentbus): update AgentBus there. " +
 			"pending lists the machines that ran agentbus join and wait for the person's approval. " +
 			"capacity is each machine's turns at once: how many delegated turns it runs at once, set on its row (PUT /api/v0/runners/{id}/turns-at-once) or, when nobody set it, the default its runner reports (half its CPUs, 2 to 8). " +

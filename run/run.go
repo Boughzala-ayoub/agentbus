@@ -1405,7 +1405,13 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			b, cut := errs.Lines()
 			hide := append(secretValues(cmd.Env), tok, childTok)
 			tail = errorTail(b, cut, hide...)
+			// The harness's own error end on its stdout says why first: its
+			// stderr may hold nothing (claude) or a line that is not the
+			// reason (codex's "Reading additional input from stdin...").
 			why = h.Info().Plain(errorReason(b, cut, code, hide...))
+			if r := resultReason(ids.Failed(), hide...); r != "" {
+				why = h.Info().Plain(r)
+			}
 		}
 		// A harness with no model: its result is the end of its output, kept
 		// on its run.ended so the record holds what it printed (a person's
@@ -1787,13 +1793,15 @@ const MaxStdoutLine = 1 << 20
 
 // idScanner reads a child's stdout a line at a time and keeps only the
 // vendor's session id, as its harness reads it from each line
-// (harness.Harness.ResumeID). It holds at most one line of MaxStdoutLine
-// bytes, and nothing else.
+// (harness.Harness.ResumeID), and why the run ended in an error, from the
+// last line of its harness's error end (harness.Info.ErrorEnd). It holds at
+// most one line of MaxStdoutLine bytes, and nothing else.
 type idScanner struct {
 	harness harness.Harness
 	line    []byte
 	over    bool // the current line passed MaxStdoutLine
 	id      string
+	failed  string
 }
 
 func (s *idScanner) Write(p []byte) (int, error) {
@@ -1823,8 +1831,21 @@ func (s *idScanner) Write(p []byte) (int, error) {
 func (s *idScanner) endLine() {
 	if !s.over && len(s.line) > 0 {
 		s.id = s.harness.ResumeID(s.line, s.id)
+		if end := s.harness.Info().ErrorEnd; end != nil {
+			if why, ok := end.Read(s.line); ok {
+				s.failed = why
+			}
+		}
 	}
 	s.line, s.over = s.line[:0], false
+}
+
+// Failed is why the output's last error end said the run ended in an
+// error, as the harness wrote it, or "". Call it after the child's output
+// has ended; a last line without a newline counts.
+func (s *idScanner) Failed() string {
+	s.endLine()
+	return s.failed
 }
 
 // ID is the session id the output named, or "". Call it after the child's

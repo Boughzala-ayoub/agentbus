@@ -47,8 +47,14 @@ func (codex) Info() Info {
 		// use is the account's (gpt-5.5 was refused on one, 2026-11-12). A
 		// new agent names none, so codex picks its own, and a typed name is
 		// tried as it is: a refusal shows the vendor's own words.
-		Access: standardAccess("Codex's own login", []string{}, "OpenAI API key"),
-		Replay: FormatOpenAI,
+		// exec --json ends a failed turn with turn.failed, why in
+		// error.message, after an error line of each try; its stderr holds
+		// only "Reading additional input from stdin..." (codex-cli 0.164.0,
+		// 2026-12-07, a 401 from its endpoint). A resumed turn prints the
+		// same lines (exec resume --json).
+		ErrorEnd: &ErrorEnd{When: map[string]any{"type": "turn.failed"}, Text: "error.message"},
+		Access:   standardAccess("Codex's own login", []string{}, "OpenAI API key"),
+		Replay:   FormatOpenAI,
 		// codex on OpenRouter sends its input items without the content
 		// kinds codex puts on them for chatgpt.com, which is how the codex
 		// format finds the prompt and the context (codex-cli 0.167.0,

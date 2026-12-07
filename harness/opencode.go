@@ -53,6 +53,10 @@ func (opencode) Info() Info {
 		// Own replay reads Chat Completions (replay.NewChatCompletions): a
 		// next turn starts fresh, without --session, and the OpenRouter
 		// gateway puts the earlier turn's history in front of each request.
+		// run --format json prints an error event, why in error.message,
+		// and exits 1 (cli/src/run/noninteractive.ts at 54b4698; opencode
+		// 2.1.1, 2026-12-07, a 401 from its provider: type provider.auth).
+		ErrorEnd:           &ErrorEnd{When: map[string]any{"type": "error"}, Text: "error.message"},
 		Replay:             FormatChatCompletions,
 		ReplayOnOpenRouter: true,
 		// OpenCode keeps its global config in $XDG_CONFIG_HOME/opencode, and

@@ -293,7 +293,8 @@ CREATE TABLE IF NOT EXISTS ons (
 	cursor   INTEGER,
 	filter   TEXT,
 	report   TEXT,
-	held     TEXT
+	held     TEXT,
+ status_from INTEGER
 );
 CREATE INDEX IF NOT EXISTS ons_live ON ons(team, event, off);
 -- B15 (his call, 2026-11-19): an on is deduped by its idempotency_key ONLY, the
@@ -316,12 +317,16 @@ CREATE TABLE IF NOT EXISTS on_keys (
 	on_id TEXT NOT NULL REFERENCES ons(id),
 	PRIMARY KEY (team, key)
 );
+-- on_fires is what each on has read or fired, by key. settled, on a turn a
+-- done on over a session read, marks one its hold has settled; the next hold
+-- reads only the turns read after (watchon.go, heldWindow).
 CREATE TABLE IF NOT EXISTS on_fires (
 	on_id   TEXT NOT NULL REFERENCES ons(id),
 	key     TEXT NOT NULL,
 	job     TEXT NOT NULL DEFAULT '',
 	error   TEXT NOT NULL DEFAULT '',
 	created INTEGER NOT NULL,
+	settled INTEGER,
 	PRIMARY KEY (on_id, key)
 );
 -- One position in the record per team and record kind, read by every on over a
@@ -336,6 +341,54 @@ CREATE TABLE IF NOT EXISTS watch_cursors (
 	seq  INTEGER NOT NULL,
 	PRIMARY KEY (team, kind)
 );
+-- A session's status, the queue's own (watchstatus.go): its latest change
+-- (n) and what it says. status_changes logs every change, in order; each is
+-- recorded in control's record after the commit that logged it (recorded).
+CREATE TABLE IF NOT EXISTS session_status (
+	team    TEXT NOT NULL,
+	session TEXT NOT NULL,
+	n       INTEGER NOT NULL,
+	status  TEXT NOT NULL,
+	turn    TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (team, session)
+);
+CREATE TABLE IF NOT EXISTS status_changes (
+	n          INTEGER PRIMARY KEY AUTOINCREMENT,
+	team       TEXT NOT NULL,
+	session    TEXT NOT NULL,
+	turn       TEXT NOT NULL DEFAULT '',
+	status     TEXT NOT NULL,
+	by         TEXT,
+	unanswered INTEGER NOT NULL DEFAULT 0,
+	time       INTEGER NOT NULL,
+	recorded   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS status_changes_unrecorded ON status_changes(n) WHERE recorded = 0;
+CREATE INDEX IF NOT EXISTS status_changes_session ON status_changes(team, session, n);
+-- Where the status has read its inputs up to (watchstatus.go): 'start' and
+-- 'end', the jobs' start and end numbers it has settled; 'approvals', the
+-- record's seq of the last approval event it applied. Each moves in the
+-- transaction that applies what it read, as a JetStream consumer's ack floor.
+CREATE TABLE IF NOT EXISTS status_read (
+	source TEXT PRIMARY KEY,
+	pos    INTEGER NOT NULL
+);
+-- Sessions whose latest end awaited work that will come back into them: the
+-- tick settles them again (settleAwaited).
+CREATE TABLE IF NOT EXISTS status_awaiting (
+	team    TEXT NOT NULL,
+	session TEXT NOT NULL,
+	PRIMARY KEY (team, session)
+);
+-- A turn's calls held for a person, as control's record stored them.
+CREATE TABLE IF NOT EXISTS approval_waits (
+	team     TEXT NOT NULL,
+	approval TEXT NOT NULL,
+	turn     TEXT NOT NULL,
+	decided  INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (team, approval)
+);
+CREATE INDEX IF NOT EXISTS approval_waits_turn ON approval_waits(team, turn) WHERE decided = 0;
 CREATE TABLE IF NOT EXISTS attempt_events (
 	attempt TEXT NOT NULL REFERENCES attempts(id),
 	seq     INTEGER NOT NULL,
@@ -689,6 +742,11 @@ type Job struct {
 	Created time.Time  `json:"created"`
 	Updated time.Time  `json:"updated"`
 	Ended   *time.Time `json:"ended,omitempty"`
+	// StartSeq is the job's start number, once a runner took it, and EndSeq
+	// its end number, once it ended: the queue's own orders of starts and of
+	// ends (statusNumbers). 0 before. Control's only.
+	StartSeq int64 `json:"-"`
+	EndSeq   int64 `json:"-"`
 	// NotBefore: no runner takes the job before this time (nil: at once).
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	Attempts  []Attempt  `json:"attempts,omitempty"`
@@ -936,6 +994,9 @@ type Queue struct {
 	// watchSeen, in tests only, runs for each on over a session the tick
 	// looks at: one an event concerns, or one holding a result (FireWatchOns).
 	watchSeen func(on string)
+	watchMu   sync.Mutex
+	// status is the session statuses' outbox (watchstatus.go).
+	status statusState
 	// cost reads what turns cost from the record (ReadCostWith), for the
 	// cost cap (budget.go).
 	cost CostReader
@@ -1089,7 +1150,14 @@ func Open(path string, now func() time.Time) (*Queue, error) {
 		db.Close()
 		return nil, fmt.Errorf("queue: make the default team: %w", err)
 	}
-	return &Queue{db: db, now: now, subs: map[chan struct{}]struct{}{}, retry: DefaultRetry}, nil
+	qu := &Queue{db: db, now: now, subs: map[chan struct{}]struct{}{}, retry: DefaultRetry}
+	// The status catches up on every job it has not read, before any other
+	// write: after an upgrade, all of them (watchstatus.go settleJobs).
+	if err := qu.tx(func(*sql.Tx) error { return nil }); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return qu, nil
 }
 
 // Close closes the file.
@@ -1182,8 +1250,17 @@ func (q *Queue) tx(f func(*sql.Tx) error) error {
 	if ferr != nil && !errors.As(ferr, &keep) {
 		return ferr
 	}
+	// Every session a job of which started or ended here settles in this
+	// transaction, whatever path did it, and so does any the status had not
+	// read yet, such as an upgrade's (watchstatus.go).
+	if err := q.settleJobs(tx); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("queue: commit: %w", err)
+	}
+	if q.status.logged.Swap(false) {
+		q.signalStatus()
 	}
 	if ferr != nil {
 		return keep.err
@@ -1638,7 +1715,7 @@ func (q *Queue) createAt(team, kind, key string, spec Spec, links Links, budget 
 // B15: the verdict and findings columns are no longer read (review is a normal
 // turn, with no verdict in core). They stay in an older DB, unreferenced.
 const jobCols = `id, team, kind, state, COALESCE(idem_key, ''), spec, links, COALESCE(attempt, ''), COALESCE(turn, ''), cancel, reason, result, COALESCE(session, ''), created, updated, ended, COALESCE(tree, ''),
-	COALESCE((SELECT b.session FROM jobs b WHERE b.team = jobs.team AND b.turn = json_extract(jobs.links, '$.chain.by') LIMIT 1), ''), not_before`
+	COALESCE((SELECT b.session FROM jobs b WHERE b.team = jobs.team AND b.turn = json_extract(jobs.links, '$.chain.by') LIMIT 1), ''), not_before, COALESCE(start_seq, 0), COALESCE(end_seq, 0)`
 
 // stored is l as a job keeps it. Who asked is kept once, as the asking turn
 // (Chain.By); the session that turn ran in is its own job's, read back with
@@ -1662,7 +1739,7 @@ func scanJob(s scanner) (Job, error) {
 	var ended, notBefore sql.NullInt64
 	var bySession string
 	if err := s.Scan(&j.ID, &j.Team, &j.Kind, &j.State, &j.IdempotencyKey, &spec, &links, &j.Attempt, &j.Turn, &j.CancelRequested,
-		&j.Reason, &result, &j.Session, &created, &updated, &ended, &j.Tree, &bySession, &notBefore); err != nil {
+		&j.Reason, &result, &j.Session, &created, &updated, &ended, &j.Tree, &bySession, &notBefore, &j.StartSeq, &j.EndSeq); err != nil {
 		return j, err
 	}
 	_ = json.Unmarshal([]byte(spec), &j.Spec)

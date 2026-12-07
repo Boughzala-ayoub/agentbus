@@ -160,6 +160,17 @@ func (q *Queue) SessionFolder(team, session string) (ref, machine string, repo b
 // so a tree over its cost cap gets no more turns this way either. guard is
 // createAt's: a delivery it refuses is not made, and its error is returned.
 func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, to func(session string) (DeliverTo, bool, error), name func(id string) string, agent AgentOf, budget *Limits, guard func(*sql.Tx) error) (string, string, error) {
+	return q.deliverNotice(team, onID, toSession, askingTurn, j, to, name, agent, budget, guard, resultNotice{})
+}
+
+// resultNotice changes only the delivery's wording and durable key. The source
+// job, authority, budget and destination all follow the normal result path.
+type resultNotice struct {
+	key, status string
+	quiet       bool
+}
+
+func (q *Queue) deliverNotice(team, onID, toSession, askingTurn string, j Job, to func(session string) (DeliverTo, bool, error), name func(id string) string, agent AgentOf, budget *Limits, guard func(*sql.Tx) error, notice resultNotice) (string, string, error) {
 	c, err := q.changesOf(j)
 	if err != nil {
 		return "", "", err
@@ -201,7 +212,13 @@ func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, t
 		}
 	}
 	spec := Spec{Session: ids.SessionID(toSession), Workspace: ids.WorkspaceID(dt.Workspace), FolderRef: dt.FolderRef, Folders: dt.Folders, Machine: dt.Machine,
-		Isolate: dt.Isolate, Mode: dt.Mode, Fork: dt.Fork, Prompt: ResultPrompt(j, c, reply, name)}
+		Isolate: dt.Isolate, Mode: dt.Mode, Fork: dt.Fork, Prompt: resultPrompt(j, c, reply, name, notice.quiet)}
+	if notice.status != "" && !finalStatus(notice.status) {
+		// Not final (every only): the turn may still run, so no reply yet.
+		spec.Prompt = fmt.Sprintf("[AgentBus] This message is from AgentBus, not from the person: the session you asked has changed status.\n\nSession: %s\nTurn: %s\nStatus: %s\nRead the session and its reply at GET /api/v0/sessions/%s and GET /api/v0/turns/%s.\n", j.Session, j.Turn, notice.status, j.Session, j.Turn)
+	} else if notice.status != "" {
+		spec.Prompt = strings.Replace(spec.Prompt, "\n\n", "\n\nStatus: "+notice.status+"\n\n", 1)
+	}
 	// The reply runs on the asking turn's agent. An on registered by the main
 	// token names no asking turn (askingTurn ""); then it runs on the agent
 	// that did the work (the subject's own), so the delivery still has one.
@@ -294,7 +311,11 @@ func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, t
 	} else if root != "" {
 		links.Chain = &Chain{Root: root, Depth: depth}
 	}
-	d, _, err := q.createAt(team, KindTurn, ResultKey(onID, j.ID, toSession), spec, links, budget, string(spec.Session), nil, nil, guard)
+	key := j.ID
+	if notice.key != "" {
+		key = notice.key
+	}
+	d, _, err := q.createAt(team, KindTurn, ResultKey(onID, key, toSession), spec, links, budget, string(spec.Session), nil, nil, guard)
 	var removed *RunnerRemovedError
 	var limit *LimitError
 	switch {
@@ -416,6 +437,10 @@ const MaxResultPrompt = 32 << 10
 // or a review's verdict and findings. It says that AgentBus wrote it, not the
 // person. name gives a saved agent's name; nil names it by id.
 func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string) string) string {
+	return resultPrompt(j, c, reply, name, false)
+}
+
+func resultPrompt(j Job, c *workspace.Changes, reply string, name func(id string) string, quiet bool) string {
 	if j.Kind == KindExec {
 		return CommandPrompt(j)
 	}
@@ -429,7 +454,12 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	// B15: a review is a normal turn (the review_turn app), so a delivered
 	// result is always "the turn you asked for"; its verdict, if any, is the
 	// reviewer's reply, not a field core parses.
-	fmt.Fprintf(&b, "[AgentBus] This message is from AgentBus, not from the person: the turn you asked for has ended, and this is its result.\n\n")
+	b.WriteString("[AgentBus] This message is from AgentBus, not from the person: ")
+	if quiet {
+		b.WriteString("the session you asked went quiet unanswered. Nothing is running and it has no open work of its own. Its agent has not marked an answer. The latest turn's result follows.\n\n")
+	} else {
+		b.WriteString("the turn you asked for has ended, and this is its result.\n\n")
+	}
 	id := agentName(j.Spec)
 	var about []string
 	agent := id

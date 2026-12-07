@@ -273,7 +273,9 @@ func TestXProcDeliveredResultFailingOnDialIsDeliveredAgain(t *testing.T) {
 		}
 		return false
 	})
-	if !v.heldSince(seen, "the turn you asked for has ended") {
+	// The work set no status of its own, so its asker hears the quiet
+	// notice (report done, 0.6.14); it carries the work's latest result.
+	if !v.heldSince(seen, "The latest turn's result follows") {
 		t.Fatal("no model call after the vendor came back held the delivered result")
 	}
 	if got := x.resultsFrom(asker, work); len(got) != 1 {

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/folders"
 	"github.com/staysup/agentbus/jobs"
 	"github.com/staysup/agentbus/queue"
@@ -28,6 +29,18 @@ import (
 // turn has a reply to replay. replay_test.go starts a service with it on.
 func runService(t *testing.T, home string, getenv func(string) string, grace time.Duration) *service {
 	return runServiceWith(t, home, getenv, grace, "http://127.0.0.1:1", true)
+}
+
+// waitFirstReport waits for the built-in runner's first report to land as
+// runner.reported. A test that reads every event the record stored in a
+// window waits for it first: it lands once, after the first probe, and
+// would else fall in the window (it did under -race, 0.6.14's gate).
+func waitFirstReport(t *testing.T, svc *service) {
+	t.Helper()
+	waitFor(t, "the runner's first report", func() bool {
+		recs, err := svc.store.After(0, store.Filter{Only: true, Kinds: []string{string(event.RunnerReported)}}, 1)
+		return err == nil && len(recs) > 0
+	})
 }
 
 func runServiceWith(t *testing.T, home string, getenv func(string) string, grace time.Duration, upstream string, noReplay bool) *service {
@@ -149,6 +162,11 @@ func waitIdle(t *testing.T, svc *service, session string) {
 		js, err := svc.queue.List(queue.DefaultTeam, queue.Filter{Session: session, Open: true}, 10)
 		return err == nil && len(js) == 0
 	})
+	// Each job's end commits the session's status with it; the record holds
+	// it once the queue's status changes are drained.
+	if err := svc.queue.DrainStatuses(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func readReport(t *testing.T, path string) fakeReport {
@@ -204,7 +222,14 @@ func TestRunSetsBaseURLInChildOnlyAndClosesWithExitCode(t *testing.T) {
 	// the agent and folder, and the run stores its turn's turn.started.
 	// The turn ran in the folder itself (direct), so AgentBus keeps no record
 	// of what it changed (0.6.5): no turn.changed.
-	evs := runEvents(t, svc.store, id)
+	// The session's statuses are control's queue's, recorded after each
+	// commit in their own order beside these (0.6.14): left out here.
+	var evs []runEvent
+	for _, e := range runEvents(t, svc.store, id) {
+		if e.Kind != "session.status_changed" {
+			evs = append(evs, e)
+		}
+	}
 	kinds := make([]string, len(evs))
 	for i, e := range evs {
 		kinds[i] = e.Kind
@@ -410,6 +435,7 @@ func TestRunRefusals(t *testing.T) {
 	home := t.TempDir()
 	svc := runService(t, home, nil, 0)
 	tok := readToken(t, home)
+	waitFirstReport(t, svc)
 	folder := t.TempDir()
 	file := filepath.Join(folder, "f")
 	os.WriteFile(file, nil, 0o600)

@@ -17,6 +17,7 @@ import (
 	"github.com/staysup/agentbus/event"
 	engine "github.com/staysup/agentbus/run"
 	"github.com/staysup/agentbus/store"
+	"github.com/staysup/agentbus/testwait"
 )
 
 // Vendor output shapes, as the real agents print them.
@@ -401,9 +402,13 @@ func TestRunWithSessionRunsNextTurnInSameSession(t *testing.T) {
 		// Each turn's job ends only once its turn.changed is in the record,
 		// and the next turn's job starts only after: the order is fixed.
 		waitEnded(t, svc, next)
+		// The session's statuses are control's queue's, recorded after each
+		// commit in their own order beside these (0.6.14): left out here.
 		var kinds []string
 		for _, e := range runEvents(t, svc.store, id) {
-			kinds = append(kinds, e.Kind)
+			if e.Kind != "session.status_changed" {
+				kinds = append(kinds, e.Kind)
+			}
 		}
 		if got := strings.Join(kinds, " "); got != "session.created session.agent run.started turn.started context.added run.ended turn.changed "+
 			"run.started turn.started context.added run.ended turn.changed" {
@@ -420,6 +425,7 @@ func TestRunWithSessionRefusals(t *testing.T) {
 	home := t.TempDir()
 	svc := runService(t, home, nil, 0)
 	tok := readToken(t, home)
+	waitFirstReport(t, svc)
 
 	// Unknown session.
 	if code, _, raw := postMessage(t, svc, tok, "nosuchsession", map[string]any{"agent": "claude", "prompt": "hi"}); code != http.StatusNotFound {
@@ -453,17 +459,35 @@ func TestRunWithSessionRefusals(t *testing.T) {
 		out["error"] != "this session cannot be continued from here" {
 		t.Errorf("hand-pointed session: %d %s, want 409 cannot be continued", code, raw)
 	}
-	if evs, err := svc.store.After(before, store.Filter{}, 10); err != nil {
-		t.Fatal(err)
-	} else {
-		// The turn job's end may be recorded (turn.ended), and the agent the
-		// session's first turn on an agent gave it (session.agent); nothing
-		// else. A turn that cannot start touches no copy, so it records no
-		// turn.changed.
+	// The queue ends the session failed; the record holds each status change
+	// just after the queue commits it, so wait for the record to catch up.
+	var evs []store.Record
+	testwait.Until(t, "the refused turn's failed status in the record", func() bool {
+		var err error
+		if evs, err = svc.store.After(before, store.Filter{}, 10); err != nil {
+			t.Fatal(err)
+		}
+		last := ""
 		for _, e := range evs {
-			if e.Kind != "turn.ended" && e.Kind != "session.agent" {
-				t.Errorf("a refused turn stored %s", e.Kind)
+			if e.Kind == event.SessionStatusChanged {
+				var st event.Event
+				if err := json.Unmarshal(e.Data, &st); err != nil {
+					t.Fatal(err)
+				}
+				last = string(st.SessionStatus)
 			}
+		}
+		return last == "failed"
+	})
+	// The turn job's end may be recorded (turn.ended), the agent the
+	// session's first turn on an agent gave it (session.agent), and the
+	// session's status; nothing else. A turn that cannot start touches no
+	// copy, so it records no turn.changed.
+	for _, e := range evs {
+		switch e.Kind {
+		case "turn.ended", "session.agent", "session.status_changed":
+		default:
+			t.Errorf("a refused turn stored %s", e.Kind)
 		}
 	}
 	// A run whose output named no session, with replay off: the vendor's
@@ -571,7 +595,7 @@ func TestRunWithSessionRefusals(t *testing.T) {
 		} else {
 			for _, e := range evs {
 				if e.Kind != "turn.ended" {
-					t.Errorf("%s: stored events", tc.name)
+					t.Errorf("%s: stored %s", tc.name, e.Data)
 				}
 			}
 		}

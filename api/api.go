@@ -296,6 +296,16 @@ func New(cfg Config) (*API, error) {
 		}
 		a.turnsToken, a.hasTurnsToken = sha256.Sum256([]byte(cfg.TurnsToken)), true
 	}
+	// Control's queue owns each session's status and records its changes in
+	// control's record after each commit (queue/watchstatus.go). It reads its
+	// approvals from the record past its own saved position; the record's
+	// signal that it stored one only says "read now". Control is
+	// the process that holds the queue: a runner's API has none, so a
+	// runner's store never gets a status, and a runner may not send one.
+	if cfg.Queue != nil {
+		cfg.Queue.UseStatusRecord(jobs.StatusRecordOf(cfg.Store))
+		cfg.Store.OnStored(jobs.ApprovalsTo(cfg.Queue))
+	}
 	return a, nil
 }
 

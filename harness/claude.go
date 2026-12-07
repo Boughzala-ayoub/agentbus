@@ -27,7 +27,13 @@ func (claude) Info() Info {
 		// --settings wins over it anyway (Wire): with the variable at one
 		// local listener and --settings at another, every call went to the
 		// --settings one (claude 2.1.333, 2026-12-01).
-		OwnEndpointEnv:     "ANTHROPIC_BASE_URL",
+		OwnEndpointEnv: "ANTHROPIC_BASE_URL",
+		// --output-format json ends with one result object; an error end has
+		// is_error true and why in result, its stderr empty (an endpoint that
+		// refused it, Claude Code 2.1.333, 2026-12-07: "API Error: Connection
+		// refused ..."; an expired login: "Failed to authenticate: ... Run
+		// `claude auth login`", 0.6.12 first run). Its subtype said success.
+		ErrorEnd:           &ErrorEnd{When: map[string]any{"type": "result", "is_error": true}, Text: "result"},
 		Access:             standardAccess("Claude Code's own login", []string{"sonnet", "opus", "haiku"}, "Anthropic API key"),
 		Replay:             FormatAnthropic,
 		ReplayOnOpenRouter: true,
