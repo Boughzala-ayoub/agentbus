@@ -3,6 +3,7 @@ package jobs
 import (
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,11 +22,23 @@ type retryEnv struct {
 	q  *queue.Queue
 	st *store.Store
 	r  queue.Runner
+	// skew moves the queue's clock ahead of its fixed start, in nanoseconds,
+	// so a test makes a held turn due by moving the clock, never by waiting,
+	// and a slow run cannot make one due early. Every read also moves it one
+	// microsecond, so a wait of a few nanoseconds is over by the next read.
+	skew  atomic.Int64
+	start time.Time
+}
+
+// now is the queue's clock.
+func (e *retryEnv) now() time.Time {
+	return e.start.Add(time.Duration(e.skew.Add(int64(time.Microsecond))))
 }
 
 func newRetryEnv(t *testing.T) *retryEnv {
 	t.Helper()
-	q, err := queue.Open(filepath.Join(t.TempDir(), "jobs.db"), nil)
+	e := &retryEnv{start: time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)}
+	q, err := queue.Open(filepath.Join(t.TempDir(), "jobs.db"), e.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +56,8 @@ func newRetryEnv(t *testing.T) *retryEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &retryEnv{q: q, st: st, r: r}
+	e.q, e.st, e.r = q, st, r
+	return e
 }
 
 // call records one model call of turn j: its request, and its reply with
@@ -118,7 +132,7 @@ func TestUnreachedTurnIsContinued(t *testing.T) {
 		queue.Links{Chain: chain}); err != nil {
 		t.Fatal(err)
 	}
-	before := time.Now()
+	before := e.now()
 	first := e.run(t, agentFailed, func(j queue.Job) {
 		e.call(t, j, 1, 200, "")                // work done before the outage
 		e.call(t, j, 2, 502, gateway.Unreached) // then the vendor was away
@@ -292,5 +306,81 @@ func TestUnreachedRetryOfDeliveredResultStaysDelegated(t *testing.T) {
 	}
 	if d, err := e.q.JobDelegated(queue.DefaultTeam, next[0].ID); err != nil || !d {
 		t.Fatalf("the retry is delegated: %v %v; want true", d, err)
+	}
+}
+
+// At most one go-on turn per session at a time (2026-12-07: an outage queued
+// ten go-on turns in session 2bcc782f239aa890, one run of tries for every turn
+// that failed there). Turns that fail on the vendor while one is queued or
+// running are continued by it; once the vendor answers, the session goes on.
+func TestOneGoOnTurnPerSession(t *testing.T) {
+	e := newRetryEnv(t)
+	unreached := func(j queue.Job) { e.call(t, j, 1, 502, gateway.Unreached) }
+	goOns := func(session string) []queue.Job {
+		t.Helper()
+		var out []queue.Job
+		for _, j := range e.queued(t, session) {
+			if j.Links.Retry != nil {
+				out = append(out, j)
+			}
+		}
+		return out
+	}
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "build it"}, queue.Links{}); err != nil {
+		t.Fatal(err)
+	}
+	first := e.run(t, agentFailed, unreached)
+	session := first.Session
+	if g := goOns(session); len(g) != 1 {
+		t.Fatalf("%d go-on turns after the first failure, want 1", len(g))
+	}
+	goOn := goOns(session)[0]
+
+	// While the go-on turn waits, more turns come into the session (results
+	// delivered to it, a person's message) and fail on the vendor too.
+	for i := 0; i < 3; i++ {
+		links := queue.Links{}
+		if i < 2 {
+			links.ResultOf = &queue.ResultOf{Job: "job_x" + string(rune('0'+i)), Kind: queue.KindTurn, Turn: "t_x" + string(rune('0'+i))}
+		}
+		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "more",
+			Session: ids.SessionID(session)}, links); err != nil {
+			t.Fatal(err)
+		}
+		got := e.run(t, agentFailed, unreached)
+		if got.ID == goOn.ID {
+			t.Fatalf("attempt %d took the go-on turn before its wait", i)
+		}
+		if got.Reason != queue.ReasonContinued {
+			t.Fatalf("attempt %d ended %s, want %s: the queued go-on turn continues it", i, got.Reason, queue.ReasonContinued)
+		}
+		if g := goOns(session); len(g) != 1 || g[0].ID != goOn.ID {
+			t.Fatalf("attempt %d: go-on turns queued %+v, want only %s", i, g, goOn.ID)
+		}
+	}
+
+	// The go-on turn runs and the vendor is still away: it makes the next
+	// try, still one.
+	e.skew.Add(int64(time.Hour))
+	got := e.run(t, agentFailed, unreached)
+	if got.ID != goOn.ID || got.Reason != queue.ReasonContinued {
+		t.Fatalf("ran %s (%s), want the go-on turn %s, continued", got.ID, got.Reason, goOn.ID)
+	}
+	g := goOns(session)
+	if len(g) != 1 || g[0].Links.Retry.Try != 2 || g[0].Links.Retry.First != first.Turn {
+		t.Fatalf("go-on turns after the go-on failed: %+v, want one, try 2", g)
+	}
+	if n := len(e.queued(t, session)); n != 1 {
+		t.Fatalf("%d turns queued in the session, want 1", n)
+	}
+
+	// The vendor answers: the session goes on, and nothing is left queued.
+	e.skew.Add(int64(time.Hour))
+	done := e.run(t, queue.Finish{Status: queue.Finished}, func(j queue.Job) { e.call(t, j, 1, 200, "") })
+	if done.ID != g[0].ID || done.State != queue.Finished || done.Spec.Prompt != queue.ContinuePrompt {
+		t.Fatalf("ran %s ended %s, want the go-on turn %s finished", done.ID, done.State, g[0].ID)
+	}
+	if q := e.queued(t, session); len(q) != 0 {
+		t.Fatalf("%d turns queued after the session went on, want none", len(q))
 	}
 }

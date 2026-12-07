@@ -21,6 +21,10 @@ package queue
 // and makes the next. After Tries continues the turn ends failed for good
 // (ReasonUnreachable).
 //
+// A session has at most one such turn queued or running at a time. A turn
+// that fails the same way while one is there is continued by it (own replay
+// gives it that turn too), and no other is made.
+//
 // The asker hears once. A done on over the session (watchon.go) holds a
 // result while the session has a turn that has not ended, and the next try is
 // such a turn from the moment the failed one ends, so only the last turn's end
@@ -132,6 +136,20 @@ func (q *Queue) continueTurn(tx *sql.Tx, j Job, now time.Time) (string, error) {
 		if closed.Valid {
 			return ReasonUnreachable, nil
 		}
+	}
+	// At most one go-on turn per session at a time. One that is queued or
+	// running already goes on with the whole session, j's work included (own
+	// replay), so j is continued by it and none is added (2026-12-07: an
+	// outage queued ten in session 2bcc782f239aa890, one per turn that failed
+	// there, each starting its own run of tries).
+	var pending int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM jobs WHERE session = ? AND state IN ('queued','taken','running')
+		AND team = ? AND kind = ? AND id != ? AND json_extract(links, '$.retry') IS NOT NULL`,
+		session, j.Team, KindTurn, j.ID).Scan(&pending); err != nil {
+		return "", fmt.Errorf("queue: read session: %w", err)
+	}
+	if pending > 0 {
+		return ReasonContinued, nil
 	}
 	var open int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM jobs WHERE team = ? AND state IN ('queued','taken','running')`, j.Team).Scan(&open); err != nil {
