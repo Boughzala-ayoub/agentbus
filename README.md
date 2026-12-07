@@ -231,7 +231,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the switch.
   Direct for Docker work.
 - **Forbid and Ask guard against mistakes, not a determined agent.** They read the command the
   agent writes. An interpreter with inline code, a shell reading a file, or an option that names a
-  command can run what a rule names. See [SECURITY.md](SECURITY.md#what-is-a-security-boundary).
+  command can run what a rule names.
 - **OpenCode runs on an OpenRouter or xAI key, for now.** Its own login does not work through
   AgentBus yet.
 
@@ -245,9 +245,6 @@ The running service describes its own API, without the token or the internet:
 - `http://127.0.0.1:8787/api/v0/openapi.json`: the same, as OpenAPI 3.1. It is the contract.
   Generate a client from it in any language.
 - `http://127.0.0.1:8787/docs/llms.txt`: one short page for coding agents.
-
-How AgentBus is built, and what every change is checked against:
-[DESIGN_PRINCIPLES.md](DESIGN_PRINCIPLES.md).
 
 Running agents on more than one machine is described at `/api/v0/runner/openapi.json`. Third-party
 code in the binary is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
