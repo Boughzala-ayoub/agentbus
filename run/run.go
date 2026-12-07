@@ -41,6 +41,7 @@ import (
 	"github.com/staysup/agentbus/gateway"
 	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/homefiles"
+	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/logfile"
 	"github.com/staysup/agentbus/redact"
 	"github.com/staysup/agentbus/settings"
@@ -355,7 +356,8 @@ type Request struct {
 	// AgentID, Access and KeyEnv: the saved agent and how it reaches its
 	// model (Access). Every turn needs Harness, a next one too (NoAgent):
 	// with Session, the turn runs on that agent in the session's folder.
-	AgentID, Access, KeyEnv string
+	AgentID        ids.AgentID
+	Access, KeyEnv string
 	// AgentModel is the named agent's model, for a next turn that names no
 	// Model: the turn runs with it.
 	AgentModel string
@@ -830,10 +832,11 @@ type turn struct {
 	continuity               string // a next turn: ByReplay or ByResume; empty for a first
 	model                    string
 	prompt                   string
-	context                  string // put before prompt: the earlier turns as text (ByTranscript)
-	key                      string // the caller's idempotency key, or ""
-	agentID, access          string // the saved agent and how it reaches its model
-	keyEnv                   string // for openrouter: the name of the key's variable
+	context                  string      // put before prompt: the earlier turns as text (ByTranscript)
+	key                      string      // the caller's idempotency key, or ""
+	agentID                  ids.AgentID // the saved agent
+	access                   string      // how it reaches its model
+	keyEnv                   string      // for openrouter: the name of the key's variable
 	origin                   *event.Origin
 	root                     string // the request tree's root session; "" for this one
 	depth                    int

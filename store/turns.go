@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/ids"
 )
 
 // A turn's state.
@@ -30,12 +31,12 @@ type TurnList struct {
 // Turn is one turn: what its turn.started says, and what the events carrying
 // its id add up to.
 type Turn struct {
-	ID      string `json:"id"`
-	Session string `json:"session"`
-	Number  int    `json:"number,omitempty" doc:"The turn's place in its session, counted from 1 in the order the turns started: turn 3 is the session's third. Absent until the turn starts."`
-	Harness string `json:"agent" doc:"From the turn's turn.started. Empty for a turn no run started."`
-	AgentID string `json:"agent_id,omitempty" doc:"From the turn's turn.started: the saved agent that ran it, as GET /api/v0/agents names it. Turns of one session may name different agents. Absent for a turn started by harness name alone, or no run started."`
-	Folder  string `json:"folder" doc:"From the turn's turn.started. Empty for a turn no run started."`
+	ID      string      `json:"id"`
+	Session string      `json:"session"`
+	Number  int         `json:"number,omitempty" doc:"The turn's place in its session, counted from 1 in the order the turns started: turn 3 is the session's third. Absent until the turn starts."`
+	Harness string      `json:"agent" doc:"From the turn's turn.started. Empty for a turn no run started."`
+	AgentID ids.AgentID `json:"agent_id,omitempty" doc:"From the turn's turn.started: the saved agent that ran it, as GET /api/v0/agents names it. Since 0.6.14 every turn of a session on an agent names the session's agent; turns of an older session may name different agents. Absent for a turn started by harness name alone, or no run started."`
+	Folder  string      `json:"folder" doc:"From the turn's turn.started. Empty for a turn no run started."`
 	// Model and ModelCalls are facts a list carries about a turn's calls. The
 	// last call is the turn's model.requested with the highest seq; its reply
 	// is the model.responded of the same exchange. The whole prompt and reply

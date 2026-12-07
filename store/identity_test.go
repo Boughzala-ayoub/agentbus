@@ -19,7 +19,7 @@ func TestTurnIdentityOnEveryEvent(t *testing.T) {
 		t.Helper()
 		for _, kind := range []event.Kind{event.RunStarted, event.TurnStarted} {
 			mustAppend(t, s, event.Event{ID: string(kind) + turn, Kind: kind,
-				Session: "s", Turn: turn, AgentID: agent, Origin: origin})
+				Session: "s", Turn: turn, AgentID: ids.AgentID(agent), Origin: origin})
 		}
 	}
 	start("person", "a_person", nil)
@@ -129,7 +129,7 @@ func TestOldStoredEventIdentityStaysEmpty(t *testing.T) {
 func TestIdentityUsesTheOriginsSession(t *testing.T) {
 	s := newStore(t)
 	for _, session := range []string{"one", "two"} {
-		mustAppend(t, s, event.Event{ID: "start-" + session, Kind: event.TurnStarted, Session: session, Turn: "same-hash", AgentID: "a_" + session})
+		mustAppend(t, s, event.Event{ID: "start-" + session, Kind: event.TurnStarted, Session: session, Turn: "same-hash", AgentID: ids.AgentID("a_" + session)})
 	}
 	out := mustAppend(t, s, event.Event{ID: "asked", Kind: event.TurnStarted, Session: "three", Turn: "asked", AgentID: "a_three",
 		Origin: &event.Origin{Kind: event.OriginAsked, Session: "two", Turn: "same-hash"}})

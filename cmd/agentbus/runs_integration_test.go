@@ -209,13 +209,13 @@ func TestRunSetsBaseURLInChildOnlyAndClosesWithExitCode(t *testing.T) {
 	for i, e := range evs {
 		kinds[i] = e.Kind
 	}
-	if got := strings.Join(kinds, " "); got != "session.created run.started turn.started context.added run.ended" || evs[1].Hold != c.Hold {
+	if got := strings.Join(kinds, " "); got != "session.created session.agent run.started turn.started context.added run.ended" || evs[2].Hold != c.Hold {
 		t.Fatalf("events %s: %+v", got, evs)
 	}
 	// The folder by its reference only: its path stays on its machine, in
 	// agentbus up as in server (DESIGN_0_6_11 3.1a).
-	if evs[1].Agent != "claude" || evs[1].Folder != "" || evs[1].FolderRef != folders.Ref(folder) {
-		t.Fatalf("run.started %+v, want agent claude and the folder's reference, no path", evs[1])
+	if evs[2].Agent != "claude" || evs[2].Folder != "" || evs[2].FolderRef != folders.Ref(folder) {
+		t.Fatalf("run.started %+v, want agent claude and the folder's reference, no path", evs[2])
 	}
 
 	r := readReport(t, report)
@@ -468,7 +468,7 @@ func TestRunRefusals(t *testing.T) {
 	}
 	const (
 		badAgent  = "agent \"opencode\" is not a saved agent; GET /api/v0/agents lists them"
-		noAgent   = "agent is required: name the saved agent this turn runs on (GET /api/v0/agents lists them)"
+		noAgent   = "agent is required on a session's first turn: name the saved agent that answers in this session (GET /api/v0/agents lists them)"
 		badPrompt = "prompt must be from 1 byte to 256 KiB, with no NUL byte"
 		badModel  = "model must match ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
 		badBody   = "the body must be one JSON object with session, agent and prompt, and optionally model and idempotency_key, at most 2 MiB"
@@ -479,7 +479,7 @@ func TestRunRefusals(t *testing.T) {
 		want string
 	}{
 		{"unknown agent", turn(map[string]any{"agent": "opencode"}), badAgent},
-		{"no agent", turn(map[string]any{"agent": nil}), noAgent},
+		{"no agent on the session's first turn", turn(map[string]any{"agent": nil}), noAgent},
 		{"empty prompt", turn(map[string]any{"prompt": ""}), badPrompt},
 		{"prompt over 256 KiB", turn(map[string]any{"prompt": strings.Repeat("a", 256<<10+1)}), badPrompt},
 		{"prompt with NUL", turn(map[string]any{"prompt": "a\x00b"}), badPrompt},

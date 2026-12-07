@@ -27,7 +27,7 @@ func TestPersonAskAndReviewEventIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	e.api.cfg.Agents, err = agents.Open(db, nil)
+	e.api.cfg.Agents, err = agents.Open(db, event.Owner{Kind: event.OwnerPerson, ID: ids.OwnerID(e.store.Owner())}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

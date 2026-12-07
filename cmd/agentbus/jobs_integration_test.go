@@ -84,7 +84,7 @@ func queueTurn(t *testing.T, svc *service, tok string, spec map[string]any) queu
 				KeyEnv  string `json:"key_env"`
 			}
 			json.Unmarshal([]byte(raw), &ag)
-			sp.Harness, sp.AgentID, sp.Access, sp.KeyEnv = ag.Harness, ag.ID, ag.Access, ag.KeyEnv
+			sp.Harness, sp.AgentID, sp.Access, sp.KeyEnv = ag.Harness, ids.AgentID(ag.ID), ag.Access, ag.KeyEnv
 			if sp.Model == "" {
 				sp.Model = ag.Model
 			}

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/ids"
 
 	_ "modernc.org/sqlite"
 )
@@ -756,7 +757,8 @@ type Continuation struct {
 	// AgentID, Access and KeyEnv come from the same event as Harness: the
 	// saved agent, how it reaches its model, and the name of its key's
 	// variable. Empty for a session started by harness name alone.
-	AgentID, Access, KeyEnv string
+	AgentID        ids.AgentID
+	Access, KeyEnv string
 	// Model is the model the same event's run was started with: "" for the
 	// harness's default. A next turn that names no agent and no model keeps
 	// it.
@@ -829,7 +831,7 @@ func (s *Store) Continuation(id string) (Continuation, error) {
 		return c, fmt.Errorf("store: read session: %w", err)
 	}
 	c.Harness, c.Folder, c.FolderRef, c.ResumeID = agent.String, folder.String, folderRef.String, resume.String
-	c.AgentID, c.Access, c.KeyEnv, c.Model = agentID.String, access.String, keyEnv.String, model.String
+	c.AgentID, c.Access, c.KeyEnv, c.Model = ids.AgentID(agentID.String), access.String, keyEnv.String, model.String
 	holds, err := s.OpenHolds(s.Last())
 	if err != nil {
 		return c, err

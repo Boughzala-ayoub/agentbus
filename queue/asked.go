@@ -149,8 +149,8 @@ func (q *Queue) SessionFolder(team, session string) (ref, machine string, repo b
 // returns ErrFull, and no id, when the queue is full so the caller can try
 // again later. It writes no dedupe row: the caller (FireOns, on.go) records
 // the fire in on_fires so a result is carried exactly once. The turn runs on
-// the agent of the asking turn, as agent reads it now: every turn names its
-// agent, and control names this one. name gives a saved agent's name for the
+// the agent agent reads now: toSession's own, which the asking turn ran on
+// too; every turn names its agent, and control names this one. name gives a saved agent's name for the
 // prompt; nil names it by id. agent nil runs it on the asking turn's agent as
 // that turn was asked. budget is the caps the on recorded from the turn that
 // made it (nil for the main token's): the delivered turn is made under them,
@@ -235,7 +235,10 @@ func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, t
 		from = asking.Spec
 	}
 	if agent != nil {
-		as, why := agent(from)
+		as, why, err := agent(ids.SessionID(toSession), from)
+		if err != nil {
+			return "", "", err
+		}
 		if why != "" {
 			return "", why, nil
 		}
@@ -311,10 +314,12 @@ func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, t
 	}
 }
 
-// AgentOf is the agent a delivered result's turn runs on, read now from the
-// asking turn's spec (its saved agent, or its harness), or why it cannot
-// run, such as "agent X was removed, pick another".
-type AgentOf func(asking Spec) (Spec, string)
+// AgentOf is the agent a delivered result's turn runs on, read now: the
+// agent of session, the session it is delivered into, or, for a session that
+// has none, the agent of the asking turn's spec (its saved agent, or its
+// harness). Or why it cannot run, such as "agent X was removed"; an error
+// leaves the result to be delivered on a later try.
+type AgentOf func(session ids.SessionID, asking Spec) (Spec, string, error)
 
 // quoteBlock puts text in a fenced block (moved here from review.go, B15).
 func quoteBlock(s string) string { return fenced(s, "") }
@@ -382,7 +387,7 @@ func resultSession(j Job) string {
 // agentName is the saved agent a spec names, else its harness.
 func agentName(sp Spec) string {
 	if sp.AgentID != "" {
-		return sp.AgentID
+		return string(sp.AgentID)
 	}
 	return sp.Harness
 }

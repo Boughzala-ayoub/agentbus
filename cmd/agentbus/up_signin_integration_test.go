@@ -258,9 +258,10 @@ func TestUpEveryTurnNamesItsAgent(t *testing.T) {
 		if code != http.StatusBadRequest || !strings.Contains(raw, `agent \"`+id+`\" was removed; pick another`) {
 			t.Fatalf("%s, removed: %d %s", fields["access"], code, raw)
 		}
-		// A next turn that names no agent at all is refused too.
+		// A next turn that names no agent runs on the session's, which was
+		// removed: it is refused too.
 		code, _, raw = postAPI(t, svc, tok, "/api/v0/turns", []byte(`{"session":"`+session+`","prompt":"three"}`))
-		if code != http.StatusBadRequest || !strings.Contains(raw, "agent is required") {
+		if code != http.StatusBadRequest || !strings.Contains(raw, `agent \"`+id+`\" was removed; pick another`) {
 			t.Fatalf("%s, no agent: %d %s", fields["access"], code, raw)
 		}
 	}

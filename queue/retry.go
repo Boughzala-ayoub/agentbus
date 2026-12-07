@@ -76,6 +76,12 @@ func (q *Queue) SetRetry(p RetryPolicy) { q.retry = p }
 // is not continued: a cap is never read as off.
 func (q *Queue) ReadRetryLimitsWith(r func() (Limits, error)) { q.retryLimits = r }
 
+// ReadRetryAgentWith sets how the queue reads the agent a continuing turn
+// runs on: its session's agent as it is then, as every turn of a session
+// runs on it. Without it, the continuing turn runs on the failed turn's
+// agent as that turn was asked.
+func (q *Queue) ReadRetryAgentWith(a AgentOf) { q.retryAgent = a }
+
 // wait is how long try n (1 for the first) waits.
 func (p RetryPolicy) wait(n int) time.Duration {
 	d := p.First
@@ -178,6 +184,17 @@ func (q *Queue) continueTurn(tx *sql.Tx, j Job, now time.Time) (string, error) {
 		}
 	}
 	spec := j.Spec
+	// The session's agent as it is now: an agent edited since the failed
+	// turn was asked continues on its new harness, access and model, and
+	// one removed continues nothing. An agent that cannot be read gives no
+	// try, as a cap that cannot be read gives none.
+	if q.retryAgent != nil {
+		as, why, err := q.retryAgent(ids.SessionID(session), j.Spec)
+		if err != nil || why != "" {
+			return ReasonUnreachable, nil
+		}
+		spec.Harness, spec.AgentID, spec.Access, spec.KeyEnv, spec.AgentModel = as.Harness, as.AgentID, as.Access, as.KeyEnv, as.AgentModel
+	}
 	spec.Session, spec.Prompt = ids.SessionID(session), ContinuePrompt
 	spec.AllowOnce = nil // allowed for that turn only
 	// The same tree and the same asker as the turn it continues, so lanes and

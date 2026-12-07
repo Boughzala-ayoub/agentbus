@@ -120,7 +120,7 @@ func lastAgent(t *testing.T, svc *service, session string) string {
 		t.Fatal(err)
 	}
 	if c.AgentID != "" {
-		return c.AgentID
+		return string(c.AgentID)
 	}
 	return c.Harness
 }
@@ -403,7 +403,7 @@ func TestRunWithSessionRunsNextTurnInSameSession(t *testing.T) {
 		for _, e := range runEvents(t, svc.store, id) {
 			kinds = append(kinds, e.Kind)
 		}
-		if got := strings.Join(kinds, " "); got != "session.created run.started turn.started context.added run.ended turn.changed "+
+		if got := strings.Join(kinds, " "); got != "session.created session.agent run.started turn.started context.added run.ended turn.changed "+
 			"run.started turn.started context.added run.ended turn.changed" {
 			t.Fatalf("%s: events %s", name, got)
 		}
@@ -454,10 +454,12 @@ func TestRunWithSessionRefusals(t *testing.T) {
 	if evs, err := svc.store.After(before, store.Filter{}, 10); err != nil {
 		t.Fatal(err)
 	} else {
-		// The turn job's end may be recorded (turn.ended); nothing else. A turn
-		// that cannot start touches no copy, so it records no turn.changed.
+		// The turn job's end may be recorded (turn.ended), and the agent the
+		// session's first turn on an agent gave it (session.agent); nothing
+		// else. A turn that cannot start touches no copy, so it records no
+		// turn.changed.
 		for _, e := range evs {
-			if e.Kind != "turn.ended" {
+			if e.Kind != "turn.ended" && e.Kind != "session.agent" {
 				t.Errorf("a refused turn stored %s", e.Kind)
 			}
 		}
@@ -545,7 +547,6 @@ func TestRunWithSessionRefusals(t *testing.T) {
 		{"over 256 KiB", `{"prompt":"` + strings.Repeat("a", 256<<10+1) + `"}`, badPrompt},
 		{"model as flag", `{"prompt":"a","model":"--x"}`, "model must match ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"},
 		{"unknown field", `{"prompt":"a","bogus":1}`, badBody},
-		{"no agent", `{"prompt":"a"}`, engine.NoAgent},
 		{"an agent not saved", `{"prompt":"a","agent":"nobody"}`,
 			`agent "nobody" is not a saved agent; GET /api/v0/agents lists them`},
 		// A turn carries no folder now (the folder is its session's workspace's),
@@ -556,7 +557,7 @@ func TestRunWithSessionRefusals(t *testing.T) {
 	} {
 		before := svc.store.Last()
 		body := tc.body
-		if !strings.Contains(body, `"agent"`) && tc.name != "no agent" {
+		if !strings.Contains(body, `"agent"`) {
 			body = `{"agent":"claude",` + strings.TrimPrefix(body, "{")
 		}
 		code, out, raw := postAPI(t, svc, tok, "/api/v0/turns", []byte(`{"session":"`+id+`",`+strings.TrimPrefix(body, "{")))
@@ -572,6 +573,16 @@ func TestRunWithSessionRefusals(t *testing.T) {
 				}
 			}
 		}
+	}
+	// The session's turns run on its agent, claude: a turn naming another is
+	// refused, saying which agent is the session's, and stores nothing.
+	last := svc.store.Last()
+	if code, out, raw := postAPI(t, svc, tok, "/api/v0/turns", []byte(`{"session":"`+id+`","agent":"codex","prompt":"a"}`)); code != http.StatusConflict ||
+		!strings.HasPrefix(out["error"].(string), `this session's agent is "claude"`) {
+		t.Errorf("another agent: %d %.200s, want 409 naming the session's agent", code, raw)
+	}
+	if evs, err := svc.store.After(last, store.Filter{}, 10); err != nil || len(evs) != 0 {
+		t.Errorf("another agent: stored %d events %v", len(evs), err)
 	}
 	for _, tc := range []struct{ name, body string }{
 		{"not an object", `["a"]`},

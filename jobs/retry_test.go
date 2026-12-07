@@ -384,3 +384,41 @@ func TestOneGoOnTurnPerSession(t *testing.T) {
 		t.Fatalf("%d turns queued after the session went on, want none", len(q))
 	}
 }
+
+// The turn that continues a failed one runs on its session's agent as it is
+// then (0.6.14): an agent edited since the failed turn was asked continues
+// on its new harness and model, and one removed continues nothing.
+func TestUnreachedTurnContinuesOnTheSessionsAgentNow(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		e := newRetryEnv(t)
+		var saw ids.SessionID
+		e.q.ReadRetryAgentWith(func(session ids.SessionID, _ queue.Spec) (queue.Spec, string, error) {
+			saw = session
+			if removed {
+				return queue.Spec{}, "the session's agent was removed", nil
+			}
+			return queue.Spec{Harness: "codex", AgentID: "a_builder", Access: "subscription", AgentModel: "m-new"}, "", nil
+		})
+		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "",
+			queue.Spec{Harness: "claude", AgentID: "a_builder", Access: "subscription", AgentModel: "m-old", Prompt: "build it"}, queue.Links{}); err != nil {
+			t.Fatal(err)
+		}
+		first := e.run(t, agentFailed, func(j queue.Job) { e.call(t, j, 1, 502, gateway.Unreached) })
+		if string(saw) != first.Session {
+			t.Fatalf("the agent was read for session %q, want %q", saw, first.Session)
+		}
+		next := e.queued(t, first.Session)
+		if removed {
+			if first.Reason != queue.ReasonUnreachable || len(next) != 0 {
+				t.Fatalf("removed agent: ended %s with %d queued, want %s and none", first.Reason, len(next), queue.ReasonUnreachable)
+			}
+			continue
+		}
+		if len(next) != 1 {
+			t.Fatalf("%d turns queued, want 1", len(next))
+		}
+		if sp := next[0].Spec; sp.Harness != "codex" || sp.AgentID != "a_builder" || sp.AgentModel != "m-new" || sp.Prompt != queue.ContinuePrompt {
+			t.Fatalf("the next turn's spec: %+v", sp)
+		}
+	}
+}

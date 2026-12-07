@@ -1034,7 +1034,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, rn queue.Runner) 
 			if s.cfg.Agents != nil {
 				st.AgentNames = map[string]string{}
 				for _, ag := range s.cfg.Agents.List() {
-					st.AgentNames[ag.ID] = ag.Name
+					st.AgentNames[string(ag.ID)] = ag.Name
 				}
 			}
 		}

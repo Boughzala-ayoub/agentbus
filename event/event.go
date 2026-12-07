@@ -85,6 +85,12 @@ const (
 	// gave the session a name (PATCH /api/v0/sessions/{id}). Title is the new
 	// name and OldTitle the one it replaced. The latest names the session.
 	SessionRenamed Kind = "session.renamed"
+	// SessionAgent: the session got its agent, the one saved agent that
+	// answers every turn in it. AgentID names it. Stored once per session,
+	// keyed on the event id sa_<session>: by the session's first turn that
+	// names an agent, or, for a session from before 0.6.14, by the upgrade,
+	// from its latest turn. The first one stored decides.
+	SessionAgent Kind = "session.agent"
 
 	// SessionArchived: the session was archived or un-archived (PATCH
 	// /api/v0/sessions/{id}). Archived is true to hide it from the default
@@ -341,6 +347,7 @@ var Kinds = []KindInfo{
 		"The latest per subscription, connect, account (else runner) and window is kept, so one account on two machines is one reading; GET /api/v0/subscriptions shows those of the tools' own logins, never one with a connection. A reading of control's own relay has no session; one of a call on the tool's own login has the call's session and turn, since it comes with the turn's record from the runner, which control takes only for a turn on its tool's own login. Read only from the reply headers and the reply body the harness's registry entry lists; no other header.", []string{"plan"}},
 	{SessionCreated, "A session was created in a workspace with POST /api/v0/sessions, before any turn of it: session is its id, workspace the workspace its turns run in, and title its name when one was given. A session groups turns and owns only its title and archived view; its folder and mode are its workspace's. Stored once per session, keyed on the event id sc_<session>. A session may be created and left with no turn, which is harmless.", []string{"session", "workspace"}},
 	{SessionRenamed, "The session was given a name with PATCH /api/v0/sessions/{id}: title is the new name, old_title the one it had before (absent when it had none). The latest names the session in GET /api/v0/sessions; earlier names stay in the record.", []string{"session", "title"}},
+	{SessionAgent, "The session got its agent: agent_id is the saved agent that answers every turn in it. Each turn runs on that agent as it is when the turn is asked for (its harness, access and model), so editing the agent changes the session's next turn. Stored once per session, keyed on the event id sa_<session>: by the first turn asked for in the session on an agent (a shell command line binds none), or, for a session from before 0.6.14, once by the upgrade, from its latest turn on an agent. A turn that names another agent is refused. Not activity: it does not move the session in GET /api/v0/sessions.", []string{"session", "agent_id"}},
 	{SessionArchived, "The session was archived or un-archived with PATCH /api/v0/sessions/{id}: archived true hid it from the default list, false (absent) un-hid it. The latest decides. Only a view: nothing is removed and the session still takes turns.", []string{"session", "archived"}},
 }
 
@@ -578,9 +585,9 @@ type Event struct {
 	// the saved agent the run started, how it reaches its model, and for an
 	// OpenRouter agent the name of the variable that holds its key. Never
 	// the key itself. A session's next turn reads them back.
-	AgentID string `json:"agent_id,omitempty" doc:"On a run's turn.started and run.started: the saved agent the run started, as GET /api/v0/agents names it. Absent for a turn started by harness name alone."`
-	Access  string `json:"access,omitempty" doc:"On a run's turn.started and run.started: how the agent reaches its model: subscription, openrouter or api. Absent means subscription."`
-	KeyEnv  string `json:"key_env,omitempty" doc:"On a run's turn.started and run.started of an OpenRouter agent: the name of the environment variable that holds the key. Never the key."`
+	AgentID ids.AgentID `json:"agent_id,omitempty" doc:"On a run's turn.started and run.started: the saved agent the run started, as GET /api/v0/agents names it. Absent for a turn started by harness name alone. On session.agent: the session's agent."`
+	Access  string      `json:"access,omitempty" doc:"On a run's turn.started and run.started: how the agent reaches its model: subscription, openrouter or api. Absent means subscription."`
+	KeyEnv  string      `json:"key_env,omitempty" doc:"On a run's turn.started and run.started of an OpenRouter agent: the name of the environment variable that holds the key. Never the key."`
 	// OwnLogin, on run.started: the run ran on its tool's own login, in the
 	// real home of the runner's user. A next turn reads it to know which home
 	// holds the vendor's resume (store.Continuation's ResumeOwnLogin).

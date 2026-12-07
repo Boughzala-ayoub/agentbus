@@ -77,7 +77,7 @@ func TestRunTurnIDOnEveryEvent(t *testing.T) {
 		t.Errorf("the reply %s has no turn id", raw)
 	}
 	for _, e := range evs {
-		if e.Kind == "session.created" {
+		if e.Kind == "session.created" || e.Kind == "session.agent" {
 			continue // a session-level event, not a turn's: it carries no turn id
 		}
 		if e.Turn == "" || e.Turn != turn {

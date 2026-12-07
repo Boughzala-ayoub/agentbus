@@ -646,7 +646,7 @@ func start(c config) (*service, error) {
 		}
 	}
 	if c.hasQueue() {
-		if saved, err = agents.Open(sdb, nil); err != nil {
+		if saved, err = agents.Open(sdb, event.Owner{Kind: event.OwnerPerson, ID: ids.OwnerID(st.Owner())}, nil); err != nil {
 			st.Close()
 			return nil, err
 		}
@@ -658,6 +658,9 @@ func start(c config) (*service, error) {
 			st.Close()
 			return nil, err
 		}
+		// A turn that continues one whose vendor could not be reached runs
+		// on its session's agent as it is then (queue/retry.go).
+		q.ReadRetryAgentWith(sessionAgentOf(st, saved))
 		if c.retryFirst > 0 {
 			q.SetRetry(queue.RetryPolicy{First: c.retryFirst, Most: 8 * c.retryFirst, Tries: queue.DefaultRetry.Tries})
 		}
@@ -709,6 +712,15 @@ func start(c config) (*service, error) {
 				st.Close()
 				return nil, err
 			}
+		}
+		// Every session from before 0.6.14 gets its agent: the agent of its
+		// latest turn on one (store.MigrateSessionAgents). It writes one
+		// session.agent per such session and nothing else; a second start
+		// writes nothing.
+		if _, err := st.MigrateSessionAgents(time.Now()); err != nil {
+			closeQ()
+			st.Close()
+			return nil, err
 		}
 		// A workspace recorded before 0.6.6 has part of its applied state in the
 		// queue's job rows only: snapshot it into the record, once, before the
@@ -916,7 +928,7 @@ func start(c config) (*service, error) {
 		}
 		if saved != nil {
 			agentName = func(id string) string {
-				a, err := saved.Get(id)
+				a, err := saved.Get(ids.AgentID(id))
 				if err != nil {
 					return ""
 				}
@@ -1214,7 +1226,7 @@ func start(c config) (*service, error) {
 			if saved == nil {
 				return ""
 			}
-			a, err := saved.Get(id)
+			a, err := saved.Get(ids.AgentID(id))
 			if err != nil {
 				return ""
 			}
@@ -1545,26 +1557,55 @@ func (s *service) jobDelay(kind string) (time.Duration, bool) {
 	return p.PutAwayAfter()
 }
 
-// deliveredAgent is the agent a delivered result's turn runs on: the asking
-// turn's saved agent as it is now (or its harness, for a turn that named one
-// by harness), so every turn names its agent and reads it once. A removed one
-// says so.
-func (s *service) deliveredAgent(asking queue.Spec) (queue.Spec, string) {
-	id := asking.AgentID
-	if id == "" {
-		id = asking.Harness
+// deliveredAgent is the agent a delivered result's turn runs on
+// (sessionAgentOf).
+func (s *service) deliveredAgent(session ids.SessionID, asking queue.Spec) (queue.Spec, string, error) {
+	return sessionAgentOf(s.store, s.saved)(session, asking)
+}
+
+// sessionAgentOf reads the agent a turn control makes in a session runs on
+// (a delivered result, a turn that continues one whose vendor could not be
+// reached): the session's agent, as it is now, as every turn of a session
+// runs on it. A session with none takes the asking turn's saved agent (or
+// its harness, for a turn that named one by harness), and it becomes the
+// session's, as a person's first turn names it. A removed one says so; a
+// record that cannot be read is an error.
+func sessionAgentOf(st *store.Store, saved *agents.Store) queue.AgentOf {
+	return func(session ids.SessionID, asking queue.Spec) (queue.Spec, string, error) {
+		if saved == nil {
+			return asking, "", nil
+		}
+		id := asking.AgentID
+		if id == "" {
+			id = ids.AgentID(asking.Harness)
+		}
+		bound, found, err := st.SessionAgent(session)
+		if err != nil {
+			return queue.Spec{}, "", err
+		}
+		if found {
+			id = bound
+		}
+		ag, err := saved.Resolve(id)
+		switch {
+		case errors.Is(err, agents.ErrRemoved):
+			return queue.Spec{}, "the session's agent " + strconv.Quote(string(id)) + " was removed, so the result was not delivered", nil
+		case err != nil:
+			return queue.Spec{}, "the session's agent " + strconv.Quote(string(id)) + " is not a saved agent, so the result was not delivered", nil
+		}
+		// A command line is no agent's and gives the session none; deliver
+		// refuses it (noAgentToHear).
+		if h, ok := harness.Get(ag.Harness); !found && ok && !h.Info().NoModel {
+			if bound, err = st.SetSessionAgent(session, id, time.Now()); err != nil {
+				return queue.Spec{}, "", err
+			}
+			if bound != id {
+				// Another turn named the session's agent first: run on it.
+				return sessionAgentOf(st, saved)(session, asking)
+			}
+		}
+		return queue.Spec{Harness: ag.Harness, AgentID: ag.ID, Access: ag.Access, KeyEnv: ag.KeyEnv, AgentModel: ag.Model}, "", nil
 	}
-	if s.saved == nil {
-		return asking, ""
-	}
-	ag, err := s.saved.Resolve(id)
-	switch {
-	case errors.Is(err, agents.ErrRemoved):
-		return queue.Spec{}, "the asking turn's agent " + strconv.Quote(id) + " was removed, so its result was not delivered"
-	case err != nil:
-		return queue.Spec{}, "the asking turn's agent " + strconv.Quote(id) + " is not a saved agent, so its result was not delivered"
-	}
-	return queue.Spec{Harness: ag.Harness, AgentID: ag.ID, Access: ag.Access, KeyEnv: ag.KeyEnv, AgentModel: ag.Model}, ""
 }
 
 // The relay's names for the vendors it adds credentials for: under
