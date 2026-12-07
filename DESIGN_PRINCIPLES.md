@@ -66,3 +66,6 @@ One line each, with a short reason where it helps.
     carries the author's conclusion.
 22. **Experiments change one thing.** A baseline and a variant, in the same
     window, read before the next step.
+24. **If a design can't be said in a few lines, it isn't understood yet.**
+    Simplify it before building. A design that needs long explanations is
+    usually mixing two things that want an edge between them.
