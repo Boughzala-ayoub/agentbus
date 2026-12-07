@@ -603,6 +603,10 @@ type Session struct {
 	// GET /api/v0/sessions/{id}; the list leaves it absent, as a turn's prompt
 	// and reply are absent on the turn list.
 	Copy *SessionCopy `json:"copy,omitempty" doc:"Only on GET /api/v0/sessions/{id}: where the session's turns run, on its runner. Absent on the sessions list, and absent until the session's first turn on this service has ended."`
+	// StatusSeq is the number of the queue's change that set Status (the
+	// embedded store.Session's, replaced from control's queue by
+	// withStatus): what a client orders it by against session.status_changed.
+	StatusSeq int64 `json:"status_seq,omitempty" doc:"The number of the change that set status, counting up in control's queue: the seq of GET /api/v0/sessions/{id}/status and the status_seq of a session.status_changed. A session.status_changed with a higher one is newer than this view. Absent when the session has no status, and on a runner's service, which has no queue."`
 }
 
 // snapshot is a page of sessions, each with closed and archived set from the
@@ -621,9 +625,14 @@ func (a *API) snapshot(at, before int64, limit int, showArchived bool) (Snapshot
 			return Snapshot{}, err
 		}
 	}
+	statuses, err := a.statuses(snap.Sessions)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	out := Snapshot{Store: snap.Store, Seq: snap.Seq, Sessions: make([]Session, 0, len(snap.Sessions)), NextBefore: snap.NextBefore}
 	for _, s := range snap.Sessions {
 		v := a.withClosed(s, closed)
+		withStatus(&v, statuses)
 		// The default list hides a session set aside: archived (a
 		// session.archived event in the record) or closed (the retired close,
 		// kept for old rows). archived=true shows them.
@@ -633,6 +642,31 @@ func (a *API) snapshot(at, before int64, limit int, showArchived bool) (Snapshot
 		out.Sessions = append(out.Sessions, v)
 	}
 	return out, nil
+}
+
+// statuses is the status control's queue holds now of each of sessions, in
+// one read for the whole page (queue.SessionStatuses), never one per row.
+// Nil on a runner's service, which has no queue: its rows keep the record's.
+func (a *API) statuses(sessions []store.Session) (map[string]queue.SessionStatus, error) {
+	if a.cfg.Queue == nil {
+		return nil, nil
+	}
+	names := make([]string, len(sessions))
+	for i, s := range sessions {
+		names[i] = s.ID
+	}
+	return a.cfg.Queue.SessionStatuses(queue.DefaultTeam, names)
+}
+
+// withStatus sets v's status from statuses, the queue's, which owns it: the
+// record's latest session.status_changed can lag behind it. A nil map (no
+// queue) leaves the record's.
+func withStatus(v *Session, statuses map[string]queue.SessionStatus) {
+	if statuses == nil {
+		return
+	}
+	now := statuses[v.ID]
+	v.Status, v.StatusSeq = event.SessionStatus(now.Status), now.N
 }
 
 // withClosed is s with when it was closed, from the closed map. Archived is

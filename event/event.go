@@ -368,7 +368,7 @@ var Kinds = []KindInfo{
 		"stopped: that turn was stopped, or it was a request stopped before it started. " +
 		"input-required with unanswered: set by AgentBus when the session goes quiet after a finished turn with no status of its own, once nothing it asked for is still out. " +
 		"answered, input-required, failed and rejected: the session's agent, or the person, said so with POST /api/v0/sessions/{id}/status, as can working. " +
-		"by says who set it (person or agent) and is absent on one AgentBus set itself. Only control writes it: a runner may not send it. A status equal to the latest, for the same turn, is not stored again. The latest one is the session's status in GET /api/v0/sessions; GET /api/v0/sessions/{id}/status reads the queue's own, at once.", []string{"session", "session_status"}},
+		"by says who set it (person or agent) and is absent on one AgentBus set itself. Only control writes it: a runner may not send it. A status equal to the latest, for the same turn, is not stored again. status_seq is the change's number in control's queue: GET /api/v0/sessions, GET /api/v0/sessions/{id} and GET /api/v0/sessions/{id}/status read the queue's own status at once, with that number, so a view and these events are ordered by it.", []string{"session", "session_status"}},
 	{SessionAgent, "The session got its agent: agent_id is the saved agent that answers every turn in it. Each turn runs on that agent as it is when the turn is asked for (its harness, access and model), so editing the agent changes the session's next turn. Stored once per session, keyed on the event id sa_<session>: by the first turn asked for in the session on an agent (a shell command line binds none), or, for a session from before 0.6.14, once by the upgrade, from its latest turn on an agent. A turn that names another agent is refused. Not activity: it does not move the session in GET /api/v0/sessions.", []string{"session", "agent_id"}},
 	{SessionArchived, "The session was archived or un-archived with PATCH /api/v0/sessions/{id}: archived true hid it from the default list, false (absent) un-hid it. The latest decides. Only a view: nothing is removed and the session still takes turns.", []string{"session", "archived"}},
 }
@@ -578,7 +578,10 @@ type Event struct {
 	// new status, and who set it (absent when AgentBus set it itself).
 	SessionStatus SessionStatus `json:"session_status,omitempty" doc:"On session.status_changed: the session's new status: working, waiting-for-approval, answered, input-required, failed, rejected or stopped."`
 	Unanswered    bool          `json:"unanswered,omitempty" doc:"On session.status_changed: AgentBus recorded input-required because the session settled without an answer."`
-	By            *By           `json:"by,omitempty" doc:"On session.status_changed: who set the status, person or agent (with the agent's session and turn). Absent when AgentBus set it from another event."`
+	// StatusSeq, only on session.status_changed: the change's number in
+	// control's queue, the status_seq a session view shows.
+	StatusSeq int64 `json:"status_seq,omitempty" doc:"On session.status_changed: the change's number, counting up across control's queue in the order statuses changed. The same number is status_seq on GET /api/v0/sessions and seq on GET /api/v0/sessions/{id}/status: a higher one is newer."`
+	By        *By   `json:"by,omitempty" doc:"On session.status_changed: who set the status, person or agent (with the agent's session and turn). Absent when AgentBus set it from another event."`
 
 	Dropped  int      `json:"dropped,omitempty" doc:"On events.dropped: how many events were lost. Never 0."`
 	Sessions []string `json:"sessions,omitempty" doc:"On events.dropped: every session that lost events."`

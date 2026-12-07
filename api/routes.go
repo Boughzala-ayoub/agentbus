@@ -588,7 +588,8 @@ var routes = slices.Concat([]route{
 		tag:     "Sessions",
 		summary: "List sessions",
 		doc: "A page of sessions, newest activity first, and the seq they were computed at.\n\n" +
-			"Page older sessions with before set to the next_before of the page before, and store and after set to the first page's store and seq: those pin the snapshot, so a session that gains activity meanwhile keeps its place and no page skips it. Stream from the list's store and seq to follow new events.",
+			"Page older sessions with before set to the next_before of the page before, and store and after set to the first page's store and seq: those pin the snapshot, so a session that gains activity meanwhile keeps its place and no page skips it. Stream from the list's store and seq to follow new events.\n\n" +
+			"Each session's status and status_seq are the status control's queue holds now, as GET /api/v0/sessions/{id}/status gives them, read for the whole page at once; not pinned by store and after. A session.status_changed on the stream with a higher status_seq replaces a row's status; one with a lower or equal status_seq is older and changes nothing.",
 		query: []param{
 			{name: "before", doc: "The previous page's next_before: it names that page's last session, and this page is the sessions after it.", integer: true, min: 1},
 			{name: "limit", doc: "Sessions per page. 100 when absent.", integer: true, min: 1, max: maxTurnLimit},
@@ -601,7 +602,8 @@ var routes = slices.Concat([]route{
 		tag:     "Sessions",
 		summary: "Get a session",
 		doc: "One session, as GET /api/v0/sessions lists it, and its copy: the runner that holds the session's isolated copy of its folder, " +
-			"and whether it is archived, closed and removed. A session that runs in the person's folder as it is has no copy.",
+			"and whether it is archived, closed and removed. A session that runs in the person's folder as it is has no copy. " +
+			"Its status and status_seq are control's queue's now, as on the list and GET /api/v0/sessions/{id}/status.",
 		replies: []reply{ok(200, OneSession{}, "The session."), noSession, storeFailed},
 		at:      atSession,
 		serve:   (*API).getSession},

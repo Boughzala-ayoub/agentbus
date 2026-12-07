@@ -24,7 +24,7 @@ func StatusEventID(n int64) string { return "ss_q" + strconv.FormatInt(n, 10) }
 // StatusEvent is change c as the record keeps it.
 func StatusEvent(c queue.StatusChange) event.Event {
 	e := event.Event{ID: StatusEventID(c.N), Kind: event.SessionStatusChanged, Time: c.Time, Session: c.Session,
-		Turn: c.Turn, SessionStatus: event.SessionStatus(c.Status), Unanswered: c.Unanswered}
+		Turn: c.Turn, SessionStatus: event.SessionStatus(c.Status), Unanswered: c.Unanswered, StatusSeq: c.N}
 	if c.Job != nil {
 		// The turn's identity from control's job, as jobs/record.go binds a
 		// runner's events: the change may reach the record before them.

@@ -273,6 +273,44 @@ func (q *Queue) SessionStatus(team, session string) (SessionStatus, error) {
 	return sessionStatus(q.db, team, session)
 }
 
+// sessionStatusesSQL reads the status of each session a JSON array names,
+// in one search of session_status's key per session
+// (TestSessionStatusesUsesItsKey).
+const sessionStatusesSQL = `SELECT session, n, status, turn FROM session_status
+	WHERE team = ? AND session IN (SELECT value FROM json_each(?))`
+
+// SessionStatuses is the status now of each of sessions that has one, keyed
+// by session, in one read however many it names: a page of sessions is
+// shown with its statuses without one read per row. By and Unanswered are
+// left zero; SessionStatus reads them.
+func (q *Queue) SessionStatuses(team string, sessions []string) (map[string]SessionStatus, error) {
+	out := map[string]SessionStatus{}
+	if len(sessions) == 0 {
+		return out, nil
+	}
+	names, err := json.Marshal(sessions)
+	if err != nil {
+		return nil, fmt.Errorf("queue: read statuses: %w", err)
+	}
+	rows, err := q.db.Query(sessionStatusesSQL, team, string(names))
+	if err != nil {
+		return nil, fmt.Errorf("queue: read statuses: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var s SessionStatus
+		if err := rows.Scan(&id, &s.N, &s.Status, &s.Turn); err != nil {
+			return nil, fmt.Errorf("queue: read statuses: %w", err)
+		}
+		out[id] = s
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("queue: read statuses: %w", err)
+	}
+	return out, nil
+}
+
 // sessionStatus is SessionStatus read through db.
 func sessionStatus(db reader, team, session string) (SessionStatus, error) {
 	var s SessionStatus

@@ -72,8 +72,9 @@ type Session struct {
 	Archived *time.Time `json:"archived,omitempty" doc:"When the session was archived (PATCH archived:true); absent when not archived. Only a view: the list hides archived sessions unless archived=true, and the session still takes a turn."`
 	// Status is the session's latest session.status_changed: the state of
 	// its latest request. Empty for a session with none (one from before
-	// 0.6.14, or a store that does not write them).
-	Status event.SessionStatus `json:"status,omitempty" doc:"The state of the session's latest request, from its latest session.status_changed: working, waiting-for-approval, answered, input-required, failed, rejected or stopped. Absent for a session that has none, such as one from before 0.6.14."`
+	// 0.6.14, or a store that does not write them). Control's API replaces
+	// it with the status its queue holds now (api.withStatus).
+	Status event.SessionStatus `json:"status,omitempty" doc:"The state of the session's latest request: working, waiting-for-approval, answered, input-required, failed, rejected or stopped, as GET /api/v0/sessions/{id}/status gives it. On control it is the status control's queue holds now, with status_seq; on a runner's service, the latest session.status_changed its record holds. Absent for a session that has none, such as one from before 0.6.14."`
 	// Workspace is where the session's turns run, and Sandbox is that
 	// workspace's mode, folded in so a list need not read each workspace. The
 	// workspace is the one the session's turn.started events name, or the

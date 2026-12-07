@@ -461,5 +461,11 @@ func (a *API) getSession(w http.ResponseWriter, _ *http.Request, id string) {
 	// is annotated from the queue.
 	out.Session = a.withClosed(rec, closed)
 	out.Session.Copy = cp
+	statuses, err := a.statuses([]store.Session{rec})
+	if err != nil {
+		a.internal(w)
+		return
+	}
+	withStatus(&out.Session, statuses)
 	writeJSON(w, http.StatusOK, out)
 }

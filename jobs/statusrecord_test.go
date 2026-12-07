@@ -22,6 +22,11 @@ func TestStatusRecordOf(t *testing.T) {
 	if err != nil || len(evs) != 1 || evs[0].ID != StatusEventID(7) || evs[0].Status != event.StatusAnswered || evs[0].Turn != "t1" {
 		t.Fatalf("recorded %+v, %v; want one answered of t1", evs, err)
 	}
+	// The change's number goes with it, so a client orders the event against
+	// a session view's status_seq.
+	if got := StatusEvent(c).StatusSeq; got != 7 {
+		t.Fatalf("status_seq %d, want 7", got)
+	}
 	if held, err := rec.HoldsSession("s1"); err != nil || !held {
 		t.Fatalf("HoldsSession(s1) = %v, %v", held, err)
 	}
