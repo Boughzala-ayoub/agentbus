@@ -252,8 +252,7 @@ func (a *API) runPreview(w http.ResponseWriter, r *http.Request, id string, ws i
 	case errors.Is(err, queue.ErrNoCopyYet):
 		// The first turn has not recorded its copy yet. The workspace's sandbox
 		// is the one switch: a sandbox workspace is isolated while its first turn
-		// runs (the copy is coming), a direct one is not. The isolation setting
-		// is only the backend and never turns the wall off (his rule, 2026-11-21).
+		// runs (the copy is coming), a direct one is not (his rule, 2026-11-21).
 		if !sandbox {
 			out.Isolated, out.Why = false, changesNotIsolated
 		}
@@ -400,8 +399,8 @@ func (a *API) workspaceOf(session string) (ids.WorkspaceID, bool, error) {
 // yet: before its first turn ends, or one that works in the folder as it is (a
 // hook or gateway workspace). The workspace's sandbox is the one switch -- a
 // sandbox workspace is isolated with nothing unapplied yet, a direct one is not
-// -- so the route reads ws.Sandbox, never the isolation setting (his rule,
-// 2026-11-21). The caller validated the workspace exists.
+// -- so the route reads ws.Sandbox (his rule, 2026-11-21). The caller
+// validated the workspace exists.
 func (a *API) changesWithoutQueue(w http.ResponseWriter, ws string, sandbox bool) {
 	out := WorkspaceChangesPage{Workspace: ws, Isolated: sandbox, Store: a.cfg.Store.ID(),
 		Files: []PreviewFile{}, Conflicts: []event.RefusedFile{}}

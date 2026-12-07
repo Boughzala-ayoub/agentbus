@@ -115,9 +115,7 @@ func TestSettingsPolicyReadWrite(t *testing.T) {
 	}
 	// A value out of range names its key.
 	for _, tc := range []struct{ body, want string }{
-		{`{"isolation":"everywhere"}`, "isolation must be"},
 		{`{"limits":{"max_cost_usd_per_tree":-1}}`, "max_cost_usd_per_tree must be 0"},
-		{`{"isolation":"none"}`, "retired"},
 		{`{"context":{"history_budget":0}}`, "history_budget must be above 0"},
 		{`{"forbid":"git push"}`, "forbid has the wrong type"},
 		{`{"allow":["go test:*"]}`, `allow entry "go test:*" has a star`},
@@ -314,7 +312,7 @@ func TestSettingsPolicyPatch(t *testing.T) {
 	}
 	resp, _ := send(t, e, "PUT", "/api/v0/settings/permissions", "*", `{"forbid":["git push"]}`)
 	v1 := resp.Header.Get("ETag")
-	if resp, out := send(t, e, "PATCH", "/api/v0/settings/permissions", v1, `{"isolation":"everywhere"}`); resp.StatusCode != 400 || !strings.Contains(out, "isolation") {
+	if resp, out := send(t, e, "PATCH", "/api/v0/settings/permissions", v1, `{"context":{"history_budget":2}}`); resp.StatusCode != 400 || !strings.Contains(out, "history_budget") {
 		t.Fatalf("PATCH out of range: %d %s", resp.StatusCode, out)
 	}
 	resp, out := send(t, e, "PATCH", "/api/v0/settings/permissions", v1, `{"home_files":["~/.aws/config"]}`)

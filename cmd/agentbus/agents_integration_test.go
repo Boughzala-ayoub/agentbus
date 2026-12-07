@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -361,8 +360,8 @@ func gitRun(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// isolationSetting writes the isolation setting into home's permissions
-// file, before the service starts.
+// isolationSetting writes the isolation key, retired in 0.6.12, into home's
+// permissions file, before the service starts, as an older version left it.
 func isolationSetting(t *testing.T, home, value string) {
 	t.Helper()
 	if err := os.MkdirAll(home, 0o700); err != nil {
@@ -373,11 +372,10 @@ func isolationSetting(t *testing.T, home, value string) {
 	}
 }
 
-// A new session runs in its own copy of its folder, made as the isolation
-// setting says, exactly as the folder is now, uncommitted edits included:
-// copy (the default) copies any folder; git makes a worktree of a repo at
-// HEAD, in the same folder inside it, and copies a folder outside git;
-// isolate false, or the setting none, runs in the folder itself.
+// A new session runs in its own copy of its folder, exactly as the folder is
+// now, uncommitted edits included, in a repo or not; isolate false runs in the
+// folder itself. A permissions file an older version left with the retired
+// isolation key ("git" and "none" among its values) changes none of it.
 func TestNewSessionIsolated(t *testing.T) {
 	repo := t.TempDir()
 	gitRun(t, repo, "init", "-q")
@@ -399,12 +397,6 @@ func TestNewSessionIsolated(t *testing.T) {
 		tok := readToken(t, home)
 		// A copy is named after its workspace.
 		copied := func(ws string) string { return filepath.Join(newCopies(home), ws) }
-		inRepo := copied
-		if setting == "git" {
-			inRepo = func(ws string) string { return filepath.Join(newCopies(home), ws, "sub") }
-		}
-		// isolation="none" is only the backend; it never turns off the sandbox
-		// wall, so a sandbox workspace still runs in a copy under every setting.
 		mine := func(f string) func(string) string { return func(string) string { return f } }
 		for _, tc := range []struct {
 			name    string
@@ -412,7 +404,7 @@ func TestNewSessionIsolated(t *testing.T) {
 			isolate any
 			want    func(session string) string
 		}{
-			{"repo subfolder", filepath.Join(repo, "sub"), nil, inRepo},
+			{"repo subfolder", filepath.Join(repo, "sub"), nil, copied},
 			{"isolate false", filepath.Join(repo, "sub"), false, mine(filepath.Join(repo, "sub"))},
 			{"not a repo", plain, nil, copied},
 		} {
@@ -578,12 +570,11 @@ func TestSavedAgentsKeptAndDefaultsSeeded(t *testing.T) {
 	}
 }
 
-// An isolated session in a repo's subfolder keeps that subfolder: its next
-// turn runs there, its job's workspace names it, a review reads it, and
-// closing the session removes the whole worktree.
+// An isolated session in a repo's subfolder gets a copy of that subfolder:
+// its next turn runs there, its job's workspace names it, and archiving the
+// session removes nothing.
 func TestIsolatedSubfolderKeptAcrossTurnsAndReview(t *testing.T) {
 	home := t.TempDir()
-	isolationSetting(t, home, "git")
 	svc := runService(t, home, nil, 0)
 	tok := readToken(t, home)
 	repo := t.TempDir()
@@ -603,20 +594,20 @@ func TestIsolatedSubfolderKeptAcrossTurnsAndReview(t *testing.T) {
 		t.Fatalf("start: %d", code)
 	}
 	j = waitJob(t, svc, tok, j.ID)
-	// The worktree is named after its workspace, not its session.
+	// The copy is named after its workspace, not its session.
 	ws := string(j.Spec.Workspace)
-	want := filepath.Join(newCopies(home), ws, "sub")
+	want := filepath.Join(newCopies(home), ws)
 	if j.State != queue.Finished || j.Workspace == nil || j.Workspace.Space != ws || j.Workspace.Folder != "" {
 		t.Fatalf("first job %s, workspace %+v, want space %s", j.State, j.Workspace, ws)
 	}
 	if fi, err := os.Stat(want); err != nil || !fi.IsDir() {
-		t.Fatalf("no worktree folder at %s: %v", want, err)
+		t.Fatalf("no copy at %s: %v", want, err)
 	}
-	// The queue keeps the folder by its reference, and the session its
-	// snapshot id; the record has the reference too.
-	if j.Spec.Folder != "" || j.Spec.FolderRef != folders.Ref(filepath.Join(repo, "sub")) || j.Spec.Machine == "" ||
-		!queue.SnapshotShape.MatchString(j.Workspace.Snapshot) {
-		t.Fatalf("first job spec %+v, snapshot %q", j.Spec, j.Workspace.Snapshot)
+	// The queue keeps the folder by its reference; the record has the
+	// reference too. (A cloned copy's Base has no snapshot id: it records
+	// files by size, time and mode, not by hash.)
+	if j.Spec.Folder != "" || j.Spec.FolderRef != folders.Ref(filepath.Join(repo, "sub")) || j.Spec.Machine == "" {
+		t.Fatalf("first job spec %+v", j.Spec)
 	}
 	if c, err := svc.store.Continuation(j.Session); err != nil || c.FolderRef != j.Spec.FolderRef {
 		t.Fatalf("the record's folder_ref %q, want %q (%v)", c.FolderRef, j.Spec.FolderRef, err)
@@ -634,14 +625,14 @@ func TestIsolatedSubfolderKeptAcrossTurnsAndReview(t *testing.T) {
 	}
 	// B15: the review-route step retired here; review is the review_turn app,
 	// a normal turn. The subfolder-across-turns behaviour is what this test
-	// covers, and the session still closes and its worktree is removed.
+	// covers.
 	if code := callAPI(t, svc, tok, "PATCH", "/api/v0/sessions/"+j.Session, map[string]any{"closed": true}, nil); code/100 != 2 {
 		t.Fatalf("archive: %d", code)
 	}
 	// Close is retired (B14): closed:true archives and removes nothing, so the
-	// worktree survives.
+	// copy survives.
 	if _, err := os.Stat(filepath.Join(newCopies(home), ws)); err != nil {
-		t.Fatalf("the worktree was removed by archive: %v", err)
+		t.Fatalf("the copy was removed by archive: %v", err)
 	}
 }
 
@@ -690,74 +681,6 @@ func TestRetryAfterAgentEditGetsTheSameTurn(t *testing.T) {
 	}
 }
 
-// A repo subfolder not in the last commit cannot be isolated: the turn is
-// refused with why, and no worktree is left behind.
-func TestIsolatedFolderNotInCommitRefused(t *testing.T) {
-	home := t.TempDir()
-	isolationSetting(t, home, "git")
-	svc := runService(t, home, nil, 0)
-	tok := readToken(t, home)
-	repo := t.TempDir()
-	gitRun(t, repo, "init", "-q")
-	os.WriteFile(filepath.Join(repo, "a.txt"), []byte("v1"), 0o600)
-	gitRun(t, repo, "add", ".")
-	gitRun(t, repo, "commit", "-q", "-m", "one")
-	os.MkdirAll(filepath.Join(repo, "new"), 0o700)
-	os.WriteFile(filepath.Join(repo, "new", "b.txt"), []byte("x"), 0o600)
-	code, out, raw := postRun(t, svc, tok, map[string]any{"agent": "claude", "folder": filepath.Join(repo, "new"), "prompt": "hi"})
-	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "not in its repo's last commit") {
-		t.Fatalf("%d %s", code, raw)
-	}
-	if entries := copiesMade(home); len(entries) != 0 {
-		t.Fatalf("copies left: %v", entries)
-	}
-}
-
-// copiesMade are the entries of home's copies folder but the folders a runner
-// makes there at start: its sessions' homes and the API client's folder.
-func copiesMade(home string) []os.DirEntry {
-	entries, _ := os.ReadDir(newCopies(home))
-	// An empty state folder is not a copy: since 0.6.11 a Linux runner makes
-	// it at start, when it checks whether overlay works here. A copy's record
-	// inside it still counts.
-	return slices.DeleteFunc(entries, func(e os.DirEntry) bool {
-		if e.Name() == ".isolation" {
-			in, _ := os.ReadDir(filepath.Join(newCopies(home), e.Name()))
-			return len(in) == 0
-		}
-		return e.Name() == homesDir || e.Name() == apiDir
-	})
-}
-
 // B15: TestReviewBySavedAgent retired. A reviewer is resolved exactly as any
 // turn's agent (review_turn is ask_agent with a review prompt), covered by the
 // turn-creation and agent-resolution tests.
-// A subfolder the commit records as a symlink out of the repo is refused,
-// even when the folder itself is a real folder now: the turn never runs
-// outside its worktree.
-func TestIsolatedSymlinkOutRefused(t *testing.T) {
-	home := t.TempDir()
-	isolationSetting(t, home, "git")
-	svc := runService(t, home, nil, 0)
-	tok := readToken(t, home)
-	repo, outside := t.TempDir(), t.TempDir()
-	gitRun(t, repo, "init", "-q")
-	if err := os.Symlink(outside, filepath.Join(repo, "sub")); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, repo, "add", ".")
-	gitRun(t, repo, "commit", "-q", "-m", "one")
-	os.Remove(filepath.Join(repo, "sub"))
-	os.MkdirAll(filepath.Join(repo, "sub"), 0o700)
-	t.Setenv("AGENTBUS_FAKE_MARK", filepath.Join(outside, "ran"))
-	code, _, raw := postRun(t, svc, tok, map[string]any{"agent": "claude", "folder": filepath.Join(repo, "sub"), "prompt": "hi"})
-	if code != http.StatusBadRequest {
-		t.Fatalf("%d %s", code, raw)
-	}
-	if _, err := os.Stat(filepath.Join(outside, "ran")); err == nil {
-		t.Fatal("the agent ran outside the worktree")
-	}
-	if entries := copiesMade(home); len(entries) != 0 {
-		t.Fatalf("copies left: %v", entries)
-	}
-}

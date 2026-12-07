@@ -276,8 +276,8 @@ func TestSessionChangesNotIsolated(t *testing.T) {
 
 // A session whose first turn has not ended has nothing to apply yet, and is
 // isolated as its workspace's sandbox says: a copy when sandbox is true, the
-// folder as it is when false. The isolation setting only chooses the backend,
-// so "none" does not turn a sandbox workspace's wall off (his rule, 2026-11-21).
+// folder as it is when false (his rule, 2026-11-21). An older policy file
+// that still holds the retired isolation key, "none" too, changes nothing.
 func TestSessionChangesFirstTurnRunning(t *testing.T) {
 	for _, tc := range []struct {
 		name, policy      string
@@ -285,7 +285,7 @@ func TestSessionChangesFirstTurnRunning(t *testing.T) {
 	}{
 		{"a copy", "", true, true},
 		{"the folder as it is", "", false, false},
-		{"sandbox ignores isolation none", "isolation = \"" + settings.IsolationNone + "\"\n", true, true},
+		{"sandbox ignores a retired isolation none", "isolation = \"none\"\n", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			perm := filepath.Join(t.TempDir(), settings.PolicyFile)

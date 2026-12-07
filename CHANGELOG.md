@@ -5,6 +5,18 @@ All notable changes to AgentBus. Full notes for each release are on the
 
 ## Unreleased
 
+### Changed
+- **AgentBus picks how a copy is made; the isolation setting is gone.** On macOS a copy is one
+  clone of the folder. On Linux it is an overlay where the machine can mount one, else reflinks on
+  xfs or btrfs, else a plain copy. This is what "auto" did. On its first start, control removes a
+  stored isolation value from your settings and changes nothing else. An older permissions file or
+  client that still sends `isolation` is read with it left out. On Linux an overlay copy has no
+  Discard or Update yet, so a Linux machine that used `isolation = "copy"` for them loses them for
+  now.
+- **The git worktree method is retired.** A workspace an older version made as a worktree keeps its
+  changes: you can still apply them and close it. A new turn in it, a copy made from it, a Discard
+  and an Update are refused, with words that say so. Start a new session for further work.
+
 ### Fixed
 - **Apply keeps your edit after a turn takes in your folder (#211).** A turn's update_files is
   recorded when the turn ends. An apply made while that turn ran could then write an earlier turn's

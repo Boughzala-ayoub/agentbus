@@ -406,7 +406,7 @@ type OneSession struct {
 // whether its copy is still there.
 type SessionCopy struct {
 	Runner  string     `json:"runner" doc:"The runner that holds it."`
-	Kind    string     `json:"kind" doc:"copy or worktree: an isolated copy of the person's folder, removed when the session closes. folder: the person's folder as it is, never removed."`
+	Kind    string     `json:"kind" doc:"copy: an isolated copy of the person's folder, removed when the session closes. worktree: a git worktree an older version made (the method retired in 0.6.12): its changes can be applied and it can be closed, but it takes no more turns. folder: the person's folder as it is, never removed."`
 	Name    string     `json:"name,omitempty" doc:"The copy's folder name on its runner, under the runner's data folder: sessions/<name>. Absent for kind folder."`
 	Folder  string     `json:"folder_ref,omitempty" doc:"For kind folder: the person's folder, used as it is, by its reference."`
 	Closed  *time.Time `json:"closed,omitempty" doc:"When the session was closed. It takes no more turns."`

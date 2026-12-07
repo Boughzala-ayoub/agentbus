@@ -1173,28 +1173,24 @@ func TestAskAnswersAtOnce(t *testing.T) {
 	release(dir, "root")
 }
 
-// A session in a git repo with the git backend runs in a worktree, not the
-// repo. An asked agent shares the asker's worktree (the one copy), so it works
-// on the worktree as it is, not on the repo.
-func TestAskFromAWorktree(t *testing.T) {
-	perm := filepath.Join(t.TempDir(), settings.PolicyFile)
-	if err := os.WriteFile(perm, []byte("isolation = \""+settings.IsolationGit+"\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	e, dir := askEnvWith(t, perm)
+// A session in a git repo runs in a copy, not the repo. An asked agent
+// shares the asker's copy (the one copy), so it works on the copy as it is,
+// not on the repo.
+func TestAskFromACopyOfARepo(t *testing.T) {
+	e, dir := askEnv(t)
 	repo := gitRepo(t)
 	e.firstTurn(t, repo, "claude", "root", true)
 	tok := tokenOf(t, dir, "root")
-	worktree := pwdOf(t, dir, "root")
-	if worktree == repo {
+	cp := pwdOf(t, dir, "root")
+	if cp == repo {
 		t.Fatalf("the root turn ran in the repo itself")
 	}
 	ask(t, e, tok, `{"agent":"claude","prompt":"child"}`)
 	// The asked turn waits in the workspace lane for the asker's turn, so release
-	// root first; the worktree outlives the turn.
+	// root first; the copy outlives the turn.
 	release(dir, "root")
-	if got := pwdOf(t, dir, "child"); got != worktree {
-		t.Errorf("the asked turn ran in %q, want the asker's worktree %q", got, worktree)
+	if got := pwdOf(t, dir, "child"); got != cp {
+		t.Errorf("the asked turn ran in %q, want the asker's copy %q", got, cp)
 	}
 	release(dir, "child")
 }

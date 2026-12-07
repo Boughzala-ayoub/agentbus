@@ -136,12 +136,13 @@ func TestNewSessionReportsSandboxWhileTurnRuns(t *testing.T) {
 	release(dir, "hold")
 }
 
-// #8: a sandbox workspace isolates in a copy even when the isolation setting is
-// none -- the workspace's sandbox is the one switch, and the setting only picks
-// the backend. (Parked P2.5: isolation = none contradicted sandbox: true.)
+// #8: a sandbox workspace isolates in a copy even when an older policy file
+// still says isolation = none: the workspace's sandbox is the one switch, and
+// the isolation key retired in 0.6.12. (Parked P2.5: isolation = none
+// contradicted sandbox: true.)
 func TestSandboxTrueIgnoresIsolationNone(t *testing.T) {
 	perm := filepath.Join(t.TempDir(), settings.PolicyFile)
-	if err := os.WriteFile(perm, []byte("isolation = \""+settings.IsolationNone+"\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(perm, []byte("isolation = \"none\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	e, dir := findingsEnv(t, perm)
