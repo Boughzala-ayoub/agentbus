@@ -216,7 +216,8 @@ Your data folder, sessions and settings stay as they are. If you run runners on 
 upgrade them too: control refuses a runner on an older protocol.
 
 From before 0.6.11: Connect is gone. Log in to your tools on each machine that runs plan turns.
-See [CHANGELOG.md](CHANGELOG.md) for the switch.
+See [the 0.6.11 release notes](https://github.com/StaysUp/agentbus/releases/tag/v0.6.11) for
+the switch.
 
 ## Known limits
 

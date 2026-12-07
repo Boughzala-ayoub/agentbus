@@ -165,6 +165,8 @@ differs per harness lives in `harness/`, one file each, and the rest of the code
 
 - Every change is reviewed by someone other than its author before it lands on `main`.
 - Keep commits small, with a message that says what changed and why.
+- Record a change users will notice as one file in `changes/` (`changes/README.md`). Never edit
+  `CHANGELOG.md`; the release joins the files into it (`RELEASING.md`).
 - **When one area keeps failing review, replace the mechanism** (`DESIGN_PRINCIPLES.md` #17, #19).
   The signal: two review rounds in a row find new problems in the same area, and some come from the
   last fix. Findings of the same shape count as the same area, even in different files. Then stop
