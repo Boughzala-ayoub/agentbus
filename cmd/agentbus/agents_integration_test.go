@@ -39,7 +39,7 @@ func openRouterServiceOpt(t *testing.T, home, upstream string, noReplay bool) *s
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENTBUS_FAKE_AGENT", "1")
+	t.Setenv("ABTEST_FAKE_AGENT", "1")
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	t.Setenv("OPENAI_BASE_URL", "")
@@ -105,8 +105,8 @@ func TestOpenRouterAgentTurnGoesThroughTheGateway(t *testing.T) {
 	id := ag["id"].(string)
 
 	report := filepath.Join(t.TempDir(), "report")
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
-	t.Setenv("AGENTBUS_FAKE_CALL", "1")
+	t.Setenv("ABTEST_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_CALL", "1")
 	out, _ := postRunRunning(t, svc, tok, map[string]any{"agent": id, "folder": t.TempDir(), "prompt": "hi"})
 	session, base := out["session"].(string), out["base_url"].(string)
 	waitClosed(t, svc.store, session)
@@ -217,8 +217,8 @@ func TestOpenRouterOpencodeTurnIsRecorded(t *testing.T) {
 		t.Fatalf("create: %d %v", code, ag)
 	}
 	report := filepath.Join(t.TempDir(), "report")
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
-	t.Setenv("AGENTBUS_FAKE_OPENCODE_BODY", `{"model":"z-ai/glm-5.3-flash","messages":[{"role":"system","content":"You are opencode."},`+
+	t.Setenv("ABTEST_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_OPENCODE_BODY", `{"model":"z-ai/glm-5.3-flash","messages":[{"role":"system","content":"You are opencode."},`+
 		`{"role":"user","content":"what is 6 times 7?"}],"tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}],`+
 		`"stream":true,"stream_options":{"include_usage":true}}`)
 	code, out, raw := postRun(t, svc, tok, map[string]any{"agent": ag["id"], "folder": t.TempDir(), "prompt": "what is 6 times 7?"})
@@ -302,7 +302,7 @@ func TestOpenRouterCodexArgs(t *testing.T) {
 		t.Fatalf("create: %d %v", code, ag)
 	}
 	report := filepath.Join(t.TempDir(), "report")
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_OUT", report)
 	out, _ := postRunRunning(t, svc, tok, map[string]any{"agent": ag["id"], "folder": t.TempDir(), "prompt": "hi"})
 	waitClosed(t, svc.store, out["session"].(string))
 	args := strings.Join(readReport(t, report).Args, " ")
@@ -410,7 +410,7 @@ func TestNewSessionIsolated(t *testing.T) {
 		} {
 			name := "setting " + strconv.Quote(setting) + ", " + tc.name
 			report := filepath.Join(t.TempDir(), "report")
-			t.Setenv("AGENTBUS_FAKE_OUT", report)
+			t.Setenv("ABTEST_FAKE_OUT", report)
 			body := map[string]any{"agent": "claude", "folder": tc.folder, "prompt": "hi"}
 			if tc.isolate != nil {
 				body["isolate"] = tc.isolate
@@ -453,7 +453,7 @@ func TestCopiedSessionKeptAcrossTurnsAndArchive(t *testing.T) {
 	tok := readToken(t, home)
 	folder := t.TempDir()
 	os.WriteFile(filepath.Join(folder, "a.txt"), []byte("v1"), 0o600)
-	t.Setenv("AGENTBUS_FAKE_STDOUT", `{"type":"result","session_id":"sess-1"}`+"\n")
+	t.Setenv("ABTEST_FAKE_STDOUT", `{"type":"result","session_id":"sess-1"}`+"\n")
 	code, j := startTurn(t, svc, tok, map[string]any{"agent": "claude", "folder": folder, "isolate": true, "prompt": "one"})
 	if code != http.StatusAccepted {
 		t.Fatalf("start: %d", code)
@@ -471,7 +471,7 @@ func TestCopiedSessionKeptAcrossTurnsAndArchive(t *testing.T) {
 		t.Fatalf("no copy at %s: %v", want, err)
 	}
 	// The second turn writes a file in the copy, through the fake agent.
-	t.Setenv("AGENTBUS_FAKE_MARK", filepath.Join(want, "made.txt"))
+	t.Setenv("ABTEST_FAKE_MARK", filepath.Join(want, "made.txt"))
 	code, next := startTurn(t, svc, tok, map[string]any{"session": j.Session, "agent": j.Spec.Harness, "prompt": "two"})
 	if code != http.StatusAccepted {
 		t.Fatalf("next turn: %d", code)
@@ -553,7 +553,7 @@ func TestSavedAgentsKeptAndDefaultsSeeded(t *testing.T) {
 		t.Fatalf("after restart: %v", list)
 	}
 	report := filepath.Join(t.TempDir(), "report")
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_OUT", report)
 	code, out, raw := postRun(t, svc, tok, map[string]any{"agent": made["id"], "folder": t.TempDir(), "prompt": "hi"})
 	if code != http.StatusAccepted {
 		t.Fatalf("turn: %d %s", code, raw)
@@ -586,9 +586,9 @@ func TestIsolatedSubfolderKeptAcrossTurnsAndReview(t *testing.T) {
 	real := func(p string) string { r, _ := filepath.EvalSymlinks(p); return r }
 
 	report := filepath.Join(t.TempDir(), "report")
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_OUT", report)
 	// A resume id, so the session's next turn can continue (replay is off).
-	t.Setenv("AGENTBUS_FAKE_STDOUT", `{"type":"result","session_id":"sess-1"}`+"\n")
+	t.Setenv("ABTEST_FAKE_STDOUT", `{"type":"result","session_id":"sess-1"}`+"\n")
 	code, j := startTurn(t, svc, tok, map[string]any{"agent": "claude", "folder": filepath.Join(repo, "sub"), "isolate": true, "prompt": "one"})
 	if code != http.StatusAccepted {
 		t.Fatalf("start: %d", code)

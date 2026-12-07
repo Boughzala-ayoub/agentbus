@@ -98,7 +98,7 @@ func TestNonLoopbackHandsAgentsLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENTBUS_FAKE_AGENT", "1")
+	t.Setenv("ABTEST_FAKE_AGENT", "1")
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	t.Setenv("OPENAI_BASE_URL", "")
 	loginFake(t)
@@ -111,8 +111,8 @@ func TestNonLoopbackHandsAgentsLoopback(t *testing.T) {
 	t.Cleanup(svc.stop)
 	tok := readToken(t, home)
 	report := filepath.Join(t.TempDir(), "report")
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
-	t.Setenv("AGENTBUS_FAKE_EXIT", "0")
+	t.Setenv("ABTEST_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_EXIT", "0")
 	_, port, _ := net.SplitHostPort(svc.addr)
 	want := "http://127.0.0.1:" + port
 	out, _ := postRunRunning(t, svc, tok, map[string]any{"agent": "claude", "folder": t.TempDir(), "prompt": "hi"})

@@ -35,9 +35,9 @@ func alive(pid int) bool {
 func startToolRun(t *testing.T, svc *service, tok string, setsid bool) (string, int, int, int) {
 	t.Helper()
 	tool := filepath.Join(t.TempDir(), "tool")
-	t.Setenv("AGENTBUS_FAKE_TOOL", tool)
-	t.Setenv("AGENTBUS_FAKE_TOOL_SETSID", map[bool]string{true: "1"}[setsid])
-	t.Setenv("AGENTBUS_FAKE_WAIT", filepath.Join(t.TempDir(), "never"))
+	t.Setenv("ABTEST_FAKE_TOOL", tool)
+	t.Setenv("ABTEST_FAKE_TOOL_SETSID", map[bool]string{true: "1"}[setsid])
+	t.Setenv("ABTEST_FAKE_WAIT", filepath.Join(t.TempDir(), "never"))
 	other := exec.Command("sleep", "30")
 	other.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := other.Start(); err != nil {
@@ -132,10 +132,10 @@ func TestFinishedTurnKeepsItsTools(t *testing.T) {
 	home := t.TempDir()
 	svc := runService(t, home, nil, time.Second)
 	tok := readToken(t, home)
-	t.Setenv("AGENTBUS_FAKE_EXIT", "0")
+	t.Setenv("ABTEST_FAKE_EXIT", "0")
 	tool := filepath.Join(t.TempDir(), "tool")
-	t.Setenv("AGENTBUS_FAKE_TOOL", tool)
-	t.Setenv("AGENTBUS_FAKE_TOOL_SETSID", "1")
+	t.Setenv("ABTEST_FAKE_TOOL", tool)
+	t.Setenv("ABTEST_FAKE_TOOL_SETSID", "1")
 	code, out, raw := postRun(t, svc, tok, map[string]any{"agent": "codex", "folder": t.TempDir(), "prompt": "hi"})
 	if code != http.StatusAccepted {
 		t.Fatalf("%d %s", code, raw)
@@ -191,7 +191,7 @@ func TestStopRouteEndsTheTurnsTree(t *testing.T) {
 			svc := runService(t, home, nil, time.Second)
 			tok := readToken(t, home)
 			if tc.ignoreTerm {
-				t.Setenv("AGENTBUS_FAKE_IGNORE_TERM", "1")
+				t.Setenv("ABTEST_FAKE_IGNORE_TERM", "1")
 			}
 			id, agent, tool, other := startToolRun(t, svc, tok, true)
 			tracked(t, svc, home, tok, id, tool)

@@ -31,14 +31,14 @@ func TestXProcWorkspaceFromACopy(t *testing.T) {
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0", "-replay=false"}, env, reListening)
 	x.base, x.tok = "http://"+addr, readToken(t, x.serverHome)
 	report := filepath.Join(t.TempDir(), "files.jsonl")
-	x.setAgentEnv("AGENTBUS_FAKE_WRITE=made.txt=agent\n", "AGENTBUS_FAKE_FILES="+report,
-		`AGENTBUS_FAKE_STDOUT={"type":"result","session_id":"fork-test","result":"done"}`)
+	x.setAgentEnv("ABTEST_FAKE_WRITE=made.txt=agent\n", "ABTEST_FAKE_FILES="+report,
+		`ABTEST_FAKE_STDOUT={"type":"result","session_id":"fork-test","result":"done"}`)
 	runnerHome := t.TempDir()
 	signInRunner(t, x.base, x.tok, runnerHome, "far")
 	fakeDir := fakeAgentDir(t)
 	runnerEnv := append(os.Environ(), "AGENTBUS_HOME="+runnerHome,
 		"PATH="+fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"AGENTBUS_FAKE_AGENT=1", "ANTHROPIC_BASE_URL=", "OPENAI_BASE_URL=", "CODEX_HOME="+t.TempDir(),
+		"ABTEST_FAKE_AGENT=1", "ANTHROPIC_BASE_URL=", "OPENAI_BASE_URL=", "CODEX_HOME="+t.TempDir(),
 		// The copy backend on every machine: the test edits the source's copy
 		// from outside the runner, which an overlay's mount (Linux) would not
 		// show, and it checks a fork holds the checkpoint, not the files as

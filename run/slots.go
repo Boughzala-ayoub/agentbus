@@ -7,14 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/staysup/agentbus/gateway"
-	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/netjail"
 )
 
@@ -210,7 +208,7 @@ func (e *Engine) LiveTokens() int { return e.turnTokens.live() }
 
 // turnEnv is the child's environment: env, or the parent's when env is nil,
 // with none of AgentBus's own variables from the runner's environment
-// (turnVars) and no GIT_* one (gitVar). The run sets the turn's own key
+// (AGENTBUS_*) and no GIT_* one (gitVar). The run sets the turn's own key
 // (harness.ToolsKeyEnv) after; an earlier value in the runner's environment,
 // such as a person's exported main token, never passes. A turn gets no
 // address of the service, no PATH entry and no word of who asked in its
@@ -223,18 +221,13 @@ func turnEnv(env, parent []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		if slices.Contains(turnVars, k) || gitVar(k) {
+		if strings.HasPrefix(k, "AGENTBUS_") || gitVar(k) {
 			continue
 		}
 		out = append(out, kv)
 	}
 	return out
 }
-
-// turnVars are AgentBus's variables that never pass from the runner's own
-// environment into a turn's: the ones a turn got before 0.6.12, and
-// AGENTBUS_HOME, which names the data folder that holds the main token.
-var turnVars = []string{"AGENTBUS_URL", harness.ToolsKeyEnv, "AGENTBUS_ASKED_BY_SESSION", "AGENTBUS_ASKED_BY_TURN", "AGENTBUS_HOME"}
 
 type turnKey struct{ session, turn string }
 

@@ -27,8 +27,8 @@ func TestXProcAgentUsesToolsOnly(t *testing.T) {
 	x := startServer(t, "claude")
 	report := filepath.Join(t.TempDir(), "report")
 	release := filepath.Join(t.TempDir(), "go")
-	x.setAgentEnv("AGENTBUS_FAKE_OUT="+report, "AGENTBUS_FAKE_WAIT="+release,
-		"AGENTBUS_FAKE_STDOUT=done", "AGENTBUS_TOKEN=abr_exported_by_the_person", "AGENTBUS_URL=http://127.0.0.1:2")
+	x.setAgentEnv("ABTEST_FAKE_OUT="+report, "ABTEST_FAKE_WAIT="+release,
+		"ABTEST_FAKE_STDOUT=done", "AGENTBUS_TOKEN=abr_exported_by_the_person", "AGENTBUS_URL=http://127.0.0.1:2")
 	x.addRunner("far", folder)
 	fs := x.folders()
 	code, st := x.startTurnX(map[string]any{"agent": "claude", "folder_ref": fs[0].Ref, "machine": fs[0].Machine,

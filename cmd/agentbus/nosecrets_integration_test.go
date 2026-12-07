@@ -104,7 +104,7 @@ func startNoSecrets(t *testing.T) *noSecretsSetup {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENTBUS_FAKE_AGENT", "1")
+	t.Setenv("ABTEST_FAKE_AGENT", "1")
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	t.Setenv("OPENAI_BASE_URL", "")
@@ -151,8 +151,8 @@ func startNoSecrets(t *testing.T) *noSecretsSetup {
 	t.Cleanup(ns.runner.stop)
 	dir := t.TempDir()
 	ns.report, ns.release = filepath.Join(dir, "report.json"), filepath.Join(dir, "release")
-	t.Setenv("AGENTBUS_FAKE_OUT", ns.report)
-	t.Setenv("AGENTBUS_FAKE_CALL", "1")
+	t.Setenv("ABTEST_FAKE_OUT", ns.report)
+	t.Setenv("ABTEST_FAKE_CALL", "1")
 	return ns
 }
 
@@ -212,11 +212,11 @@ func settingsEnvOf(t *testing.T, report string) map[string]string {
 func TestRunnerHoldsNoKey(t *testing.T) {
 	ns := startNoSecrets(t)
 	// A resume id, so the session can take a next turn.
-	t.Setenv("AGENTBUS_FAKE_STDOUT", `{"type":"result","subtype":"success","result":"done","session_id":"fake-resume-2"}`+"\n")
-	t.Setenv("AGENTBUS_FAKE_WAIT", ns.release)
+	t.Setenv("ABTEST_FAKE_STDOUT", `{"type":"result","subtype":"success","result":"done","session_id":"fake-resume-2"}`+"\n")
+	t.Setenv("ABTEST_FAKE_WAIT", ns.release)
 	// Spaces and <, > and &, which JSON's own encoding would change on the
 	// way to control's record.
-	t.Setenv("AGENTBUS_FAKE_BODY", `{"model": "claude-x", "messages": [{"role": "user", "content": "fake turn <system-reminder> & more"}]}`)
+	t.Setenv("ABTEST_FAKE_BODY", `{"model": "claude-x", "messages": [{"role": "user", "content": "fake turn <system-reminder> & more"}]}`)
 	code, ag := sendAPI(t, ns.server, ns.tok, "POST", "/api/v0/agents", map[string]any{"name": "DeepSeek", "harness": "claude",
 		"access": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "key_env": "AB_TEST_OR_KEY"})
 	if code != http.StatusCreated {
@@ -344,7 +344,7 @@ func TestRunnerHoldsNoKey(t *testing.T) {
 	}
 	resp.Body.Close()
 	// A next turn names its agent, and gets that saved agent's key.
-	t.Setenv("AGENTBUS_FAKE_WAIT", "")
+	t.Setenv("ABTEST_FAKE_WAIT", "")
 	code, out, raw := postRun(t, ns.server, ns.tok, map[string]any{"session": j.Session, "agent": j.Spec.AgentID, "prompt": "again"})
 	if code != 202 {
 		t.Fatalf("next turn: %d %s", code, raw)
@@ -397,7 +397,7 @@ func runnerLogin(t *testing.T, svc *service, tok, name, harness string) string {
 // and it stays. The vendor sees nothing.
 func TestRunnerPlanTurnNotLoggedIn(t *testing.T) {
 	ns := startNoSecrets(t)
-	t.Setenv("AGENTBUS_FAKE_LOGIN_EXIT", "1")
+	t.Setenv("ABTEST_FAKE_LOGIN_EXIT", "1")
 	subs := subscriptionStore(ns.serverHome)
 	os.MkdirAll(subs.Dir, 0o700)
 	left := filepath.Join(subs.Dir, "codex.json")
@@ -461,9 +461,9 @@ func TestRunnerCodexOwnLogin(t *testing.T) {
 	ns.chat.mu.Lock()
 	ns.chat.stream = sample
 	ns.chat.mu.Unlock()
-	t.Setenv("AGENTBUS_FAKE_CALL", "")
-	t.Setenv("AGENTBUS_FAKE_CODEX_BODY", `{"model":"gpt-5.5","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]}`)
-	t.Setenv("AGENTBUS_FAKE_THREAD", "fake-thread-1")
+	t.Setenv("ABTEST_FAKE_CALL", "")
+	t.Setenv("ABTEST_FAKE_CODEX_BODY", `{"model":"gpt-5.5","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]}`)
+	t.Setenv("ABTEST_FAKE_THREAD", "fake-thread-1")
 	waitFor(t, "the runner's report says codex is logged in", func() bool {
 		return runnerLogin(t, ns.server, ns.tok, "far", "codex") == "yes"
 	})
@@ -527,9 +527,9 @@ func TestRunnerAgyOwnLogin(t *testing.T) {
 	ns.cc.stream = []byte(`data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"pong"}]},"finishReason":"STOP"}],` +
 		`"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1,"totalTokenCount":4},"modelVersion":"gemini-3.8-flash","responseId":"r1"}}` + "\r\n\r\n")
 	ns.cc.mu.Unlock()
-	t.Setenv("AGENTBUS_FAKE_CALL", "")
-	t.Setenv("AGENTBUS_FAKE_AGY_BODY", `{"model":"gemini-3.8-flash","project":"p","requestId":"q","request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
-	t.Setenv("AGENTBUS_FAKE_STDOUT", `{"conversation_id":"fake-conv-1","status":"SUCCESS","response":"pong"}`+"\n")
+	t.Setenv("ABTEST_FAKE_CALL", "")
+	t.Setenv("ABTEST_FAKE_AGY_BODY", `{"model":"gemini-3.8-flash","project":"p","requestId":"q","request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
+	t.Setenv("ABTEST_FAKE_STDOUT", `{"conversation_id":"fake-conv-1","status":"SUCCESS","response":"pong"}`+"\n")
 	waitFor(t, "the runner's report of agy", func() bool {
 		return runnerLogin(t, ns.server, ns.tok, "far", "agy") == "unknown"
 	})
@@ -556,12 +556,12 @@ func TestRunnerAgyOwnLogin(t *testing.T) {
 func TestRunnerAgentAsksAnother(t *testing.T) {
 	ns := startNoSecrets(t)
 	loginFake(t)
-	t.Setenv("AGENTBUS_FAKE_CALL", "")
+	t.Setenv("ABTEST_FAKE_CALL", "")
 	asked := filepath.Join(t.TempDir(), "asked")
-	t.Setenv("AGENTBUS_FAKE_ASK", `{"agent":"claude","prompt":"answer me"}`)
-	t.Setenv("AGENTBUS_FAKE_ASKED", asked)
+	t.Setenv("ABTEST_FAKE_ASK", `{"agent":"claude","prompt":"answer me"}`)
+	t.Setenv("ABTEST_FAKE_ASKED", asked)
 	// A resume id, so the asking session can take its next turn.
-	t.Setenv("AGENTBUS_FAKE_STDOUT", `{"type":"result","subtype":"success","result":"done","session_id":"fake-resume-1"}`+"\n")
+	t.Setenv("ABTEST_FAKE_STDOUT", `{"type":"result","subtype":"success","result":"done","session_id":"fake-resume-1"}`+"\n")
 	j := queueTurn(t, ns.server, ns.tok, map[string]any{"agent": "claude", "folder_ref": ns.ref, "connector": ns.connector, "prompt": "ask someone"})
 	j = waitJob(t, ns.server, ns.tok, j.ID)
 	b, err := os.ReadFile(asked)
@@ -615,8 +615,8 @@ func TestRunnerAgentAsksAnother(t *testing.T) {
 func TestRunnerTurnShownBeforeItsFirstCall(t *testing.T) {
 	ns := startNoSecrets(t)
 	loginFake(t)
-	t.Setenv("AGENTBUS_FAKE_CALL", "")
-	t.Setenv("AGENTBUS_FAKE_WAIT", ns.release)
+	t.Setenv("ABTEST_FAKE_CALL", "")
+	t.Setenv("ABTEST_FAKE_WAIT", ns.release)
 	j := queueTurn(t, ns.server, ns.tok, map[string]any{"agent": "claude", "folder_ref": ns.ref, "connector": ns.connector, "prompt": "hello"})
 	waitFor(t, "the waiting turn in the server's record", func() bool {
 		jj := waitState(t, ns.server, ns.tok, j.ID)
@@ -640,10 +640,10 @@ func TestRunnerHomePerSession(t *testing.T) {
 	t.Setenv("HOME", realHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(realHome, ".claude"))
 	ns := startNoSecrets(t)
-	t.Setenv("AGENTBUS_FAKE_HOME", "1")
+	t.Setenv("ABTEST_FAKE_HOME", "1")
 	// A resume id, so a session can take a next turn: the runner continues
 	// by the vendor's resume, which reads the transcript in the home.
-	t.Setenv("AGENTBUS_FAKE_STDOUT", `{"type":"result","subtype":"success","result":"done","session_id":"fake-resume-1"}`+"\n")
+	t.Setenv("ABTEST_FAKE_STDOUT", `{"type":"result","subtype":"success","result":"done","session_id":"fake-resume-1"}`+"\n")
 	code, ag := sendAPI(t, ns.server, ns.tok, "POST", "/api/v0/agents", map[string]any{"name": "DeepSeek", "harness": "claude",
 		"access": "openrouter", "model": "deepseek/deepseek-v4.1-flash", "key_env": "AB_TEST_OR_KEY"})
 	if code != http.StatusCreated {

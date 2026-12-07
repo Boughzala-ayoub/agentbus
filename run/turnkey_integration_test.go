@@ -36,6 +36,8 @@ func toolsEnginePolicy(t *testing.T, d string, walls *[]Wall, policy string) (*E
 	t.Setenv("AGENTBUS_TOKEN", "abr_the_main_token")
 	t.Setenv("AGENTBUS_URL", "http://127.0.0.1:2")
 	t.Setenv("AGENTBUS_ASKED_BY_SESSION", "old")
+	t.Setenv("AGENTBUS_VERSION", "0.6.12")
+	t.Setenv("AGENTBUS_SOMETHING_ELSE", "set")
 	// The harnesses' configs come from an empty home, so the developer's
 	// own (a codex shell policy, a server named agentbus) cannot change
 	// what the turn gets.
@@ -77,7 +79,7 @@ func toolsEnginePolicy(t *testing.T, d string, walls *[]Wall, policy string) (*E
 }
 
 // keyIn is the value of ToolsKeyEnv in env, and whether any other
-// variable AgentBus gave a turn before 0.6.12, or the main token, is there.
+// AGENTBUS_ variable besides the turn's key, or the main token, is there.
 func keyIn(t *testing.T, env string) string {
 	t.Helper()
 	key := ""
@@ -88,7 +90,7 @@ func keyIn(t *testing.T, env string) string {
 			t.Errorf("the turn's environment holds the person's main token, as %s", k)
 		case k == harness.ToolsKeyEnv:
 			key = v
-		case slices.Contains(turnVars, k):
+		case strings.HasPrefix(k, "AGENTBUS_"):
 			t.Errorf("the turn's environment holds %s", k)
 		}
 	}
@@ -135,6 +137,39 @@ func TestTurnKeyEveryHarness(t *testing.T) {
 			if copied && (len(walls) != 1 || len(walls[0].Read) != 0) {
 				t.Errorf("%s: walls %+v, want nothing more read", h, walls)
 			}
+		}
+	}
+}
+
+func TestLaunchExplicitSettings(t *testing.T) {
+	for _, h := range []string{"codex", "shell"} {
+		d := t.TempDir()
+		var walls []Wall
+		e, _ := toolsEngine(t, d, &walls)
+		wire := e.cfg.Wire
+		e.cfg.Wire = func(agent, base string, access Access) (Launch, error) {
+			launch, err := wire(agent, base, access)
+			launch.SetEnv = []string{"MODE=required", harness.ToolsKeyEnv + "="}
+			return launch, err
+		}
+		turn, err := e.Start(Request{Harness: h, Folder: realDir(t), Prompt: "hi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-turn.Done()
+		env, err := os.ReadFile(filepath.Join(d, "env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(strings.Split(string(env), "\n"), "MODE=required") {
+			t.Errorf("%s: the explicit MODE setting is missing", h)
+		}
+		key := keyIn(t, string(env))
+		if h == "codex" && !strings.HasPrefix(key, TurnTokenPrefix) {
+			t.Error("the explicit settings replaced the turn's key")
+		}
+		if h == "shell" && key != "" {
+			t.Error("the shell launch received a turn key")
 		}
 	}
 }

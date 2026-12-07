@@ -63,11 +63,13 @@ var ModelShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 var SessionShape = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Launch is how a run reaches an agent binary: the binary's path, the child's
-// whole environment, and the arguments that go before the run's own.
+// inherited environment, explicit settings, and arguments before the run's own.
 type Launch struct {
 	Path string
 	Env  []string
-	Args []string
+	// SetEnv holds settings supplied by the wire, added after filtering Env.
+	SetEnv []string
+	Args   []string
 }
 
 // Wire returns the Launch for agent, with baseURL reaching it through the
@@ -959,12 +961,6 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	asked := askedBy(t.origin)
 	cmd.Env = turnEnv(l.Env, os.Environ())
 	noModel := h.Info().NoModel
-	// Every agent's CLI gets the turn's key in its environment, whatever the
-	// CLI: one rule (harness.ToolsKeyEnv). Its tool server client reads it
-	// there.
-	if !noModel && childTok != "" {
-		cmd.Env = append(cmd.Env, harness.ToolsKeyEnv+"="+childTok)
-	}
 	if noModel {
 		// A harness with no model runs a command line someone else wrote: it
 		// gets the runner's environment without AgentBus's own variables, so
@@ -974,6 +970,13 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			parent = os.Environ()
 		}
 		cmd.Env = commandEnv(parent, t.folder)
+	}
+	cmd.Env = setEnv(cmd.Env, l.SetEnv)
+	// Every agent's CLI gets the turn's key in its environment, whatever the
+	// CLI: one rule (harness.ToolsKeyEnv). Its tool server client reads it
+	// there.
+	if !noModel && childTok != "" {
+		cmd.Env = setEnv(cmd.Env, []string{harness.ToolsKeyEnv + "=" + childTok})
 	}
 	// The host's own environment, before e.home swaps in a clean session home:
 	// Copy mode hides the CLI's real login file, which sits under the host HOME,

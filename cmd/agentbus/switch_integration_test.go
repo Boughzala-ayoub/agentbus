@@ -60,19 +60,19 @@ func TestSwitchAgentPerMessage(t *testing.T) {
 	}
 	ds := ag["id"].(string)
 	report := filepath.Join(t.TempDir(), "report")
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
-	t.Setenv("AGENTBUS_FAKE_STDOUT", `{"type":"result","session_id":"sess-1"}`+"\n")
+	t.Setenv("ABTEST_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_STDOUT", `{"type":"result","session_id":"sess-1"}`+"\n")
 	folder := t.TempDir()
 
 	// Turn 1: Claude Code on OpenRouter, one model call.
-	t.Setenv("AGENTBUS_FAKE_CALL", "1")
+	t.Setenv("ABTEST_FAKE_CALL", "1")
 	code, out, raw := postRun(t, svc, tok, map[string]any{"agent": ds, "folder": folder, "isolate": false, "prompt": "first question"})
 	if code != http.StatusAccepted {
 		t.Fatalf("turn 1: %d %s", code, raw)
 	}
 	session := out["session"].(string)
 	waitClosedN(t, svc, session, 1)
-	t.Setenv("AGENTBUS_FAKE_CALL", "")
+	t.Setenv("ABTEST_FAKE_CALL", "")
 
 	next := func(n int, body map[string]any) (fakeReport, map[string]any) {
 		t.Helper()

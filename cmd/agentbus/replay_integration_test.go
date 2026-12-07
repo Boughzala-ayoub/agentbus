@@ -56,7 +56,7 @@ func TestReplayedClaudeTurn(t *testing.T) {
 	svc := runServiceWith(t, home, nil, 0, upstream.URL, false)
 	tok := readToken(t, home)
 
-	t.Setenv("AGENTBUS_FAKE_BODY", freshClaudeBody("one"))
+	t.Setenv("ABTEST_FAKE_BODY", freshClaudeBody("one"))
 	id, _ := startRunDirect(t, svc, tok, "claude", claudeResultA)
 	var first string
 	for _, e := range turnEvents(t, svc.store, id) {
@@ -66,8 +66,8 @@ func TestReplayedClaudeTurn(t *testing.T) {
 	}
 
 	report := t.TempDir() + "/report"
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
-	t.Setenv("AGENTBUS_FAKE_BODY", freshClaudeBody("which word?"))
+	t.Setenv("ABTEST_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_BODY", freshClaudeBody("which word?"))
 	code, out, raw := postMessage(t, svc, tok, id, map[string]any{"prompt": "which word?"})
 	if code != http.StatusAccepted {
 		t.Fatalf("next: %d %s", code, raw)
@@ -125,11 +125,11 @@ func TestReplayedClaudeTurn(t *testing.T) {
 
 	// codex with no stored call, in the same service with replay on, falls
 	// back to its own resume.
-	t.Setenv("AGENTBUS_FAKE_BODY", "")
-	t.Setenv("AGENTBUS_FAKE_OUT", "")
+	t.Setenv("ABTEST_FAKE_BODY", "")
+	t.Setenv("ABTEST_FAKE_OUT", "")
 	cid, _ := startRunDirect(t, svc, tok, "codex", codexEventsA)
 	report2 := t.TempDir() + "/report"
-	t.Setenv("AGENTBUS_FAKE_OUT", report2)
+	t.Setenv("ABTEST_FAKE_OUT", report2)
 	if code, _, raw := postMessage(t, svc, tok, cid, map[string]any{"prompt": "next"}); code != http.StatusAccepted {
 		t.Fatalf("codex next: %d %s", code, raw)
 	}
@@ -181,7 +181,7 @@ func TestReplayedOpencodeTurn(t *testing.T) {
 		t.Fatalf("create: %d %v", code, ag)
 	}
 
-	t.Setenv("AGENTBUS_FAKE_OPENCODE_BODY", freshOpencodeBody("one"))
+	t.Setenv("ABTEST_FAKE_OPENCODE_BODY", freshOpencodeBody("one"))
 	code, out, raw := postRun(t, svc, tok, map[string]any{"agent": ag["id"], "folder": t.TempDir(), "prompt": "one"})
 	if code != http.StatusAccepted {
 		t.Fatalf("turn 1: %d %s", code, raw)
@@ -196,8 +196,8 @@ func TestReplayedOpencodeTurn(t *testing.T) {
 	}
 
 	report := t.TempDir() + "/report"
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
-	t.Setenv("AGENTBUS_FAKE_OPENCODE_BODY", freshOpencodeBody("which word?"))
+	t.Setenv("ABTEST_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_OPENCODE_BODY", freshOpencodeBody("which word?"))
 	code, out, raw = postMessage(t, svc, tok, id, map[string]any{"prompt": "which word?"})
 	if code != http.StatusAccepted {
 		t.Fatalf("next: %d %s", code, raw)
@@ -246,7 +246,7 @@ func TestReplayFallsBackToResumeForOldSessions(t *testing.T) {
 	tok := readToken(t, home)
 	id, _ := startRunDirect(t, svc, tok, "claude", claudeResultA)
 	report := t.TempDir() + "/report"
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_OUT", report)
 	code, out, raw := postMessage(t, svc, tok, id, map[string]any{"prompt": "next"})
 	if code != http.StatusAccepted {
 		t.Fatalf("%d %s, want 202 by resume", code, raw)
@@ -396,14 +396,14 @@ func TestReplayedCodexTurn(t *testing.T) {
 	svc := runServiceVendors(t, home, nil, 0, "http://127.0.0.1:1", chatgpt.URL, false)
 	tok := readToken(t, home)
 
-	t.Setenv("AGENTBUS_FAKE_CODEX_BODY", freshCodexBody(th1, "one"))
-	t.Setenv("AGENTBUS_FAKE_THREAD", th1)
+	t.Setenv("ABTEST_FAKE_CODEX_BODY", freshCodexBody(th1, "one"))
+	t.Setenv("ABTEST_FAKE_THREAD", th1)
 	id, _ := startRun(t, svc, tok, "codex", codexEventsA)
 
-	t.Setenv("AGENTBUS_FAKE_CODEX_BODY", freshCodexBody(th2, "next"))
-	t.Setenv("AGENTBUS_FAKE_THREAD", th2)
+	t.Setenv("ABTEST_FAKE_CODEX_BODY", freshCodexBody(th2, "next"))
+	t.Setenv("ABTEST_FAKE_THREAD", th2)
 	report := t.TempDir() + "/report"
-	t.Setenv("AGENTBUS_FAKE_OUT", report)
+	t.Setenv("ABTEST_FAKE_OUT", report)
 	code, out, raw := postMessage(t, svc, tok, id, map[string]any{"prompt": "next"})
 	if code != http.StatusAccepted {
 		t.Fatalf("next: %d %s", code, raw)

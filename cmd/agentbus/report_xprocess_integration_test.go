@@ -93,7 +93,7 @@ func TestXProcRunnerReport(t *testing.T) {
 	const probe = 3 * time.Second
 	x := startServerEnv(t, []string{"AGENTBUS_TEST_PROBE_MS=3000"})
 	// claude's status command answers 0 (logged in); codex's answers 1.
-	x.setAgentEnv("AGENTBUS_FAKE_AUTH_EXIT=0", "AGENTBUS_FAKE_LOGIN_EXIT=1", "AGENTBUS_FAKE_VERSION=2.1.333")
+	x.setAgentEnv("ABTEST_FAKE_AUTH_EXIT=0", "ABTEST_FAKE_LOGIN_EXIT=1", "ABTEST_FAKE_VERSION=2.1.333")
 	cmd := x.startRunner(x.base, "reporter")
 
 	// The first probe ends some seconds after the runner starts.

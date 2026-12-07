@@ -34,7 +34,7 @@ var updateLaunch = flag.Bool("update-launch", false, "rewrite testdata/launch.go
 
 // launchDirEnv, set, makes the test binary a fake agent that records how it
 // was started (fakeLaunch).
-const launchDirEnv = "AGENTBUS_LAUNCH_DIR"
+const launchDirEnv = "ABTEST_LAUNCH_DIR"
 
 // fakeLaunch writes its arguments, environment and folder to the next free
 // <dir>/<n>.json, prints a resume id in each harness's shape, and exits 0.

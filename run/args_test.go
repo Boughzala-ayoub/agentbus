@@ -183,7 +183,8 @@ func TestInstructionsFile(t *testing.T) {
 // own, with nothing of AgentBus put first.
 func TestTurnEnv(t *testing.T) {
 	parent := []string{"A=1", "AGENTBUS_TOKEN=main", "AGENTBUS_URL=x", "AGENTBUS_ASKED_BY_SESSION=old",
-		"AGENTBUS_ASKED_BY_TURN=old", "AGENTBUS_HOME=/data", "PATH=/usr/bin:/bin"}
+		"AGENTBUS_ASKED_BY_TURN=old", "AGENTBUS_HOME=/data", "AGENTBUS_VERSION=0.6.12",
+		"AGENTBUS_SOMETHING_ELSE=set", "PATH=/usr/bin:/bin"}
 	if got := turnEnv(nil, parent); strings.Join(got, " ") != "A=1 PATH=/usr/bin:/bin" {
 		t.Errorf("turnEnv: %v", got)
 	}
