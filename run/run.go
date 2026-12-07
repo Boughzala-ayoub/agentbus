@@ -1281,6 +1281,17 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		}
 	}
 	closeHold := func() { closeHoldWhy("the agent could not be started") }
+	// The history budget the turn starts under, from the same settings as its
+	// rules, recorded only where own replay builds its history: own replay
+	// fits by this record (replay/budget.go), so the record says what ran.
+	// That is a turn continued by replay, or a session's first turn, whose
+	// own later turns replay it. A turn continued by the vendor's resume or
+	// with the earlier turns as text (or one with no model) has no history
+	// own replay fits, so it records none.
+	var budget float64
+	if (t.continuity == ByReplay || t.continuity == "") && e.Continuity(t.harness) == ByReplay && replayLayout(t.harness, t.access) {
+		budget = snap.HistoryBudget
+	}
 	// The turn's own turn.started, with the person's words as sent, before the
 	// child starts: the turn is listed from the moment it is started, and the
 	// turn.started the gateway reads from the child's first model call is the
@@ -1289,7 +1300,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		Time: e.cfg.Now().UTC(), Session: t.session, Turn: t.id, Text: t.prompt, Harness: t.harness, Folder: t.folder, FolderRef: t.folderRef, Workspace: t.workspace,
 		ReplayFrom: t.replayFrom, Continuity: t.continuity, RecoveredFrom: t.recoveredFrom,
 		RecoveredReason: t.recoveredWhy, IdempotencyKey: t.key, AgentID: t.agentID, Access: t.access, KeyEnv: t.keyEnv,
-		Context: t.context, Model: t.model, Origin: t.origin, SettingsVersion: snap.Revision, RulesVersion: string(snap.PolicyVersion), Unkept: unkept,
+		Context: t.context, Model: t.model, Origin: t.origin, SettingsVersion: snap.Revision, RulesVersion: string(snap.PolicyVersion), HistoryBudget: budget, Unkept: unkept,
 		CommandsRun: commandLimit == "", CommandLimit: commandLimit, Wall: wallRec}); err != nil {
 		closeHold()
 		return nil, storeFailed

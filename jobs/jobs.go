@@ -677,7 +677,7 @@ func (s *Server) settingsNow() (settings.RunnerSettings, error) {
 	}
 	return settings.RunnerSettings{Permissions: got.Policy, PermissionsVersion: got.PolicyVersion,
 		Instructions: got.Instructions, InstructionsVersion: got.InstructionsVersion, SettingsVersion: got.Revision,
-		Budget: settings.BudgetOf(st)()}, nil
+		Budget: got.HistoryBudget}, nil
 }
 
 // turnRules are the settings attempt a of runnerID's turn runs under, taken

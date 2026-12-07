@@ -864,9 +864,10 @@ func start(c config) (*service, error) {
 	if !c.noReplay {
 		claudeReplay, codexReplay, chatReplay = replay.New(st), replay.NewCodex(st), replay.NewChatCompletions(st)
 		// The history budget is the person's setting on control (the policy's
-		// context.history_budget), read at each turn's start: from
-		// control's database, or on a runner from the server (settings.Remote),
-		// so every runner keeps the same budget.
+		// context.history_budget). A run's turn records the one it starts
+		// under on its turn.started, and own replay keeps to that record;
+		// this read, from control's database or on a runner from the server
+		// (settings.Remote), is only for a turn that recorded none.
 		budget := settings.BudgetOf(cfgStore)
 		// A running turn's notes come from the runner that runs it
 		// (runner/notes.go), and own replay adds them to its next

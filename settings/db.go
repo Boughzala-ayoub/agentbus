@@ -309,6 +309,7 @@ func (d *DB) Snapshot() (Snapshot, error) {
 	if out.Instructions, out.InstructionsVersion, err = s.instructionsOf(); err != nil {
 		return Snapshot{}, err
 	}
+	out.HistoryBudget = out.Policy.HistoryBudget()
 	return out, nil
 }
 

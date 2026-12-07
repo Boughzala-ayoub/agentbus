@@ -519,6 +519,11 @@ type Event struct {
 	// permissions) the turn took when it started. Everything the turn does is
 	// decided by them: its commands, its tools and its calls to the API.
 	RulesVersion string `json:"rules_version,omitempty" doc:"On a run's turn.started: the version of the permissions the turn took when it started, as GET /api/v0/settings/permissions sends it in ETag. Everything the turn does is decided by these rules: its commands, its tools and its calls to the API. A change of the permissions applies from the next turn. Absent before 0.6.x."`
+	// HistoryBudget, on a run's turn.started: the history budget the turn
+	// started under, a share of the model's window. Own replay fits the
+	// turn's history by this record, so a later change of the setting never
+	// changes what an earlier turn ran under.
+	HistoryBudget float64 `json:"history_budget,omitempty" doc:"On a run's turn.started: the history budget the turn started under, the share of the model's window (above 0, at most 1) that own replay keeps the history it puts in front of the turn within (the policy's context.history_budget). Absent when own replay does not build the turn's history: a harness that continues by the vendor's resume, a service run without own replay, a turn with no model. Absent before 0.6.14."`
 	// Title and OldTitle, only on session.renamed: the new name and the one
 	// it replaced.
 	Title    string `json:"title,omitempty" doc:"On session.renamed: the session's new name."`
