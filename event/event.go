@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/staysup/agentbus/applied"
+	"github.com/staysup/agentbus/ids"
 )
 
 // Kind names what happened.
@@ -439,7 +440,10 @@ type Event struct {
 	// record's owner id (store.Owner), set by the store on every event it
 	// keeps, beside the actor (Turn, Origin). It is history: a later change of
 	// access never rewrites it.
-	Owner string `json:"owner,omitempty" doc:"The owner whose authority this happened under: the id of the one owner of this record (own_ and 16 hex digits), made once. Every event carries it beside who acted: an agent's turn (turn, origin), or the person. A later change of access never rewrites it. Absent on events stored before 0.6.x."`
+	Owner string      `json:"owner,omitempty" doc:"The owner whose authority this happened under: the id of the one owner of this record (own_ and 16 hex digits), made once. Every event carries it beside who acted: an agent's turn (turn, origin), or the person. A later change of access never rewrites it. Absent on events stored before 0.6.x."`
+	From  *Caller     `json:"from,omitempty" doc:"Who supplied this turn's message: the person, or the saved agent and turn that asked (including reviews). Repeated on every event of the turn, including probes linked by run. A retry keeps the original caller. Events without a turn carry it only when origin names a caller. Absent when unknown, including old stored events."`
+	To    ids.AgentID `json:"to,omitempty" doc:"The id of the saved agent answering this turn, repeated on its events and probes linked by run. Absent for a harness-only turn, an event with no turn or run, or an old stored event. The existing agent_id field keeps its meaning."`
+	For   *Owner      `json:"for,omitempty" doc:"The owner whose authority and subscription the answering agent uses. Today the person who owns this record, also on events without a turn such as settings changes and machine reports. Absent on old stored events. This adds identity only and changes no authority checks."`
 
 	Model        string   `json:"model,omitempty" doc:"On model.requested: the model asked for. On a run's turn.started and run.started: the model the run was started with, absent for the harness's default; a session's next turn that names no agent and no model keeps it."`
 	Text         string   `json:"text,omitempty" doc:"The person's words on turn.started, the reply on model.responded, a program's text."`

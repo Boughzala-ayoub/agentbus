@@ -151,7 +151,9 @@ var (
 const streamDoc = "Server-sent events. Every stored event after the cursor, in order, then new ones as they land. " +
 	"Without store and after it starts with new events only. Each message is `id: <store>/<seq>`, " +
 	"`event: <kind>`, `data: <one Event as JSON on one line>`, then a blank line. " +
-	"A `: ping` comment comes every 15 seconds. To resume, reconnect with the last store and seq you saw."
+	"A `: ping` comment comes every 15 seconds. To resume, reconnect with the last store and seq you saw. " +
+	"New events add from (the message's caller), to (the saved agent answering), and for (its owner, with a kind). " +
+	"Old events keep these fields absent. Events without a turn carry for, and from only when their origin identifies a caller."
 
 // tags are the sections of the docs, in the order they are read: a new
 // user starts a turn first. Every route names one. A runner tag is in the

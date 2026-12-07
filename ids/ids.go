@@ -1,5 +1,5 @@
-// Package ids holds the two identifier types that keep a session and the
-// workspace its turns run in from standing in for one another.
+// Package ids keeps identifiers with different meanings from standing in
+// for one another.
 //
 // A SessionID names a conversation: a label that groups turns. A WorkspaceID
 // names where turns run: the copy, its checkpoints, its folder, Apply and
@@ -24,3 +24,16 @@ type SessionID string
 // the workspace is made, and never computed again. It is not a path and not a
 // folder's reference, and the compiler keeps it apart from both.
 type FolderName string
+
+// CallerID names the person or saved agent that supplied a turn's message.
+// Its kind determines which namespace the value belongs to.
+type CallerID string
+
+// AgentID names a saved agent, rather than the harness it runs.
+type AgentID string
+
+// OwnerID names the owner whose authority and subscription an agent uses.
+type OwnerID string
+
+// TurnID names one message and its answer.
+type TurnID string

@@ -522,6 +522,9 @@ func (s *Store) appendIn(x execer, e event.Event) (out event.Event, stored bool,
 	// sent on from another store (a runner's) gets this record's owner: the
 	// owner is control's fact, never a sender's claim.
 	e.Owner = s.owner
+	if err := s.identify(x, &e); err != nil {
+		return e, false, fmt.Errorf("store: identify %s: %w", e.Kind, err)
+	}
 	// Every event reaches the record through here, so no credential does
 	// (event.Event.Clean). The event handed back is the one stored.
 	e, err = e.Clean()

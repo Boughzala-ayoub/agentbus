@@ -29,6 +29,7 @@ var keptFields = map[string][]string{
 		"Changes.Files.Diff", "Changes.Files.Content", "Previewed.Files.Diff", "Data", "Title", "OldTitle"},
 	// Ids, references, hashes and checkpoints AgentBus or a vendor made.
 	"ids": {"ID", "Session", "Exchange", "Turn", "Run", "Owner", "Approval", "Runner", "Hold", "ResumeID",
+		"From.ID", "From.Turn", "To", "For.ID",
 		"Sessions", "FolderRef", "Workspace", "Machine", "AgentID", "Changeset", "Checkpoint",
 		"Folders.FolderRef", "MadeFrom.Workspace", "MadeFrom.Checkpoint", "ReplayFrom", "RecoveredFrom",
 		"RequestHash", "RulesVersion", "Command.ID", "Plan.Account", "Plan.Runner",
@@ -59,6 +60,7 @@ var keptFields = map[string][]string{
 		"ToolID", "IdempotencyKey"},
 	// AgentBus's own fixed words.
 	"fixed words": {"Kind", "Outcome", "History.From",
+		"From.Kind", "For.Kind",
 		"Added.Kind", "Access", "Mode", "State", "Continuity", "Unkept", "CommandLimit", "Wall.Level", "Wall.Engine",
 		"Changes.Files.Change", "Applied.Result", "Applied.By.Kind", "PutAway.Kept", "Discarded.By.Kind",
 		"Failed.Action", "Failed.By.Kind", "Updated.Result", "Updated.By.Kind", "Previewed.Files.Change",
