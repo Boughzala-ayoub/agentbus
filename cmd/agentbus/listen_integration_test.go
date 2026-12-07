@@ -91,7 +91,7 @@ func TestNonLoopbackListen(t *testing.T) {
 }
 
 // The agent is handed the loopback address, never 0.0.0.0, in both its
-// vendor base URL and AGENTBUS_URL.
+// vendor base URL and its tool server's.
 func TestNonLoopbackHandsAgentsLoopback(t *testing.T) {
 	home := t.TempDir()
 	self, err := os.Executable()
@@ -128,8 +128,8 @@ func TestNonLoopbackHandsAgentsLoopback(t *testing.T) {
 	if s := settingsArg(r.Args); !strings.Contains(s, `"ANTHROPIC_BASE_URL":"`+base+`"`) {
 		t.Errorf("child --settings %q, want gateway %q", s, base)
 	}
-	if u, _ := envValue(r.Env, "AGENTBUS_URL"); u != want {
-		t.Errorf("child AGENTBUS_URL %q, want %q", u, want)
+	if r.ToolsBase != want {
+		t.Errorf("child's tool server at %q, want %q", r.ToolsBase, want)
 	}
 }
 

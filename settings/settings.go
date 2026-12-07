@@ -200,10 +200,6 @@ const (
 	// the person added and the built-ins they removed. A turn that could edit
 	// it would change the tools served, so it is a protected file.
 	ToolsFile = "tools.json"
-	// APIClient is the API client a turn's agent calls. Its link is beside
-	// the data folder, in the copies folder (cmd/agentbus, apiDir), which
-	// the command protects itself.
-	APIClient = "agentbus-api"
 )
 
 // dataFiles are the data folder's own files, which no turn may edit: a turn

@@ -642,9 +642,10 @@ func clipLong(s string) string {
 	return clip(s, logBytes) + " (cut: the whole text is in the turn's record)"
 }
 
-// apiGet is the command that reads path of the API, with the turn's token.
+// apiGet is the call_api call that reads path of the API, with the turn's
+// own token: an agent reaches AgentBus through tools only (0.6.12).
 func apiGet(path string) string {
-	return `curl -s -H "Authorization: Bearer $AGENTBUS_TOKEN" "$AGENTBUS_URL` + path + `"`
+	return `call_api GET "` + path + `"`
 }
 
 // clip is s cut to at most n bytes on a rune boundary, with "…" when cut.

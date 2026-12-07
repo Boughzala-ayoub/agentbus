@@ -171,15 +171,6 @@ type Config struct {
 	// Protect are files no turn may edit: the data folder's policy,
 	// instructions, saved agents and tokens.
 	Protect []string
-	// APIDir is a folder that holds agentbus-api, the API client a turn's
-	// agent calls (cmd/agentbus, apicall.go). It goes first on each turn's
-	// PATH, and the turn's instructions name agentbus-api: it reads
-	// AGENTBUS_URL and AGENTBUS_TOKEN itself, so the command holds no
-	// variable, and a claude turn that may write may run it without asking.
-	// The name stays the same when the program moves, so a session's earlier
-	// calls still work. Empty puts nothing on PATH: the instructions still
-	// name agentbus-api, and the service log says why it is missing.
-	APIDir string
 	// Homes, when set, is the folder that holds a home of its own for each
 	// session: <Homes>/<session>, made empty at the session's first turn,
 	// kept for its next ones (the vendor's resume reads its transcript
@@ -966,8 +957,14 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	}
 	cmd := exec.Command(l.Path)
 	asked := askedBy(t.origin)
-	cmd.Env = turnEnv(l.Env, os.Environ(), apiURL, childTok, e.cfg.APIDir, asked)
+	cmd.Env = turnEnv(l.Env, os.Environ())
 	noModel := h.Info().NoModel
+	// Every agent's CLI gets the turn's key in its environment, whatever the
+	// CLI: one rule (harness.ToolsKeyEnv). Its tool server client reads it
+	// there.
+	if !noModel && childTok != "" {
+		cmd.Env = append(cmd.Env, harness.ToolsKeyEnv+"="+childTok)
+	}
 	if noModel {
 		// A harness with no model runs a command line someone else wrote: it
 		// gets the runner's environment without AgentBus's own variables, so
@@ -1038,17 +1035,26 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		e.cfg.Logf("run.refused agent=%s reason=home_files", t.harness)
 		return nil, refuse(http.StatusBadRequest, why+", so the turn did not start. Fix it on this runner, or change Home files in the cockpit's Settings.")
 	}
-	// The tool server (tool:* rule), for a harness that takes it, unless
-	// the person's own setting for the harness is in the way.
+	// The tool server (tool:* rule), for a harness that takes it, under a
+	// name only this turn uses (harness.NewToolsName), so no server of the
+	// person's is in its way, whatever their config holds.
 	rules := gateway.Rules{Allow: perm.Allow, Ask: perm.Ask, Forbid: perm.Forbid}
+	// Every turn gets it unless the person forbids every tool (tool:*):
+	// control's tool gate decides each call by the same rules, so a policy
+	// that allows one tool only (tool:call_api:GET) still reaches that tool,
+	// and an asked one is held for the person (review P2, 2026-12-06).
 	toolDec, _ := gateway.DecideTool(rules, "tool:*")
-	tools := h.Info().ToolServer && toolDec == gateway.Allow
+	tools := h.Info().ToolServer && toolDec != gateway.Refuse
+	var toolsName string
+	var toolsDir toolsFolder
 	if tools {
-		if why := h.OwnTools(cmd.Env, t.folder); why != "" {
+		var err error
+		if toolsName, err = harness.NewToolsName(); err != nil {
 			tools = false
-			e.cfg.Logf("run.tools session=%s turn=%s left_out=%s", t.session, t.id, why)
+			e.cfg.Logf("run.tools session=%s turn=%s left_out=tools_name", t.session, t.id)
 		}
 	}
+	toolsURL := strings.TrimSuffix(apiURL, "/") + ToolPath
 	// The turn may apply as its token may: agent_api.apply is on. A review's
 	// own changes stay in its copy; it never applies them automatically.
 	apply := perm.AgentAPI.Apply != nil && *perm.AgentAPI.Apply
@@ -1065,17 +1071,16 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	if why != "" {
 		e.cfg.Logf("run.doc session=%s turn=%s left_out=%s", t.session, t.id, why)
 	}
-	askText := askedLine(asked, e.cfg.APIDir != "")
+	askText := askedLine(asked, tools)
 	added := addedContext(doc, hint, askText)
 	hint = joinText(doc, hint, askText)
-	perm = withAPI(perm, e.cfg.APIDir != "")
 	// The gateway decides every shell command of this turn: forbid refused,
 	// ask held for a person, allow run, a command on no list held for a person,
 	// and a command allowed once on an earlier card run this turn only. For
 	// claude and codex alike (gateway/guard.go, gateway/approvals.go); a harness
 	// whose format the guard does not read refuses a turn with forbid or ask
-	// (Harness.Refuse). Set after withAPI, so allow carries the API client.
-	// Only a Sandbox turn is guarded: Copy and Direct have no rules.
+	// (Harness.Refuse). Only a Sandbox turn is guarded: Copy and Direct have
+	// no rules.
 	if t.sandbox {
 		e.turnRules.set(t.session, t.id, perm.Allow, perm.Ask, perm.Forbid, t.allowOnce)
 	}
@@ -1141,13 +1146,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		if t.sandbox {
 			level = WallSandbox
 		}
-		// The turn runs AgentBus's API client from its folder (APIDir, on its
-		// PATH): the one part of AgentBus's own folders it reads but its own.
-		var read []string
-		if e.cfg.APIDir != "" {
-			read = []string{e.cfg.APIDir}
-		}
-		walled = &Wall{Level: level, Folder: t.folder, Keep: keep, Deny: deny, Own: own, Data: data, Read: read, Hide: hide, NoSockets: t.wallNoSockets}
+		walled = &Wall{Level: level, Folder: t.folder, Keep: keep, Deny: deny, Own: own, Data: data, Hide: hide, NoSockets: t.wallNoSockets}
 		// Two facts: the harness's own sandbox is off in any wall; its own
 		// permission checks are off in Copy only, which has no rules.
 		spec.InWall = true
@@ -1161,7 +1160,23 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		e.cfg.Logf("run.own_servers session=%s turn=%s names=%q", t.session, t.id, strings.Join(spec.OwnServers, ","))
 	}
 	if tools {
-		spec.Tools = strings.TrimSuffix(apiURL, "/") + ToolPath
+		spec.Tools, spec.ToolsName = toolsURL, toolsName
+	}
+	// A harness that reads its tool server from a file only gets a folder of
+	// the turn's own for it (harness.ToolsFiler): in the session's cache in
+	// a wall, which hides every other session's cache, else a private temp
+	// folder. Never the person's folder or the copy, so no apply carries it.
+	if tf, ok := h.(harness.ToolsFiler); ok && tools && childTok != "" {
+		if toolsDir, err = writeToolsFiles(tf, spec, childTok, t.cache); err != nil {
+			e.cfg.Logf("run.refused agent=%s reason=tools_files", t.harness)
+			return nil, refuse(http.StatusInternalServerError, "the turn's tool server config could not be written, so the turn did not start")
+		}
+		spec.ToolsDir = toolsDir.path()
+		defer func() {
+			if !started {
+				toolsDir.remove()
+			}
+		}()
 	}
 	// A setting the harness has no way to keep refuses the turn, before
 	// anything is stored (harness.Harness.Refuse).
@@ -1326,9 +1341,6 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	res := &Turn{Session: t.session, ID: t.id, BaseURL: baseURL, done: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
-		if wallDir != "" {
-			_ = os.RemoveAll(wallDir)
-		}
 		// The token stops working once the child's own process exits, before
 		// its output is collected and before the turn's run.ended is
 		// stored: nothing of the turn may read after it.
@@ -1400,6 +1412,17 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			// The session reads open until the next start.
 			e.cfg.Logf("run.unclosed session=%s turn=%s hold=%s reason=store", t.session, t.id, holdID)
 		}
+		// The turn's own folders go once its run.ended is stored: a turn
+		// could fill them, and a tool it left running could keep adding, so
+		// removing them sooner held the token live meanwhile, the local one
+		// and control's, which control refuses from the run.ended on
+		// (review P2, 2026-12-04).
+		if wallDir != "" {
+			_ = os.RemoveAll(wallDir)
+		}
+		if toolsDir.rel != "" {
+			toolsDir.remove()
+		}
 		e.readModels(t.harness, modelsDir)
 		e.runs.release(cmd, t.session)
 		res.end = Ended{ExitCode: code, Stopped: stopped, Unsettled: unsettled}
@@ -1451,16 +1474,6 @@ func (e *Engine) grantsRecord(session string) string {
 		return filepath.Join(e.cfg.HomesMade, session)
 	}
 	return filepath.Join(e.cfg.Homes, session) + ".grants"
-}
-
-// apiProgram is what a turn reads to run agentbus-api: the link and the
-// program it names, one file, never the folder that holds it (which may
-// hold anything, such as a download folder or the data folder).
-func (e *Engine) apiProgram() []string {
-	if e.cfg.APIDir == "" {
-		return nil
-	}
-	return []string{filepath.Join(e.cfg.APIDir, APIClient)}
 }
 
 // setEnv is env with each of set's variables in place of any earlier value.
@@ -1626,14 +1639,6 @@ func commandLimit(h harness.Harness, t harness.Turn) string {
 	return ""
 }
 
-func withAPI(perm settings.Policy, api bool) settings.Policy {
-	if !api {
-		return perm
-	}
-	perm.Allow = append(append([]string(nil), perm.Allow...), APIClient)
-	return perm
-}
-
 // askedBy is the turn that asked for this one, from its origin; nil for a
 // turn the person started, or one that delivers a result.
 func askedBy(o *event.Origin) *event.Origin {
@@ -1643,24 +1648,23 @@ func askedBy(o *event.Origin) *event.Origin {
 	return o
 }
 
-// askedLine tells an asked agent where it was asked from and how to read
-// that session's changes, which its own folder may not hold: a new session
-// gets a copy of the person's folder. "" for a turn nobody asked for. Its
-// token may always read its own request tree.
-func askedLine(asked *event.Origin, client bool) string {
+// askedLine tells an asked agent where it was asked from and, with tools,
+// how to read that session's changes through call_api, which its own folder
+// may not hold: a new session gets a copy of the person's folder. "" for a
+// turn nobody asked for. Its token may always read its own request tree.
+func askedLine(asked *event.Origin, tools bool) string {
 	if asked == nil {
 		return ""
 	}
-	get := `agentbus-api GET "%s"`
-	if !client {
-		get = `curl -s -H "Authorization: Bearer $AGENTBUS_TOKEN" "$AGENTBUS_URL%s"`
+	who := "Another agent asked for this work, from session " + asked.Session + ", turn " + asked.Turn + "."
+	if !tools {
+		return who
 	}
+	get := `call_api GET "%s"`
 	changes := fmt.Sprintf(get, "/api/v0/turns/"+asked.Turn+"/changes?session="+asked.Session)
 	list := fmt.Sprintf(get, "/api/v0/turns?session="+asked.Session)
-	return "Another agent asked for this work, from session " + asked.Session + ", turn " + asked.Turn +
-		" (also in AGENTBUS_ASKED_BY_SESSION and AGENTBUS_ASKED_BY_TURN, and in your own turn's origin in " +
-		fmt.Sprintf(get, "/api/v0/turns") + "). Your folder may not hold its changes. " +
-		"To read what that turn changed, with each file's diff, run:\n" + changes +
+	return who + " Your own turn's origin says so too (" + fmt.Sprintf(get, "/api/v0/turns") + "). Your folder may not hold its changes. " +
+		"To read what that turn changed, with each file's diff, use:\n" + changes +
 		"\nIts changes are empty while that turn still runs; read it again once its state is no longer running. " +
 		"That session's earlier turns: " + list
 }
@@ -1668,9 +1672,6 @@ func askedLine(asked *event.Origin, client bool) string {
 // ToolPath is control's tool server, under a turn's API address: the API as
 // agentbus MCP tools over MCP (api/mcp.go), for [agent_api] tools.
 const ToolPath = "/api/v0/mcp"
-
-// APIClient is the name of the API client on a turn's PATH (Config.APIDir).
-const APIClient = settings.APIClient
 
 // OutputGrace is how long a run waits for its child's output after the child
 // exits, for a process the child left behind that keeps it open, unless
@@ -1952,4 +1953,58 @@ func resumeElsewhere(clean, personal, nowOwn, lastOwn bool) bool {
 	nowClean := clean || !personal
 	lastClean := clean && !lastOwn
 	return nowClean != lastClean
+}
+
+// toolsFolder is a turn's own folder for its tool server files
+// (harness.ToolsFiler): rel inside base, both made and removed through an
+// os.Root opened at base, so no link a turn put on the way is followed.
+type toolsFolder struct{ base, rel string }
+
+func (f toolsFolder) path() string { return filepath.Join(f.base, f.rel) }
+
+// remove takes the folder away, through base, never through a link.
+func (f toolsFolder) remove() {
+	if r, err := os.OpenRoot(f.base); err == nil {
+		_ = r.RemoveAll(f.rel)
+		r.Close()
+	}
+}
+
+// writeToolsFiles makes a folder of the turn's own and writes h's tool server
+// files there (harness.ToolsFiler), each 0600 in folders of 0700. cache is
+// the session's own cache folder in a wall, or "" for the system's temp
+// folder. A walled turn can write its cache, and may have put a link there
+// or in its place, so every step goes through an os.Root opened at the
+// cache's parent, which no turn writes: a link out of it is refused, never
+// followed (review P1, 2026-12-06: a cache swapped for a link to a project
+// folder would have taken the file there). On an error nothing is left
+// behind.
+func writeToolsFiles(h harness.ToolsFiler, t harness.Turn, key, cache string) (toolsFolder, error) {
+	f := toolsFolder{base: os.TempDir(), rel: "agentbus-tools-" + randomHex(8)}
+	if cache != "" {
+		f = toolsFolder{base: filepath.Dir(cache), rel: filepath.Join(filepath.Base(cache), "agentbus-tools-"+randomHex(8))}
+	}
+	r, err := os.OpenRoot(f.base)
+	if err != nil {
+		return toolsFolder{}, err
+	}
+	defer r.Close()
+	if err := r.MkdirAll(filepath.Dir(f.rel), 0o700); err != nil {
+		return toolsFolder{}, err
+	}
+	if err := r.Mkdir(f.rel, 0o700); err != nil {
+		return toolsFolder{}, err
+	}
+	t.ToolsDir = f.path()
+	for name, b := range h.ToolsFiles(t, key) {
+		p := filepath.Join(f.rel, filepath.FromSlash(name))
+		if err = r.MkdirAll(filepath.Dir(p), 0o700); err == nil {
+			err = r.WriteFile(p, b, 0o600)
+		}
+		if err != nil {
+			_ = r.RemoveAll(f.rel)
+			return toolsFolder{}, err
+		}
+	}
+	return f, nil
 }

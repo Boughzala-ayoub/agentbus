@@ -11,12 +11,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/testwait"
 )
 
@@ -42,12 +44,68 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakePost sends body to $AGENTBUS_URL+path with the agent's own token and
-// writes "<status> <body>" to out, when out is set.
+// fakeAPI is the service's address, as the fake agent's harness was given its
+// tool server (claude's --mcp-config, codex's -c url or opencode's run
+// config), and the turn's own key from its environment (harness.ToolsKeyEnv),
+// which every agent's CLI gets. A turn's environment holds no AGENTBUS_URL
+// since 0.6.12. The fake calls the API over HTTP with that key, as its tool
+// server client would: its rights are the key's either way.
+func fakeAPI() (base, tok string) {
+	const server = "/api/v0/mcp"
+	args := os.Args[1:]
+	for i, a := range args {
+		if a == "--mcp-config" && i+1 < len(args) {
+			var cfg struct {
+				MCPServers map[string]struct {
+					URL     string            `json:"url"`
+					Headers map[string]string `json:"headers"`
+				} `json:"mcpServers"`
+			}
+			if json.Unmarshal([]byte(args[i+1]), &cfg) == nil {
+				for name, s := range cfg.MCPServers {
+					if toolsName.MatchString(name) {
+						return strings.TrimSuffix(s.URL, server), os.Getenv(harness.ToolsKeyEnv)
+					}
+				}
+			}
+		}
+		if m := codexToolsURL.FindStringSubmatch(a); m != nil {
+			v := m[1]
+			var u string
+			json.Unmarshal([]byte(v), &u)
+			return strings.TrimSuffix(u, server), os.Getenv(harness.ToolsKeyEnv)
+		}
+	}
+	var oc struct {
+		MCP map[string]struct {
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcp"`
+	}
+	if json.Unmarshal([]byte(os.Getenv("OPENCODE_CONFIG_CONTENT")), &oc) == nil {
+		for name, s := range oc.MCP {
+			if toolsName.MatchString(name) {
+				return strings.TrimSuffix(s.URL, server), os.Getenv(harness.ToolsKeyEnv)
+			}
+		}
+	}
+	return "", ""
+}
+
+// toolsName is a turn's own name for the tool server (harness.NewToolsName).
+var toolsName = regexp.MustCompile(`^agentbus_[0-9a-f]{8}$`)
+
+// codexToolsURL is codex's -c for the tool server's address, under a turn's
+// own name.
+var codexToolsURL = regexp.MustCompile(`^mcp_servers\.agentbus_[0-9a-f]{8}\.url=(.*)$`)
+
+// fakePost sends body to the service's path with the agent's own token
+// (fakeAPI) and writes "<status> <body>" to out, when out is set.
 func fakePost(path, body, out string) {
-	req, _ := http.NewRequest("POST", os.Getenv("AGENTBUS_URL")+path, strings.NewReader(body))
+	base, tok := fakeAPI()
+	req, _ := http.NewRequest("POST", base+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+os.Getenv("AGENTBUS_TOKEN"))
+	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return
@@ -269,9 +327,9 @@ func fakeAgent() {
 	// over it that delivers its turns' replies to this session (POST
 	// /api/v0/ons), then start the asked turn in it (POST /api/v0/turns).
 	// With AGENTBUS_FAKE_ASK_BARE=1 it registers no on: only the session and
-	// the turn, as an agent asks by hand through agentbus-api.
+	// the turn, as an agent asks by hand through call_api.
 	if b := os.Getenv("AGENTBUS_FAKE_ASK"); b != "" && len(os.Args) > 1 && os.Args[len(os.Args)-1] == "ask someone" {
-		url, tok := os.Getenv("AGENTBUS_URL"), os.Getenv("AGENTBUS_TOKEN")
+		url, tok := fakeAPI()
 		sreq, _ := http.NewRequest("POST", url+"/api/v0/sessions", strings.NewReader("{}"))
 		sreq.Header.Set("Content-Type", "application/json")
 		sreq.Header.Set("Authorization", "Bearer "+tok)
@@ -310,7 +368,7 @@ func fakeAgent() {
 	}
 	// A turn whose prompt is "follow up" starts a second turn, prompt "again",
 	// in the session an earlier ask opened (read from AGENTBUS_FAKE_ASKED),
-	// with its own token, as an agent follows up by hand through agentbus-api.
+	// with its own token, as an agent follows up by hand through call_api.
 	if p := os.Getenv("AGENTBUS_FAKE_ASKED"); p != "" && len(os.Args) > 1 && os.Args[len(os.Args)-1] == "follow up" {
 		var first struct {
 			Session string `json:"session"`
@@ -334,7 +392,7 @@ func fakeAgent() {
 		}
 	}
 	// With AGENTBUS_FAKE_MCP, one tools/call to control's tool server
-	// ($AGENTBUS_URL/api/v0/mcp) with its own token, as Claude Code calls an
+	// (fakeAPI's /api/v0/mcp) with its own token, as Claude Code calls an
 	// AgentBus tool: the value is the call's params. "<status> <body>" goes to
 	// AGENTBUS_FAKE_MCP_OUT. With AGENTBUS_FAKE_MCP_PROMPT set, only a turn
 	// whose prompt (the last argument) is that text calls it, so a delivered
@@ -357,7 +415,7 @@ func fakeAgent() {
 		fakePost("/api/v0/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":`+p+`}`, os.Getenv("AGENTBUS_FAKE_MCP2_OUT"))
 	}
 	// With AGENTBUS_FAKE_POST ("<path> <JSON body>"), one POST to control's
-	// API with its own token, as agentbus-api sends it. "<status> <body>"
+	// API with its own token, as call_api sends it. "<status> <body>"
 	// goes to AGENTBUS_FAKE_POST_OUT. With AGENTBUS_FAKE_POST_SESSION, a file,
 	// its content replaces @session@ in the body: a session the test made
 	// after the runner started.
@@ -452,7 +510,8 @@ func fakeAgent() {
 	// arguments, environment and folder.
 	if p := os.Getenv("AGENTBUS_FAKE_OUT"); p != "" {
 		cwd, _ := os.Getwd()
-		b, _ := json.Marshal(fakeReport{Args: os.Args[1:], Env: os.Environ(), Cwd: cwd, Seen: seen})
+		base, tok := fakeAPI()
+		b, _ := json.Marshal(fakeReport{Args: os.Args[1:], Env: os.Environ(), Cwd: cwd, Seen: seen, ToolsBase: base, ToolsToken: tok})
 		os.WriteFile(p+".tmp", b, 0o600)
 		os.Rename(p+".tmp", p) // whole or absent, never half written
 	}
@@ -671,4 +730,8 @@ type fakeReport struct {
 	Env  []string `json:"env"`
 	Cwd  string   `json:"cwd"`
 	Seen []string `json:"seen,omitempty"` // AGENTBUS_FAKE_HOME: what earlier turns left
+	// ToolsBase and ToolsToken are the service's address and the turn's
+	// token as its harness was handed them for its tool server (fakeAPI).
+	ToolsBase  string `json:"tools_base,omitempty"`
+	ToolsToken string `json:"tools_token,omitempty"`
 }

@@ -102,10 +102,6 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == wall.StartArg {
 		wall.Start(os.Args[2:])
 	}
-	// Run as agentbus-api (the link apiLink makes), it is the API client.
-	if filepath.Base(os.Args[0]) == engine.APIClient {
-		os.Exit(apiCall(os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
-	}
 	// Not root on Linux, up and runner run in a namespace of their own
 	// (userns_linux.go).
 	if code, done := userns(os.Args[1:], os.Getenv, os.Stderr); done {
@@ -124,7 +120,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return 2
 	}
 	if args[0] == "api" {
-		return apiCall(args[1:], getenv, os.Stdin, stdout, stderr)
+		fmt.Fprintln(stderr, apiRetired)
+		return 2
 	}
 	if args[0] == "connect" {
 		fmt.Fprintln(stderr, connectRemoved)
@@ -344,8 +341,7 @@ type config struct {
 	// its own (harness.Providers). Tests point them at fakes.
 	providers map[string]*url.URL
 	logf      func(string, ...any)
-	// self is this program's path, which agentbus-api links to
-	// (apiLink). Empty tells turns to use curl.
+	// self is this program's path, which up starts its built-in runner as.
 	self string
 
 	// For runs. Nil means the process's own: os.Getenv, os.Environ and
@@ -570,7 +566,6 @@ func start(c config) (*service, error) {
 	// The data folder's own files, which no turn may edit: a turn that could
 	// would raise its own limits, or read a token.
 	protect := cfgStore.Protected()
-	protect = append(protect, apiLinkOf(c.home))
 	// Control keeps the keys set in Settings there, and the token files a
 	// Connect kept before 0.6.11: no turn edits them either.
 	subs := subscriptionStore(c.home)
@@ -959,7 +954,7 @@ func start(c config) (*service, error) {
 		}
 		eng, err = engine.New(engine.Config{Store: st, BaseURL: baseURL, ReplayBase: replayBase, AgentName: agentName, Homes: homes, HomesMade: filepath.Join(c.home, homesMadeDir), Personal: c.builtin != nil,
 			Wall: copyWall(c.lookPath), WallEnv: wall.Environ, WallDeny: wallDeny, WallFiles: filepath.Join(c.home, wallFilesDir),
-			Settings: cfgStore, Protect: protect, APIDir: apiLink(apiDirOf(c.home), c.self, svcLog), Wire: runWire(c.getenv, c.environ, c.lookPath), RunGrace: c.runGrace, Logf: svcLog.Printf,
+			Settings: cfgStore, Protect: protect, Wire: runWire(c.getenv, c.environ, c.lookPath), RunGrace: c.runGrace, Logf: svcLog.Printf,
 			RunLog: func(session string, data []byte) {
 				// The session id is the service's own hex, so it is a plain
 				// file name.
@@ -1732,8 +1727,10 @@ const (
 	oldHomesDir = "homes"
 )
 
-// apiDir holds the link to AgentBus's API client a turn runs (apiLink), in
-// the copies folder, which a Copy turn's wall reads.
+// apiDir held the link to AgentBus's API client a turn ran, agentbus-api, in
+// the copies folder, until 0.6.12, when agents came to reach AgentBus through
+// tools only. Nothing reads it now; turnFolders still makes it, so a start
+// never takes the name for something else.
 const apiDir = ".bin"
 
 // homesMadeDir is where, in the data folder, the runner records each
@@ -1751,13 +1748,6 @@ func apiDirOf(home string) string {
 	workdir, _ := copyDirs(home)
 	return filepath.Join(workdir, apiDir)
 }
-
-// apiLinkOf is the API client's link apiLink makes for data folder home. It
-// is protected as the data folder's own files are: it is on every turn's
-// PATH, and a turn that edited it would write through it into the program it
-// names. It is beside the data folder, not in it, so the settings' list of
-// the data folder's files does not hold it.
-func apiLinkOf(home string) string { return filepath.Join(apiDirOf(home), engine.APIClient) }
 
 // turnFolders makes the folders beside the copies that a turn uses, the
 // sessions' homes and the API client's folder, before any turn runs, moves

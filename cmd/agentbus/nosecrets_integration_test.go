@@ -156,6 +156,17 @@ func startNoSecrets(t *testing.T) *noSecretsSetup {
 	return ns
 }
 
+// reportOf is the fake agent's report.
+func reportOf(t *testing.T, report string) fakeReport {
+	t.Helper()
+	var rep fakeReport
+	b, err := os.ReadFile(report)
+	if err != nil || json.Unmarshal(b, &rep) != nil {
+		t.Fatalf("no report: %v", err)
+	}
+	return rep
+}
+
 func envOf(t *testing.T, report string) map[string]string {
 	t.Helper()
 	var rep fakeReport
@@ -239,7 +250,7 @@ func TestRunnerHoldsNoKey(t *testing.T) {
 	// The running turn's token is a turn token: it never reads the
 	// subscriptions. It may read the policy, its owner's brakes, but never
 	// change it (O2.3, limit 3).
-	agentTok := envOf(t, ns.report)["AGENTBUS_TOKEN"]
+	agentTok := reportOf(t, ns.report).ToolsToken
 	if code, _ := getAPI(t, ns.server, agentTok, "/api/v0/subscriptions"); code != http.StatusForbidden {
 		t.Fatalf("a turn token on /api/v0/subscriptions: %d", code)
 	}
@@ -251,10 +262,12 @@ func TestRunnerHoldsNoKey(t *testing.T) {
 	// AB_TEST_OR_KEY stays in env. settingsEnvOf has both.
 	env := settingsEnvOf(t, ns.report)
 	placeholder := env["ANTHROPIC_AUTH_TOKEN"]
-	turnTok := env["AGENTBUS_TOKEN"]
+	rep := reportOf(t, ns.report)
+	turnTok := rep.ToolsToken
 	if !strings.HasPrefix(placeholder, jobs.StandInPrefix) || env["AB_TEST_OR_KEY"] != placeholder ||
-		!strings.HasPrefix(turnTok, jobs.TokenPrefix) || env["AGENTBUS_URL"] != "http://"+ns.server.addr {
-		t.Fatalf("the agent's credential and API: %q %q %q %q", placeholder, env["AB_TEST_OR_KEY"], env["AGENTBUS_TOKEN"], env["AGENTBUS_URL"])
+		!strings.HasPrefix(turnTok, jobs.TokenPrefix) || rep.ToolsBase != "http://"+ns.server.addr || env["AGENTBUS_TOKEN"] != turnTok || env["AGENTBUS_URL"] != "" {
+		t.Fatalf("the agent's credential and API: stand-in %v, tool server %q, its key is the turn's %v, AGENTBUS_URL %q",
+			strings.HasPrefix(placeholder, jobs.StandInPrefix) && env["AB_TEST_OR_KEY"] == placeholder, rep.ToolsBase, env["AGENTBUS_TOKEN"] == turnTok && turnTok != "", env["AGENTBUS_URL"])
 	}
 	b, _ := os.ReadFile(ns.report)
 	if strings.Contains(string(b), "fake-openrouter-key-for-tests") {

@@ -41,7 +41,7 @@ func askEnvWith(t *testing.T, perm string) (*env, string) {
 	// The fake waits for its release, or for the test's end.
 	script := `for a; do p="$a"; done; echo '{"type":"result","session_id":"sid-'$$'"}'; ` +
 		`case "$p" in "[AgentBus]"*) printf '%s' "$p" > "$D/delivered-$$"; exit 0;; quick|"Review a change"*|"Review the changes"*) exit 0;; esac; ` +
-		`printf '%s\n' "$@" > "$D/args-$p"; env > "$D/env-$p.tmp"; pwd > "$D/pwd-$p.tmp"; mv "$D/pwd-$p.tmp" "$D/pwd-$p"; mv "$D/env-$p.tmp" "$D/env-$p"; ` +
+		`printf '%s\n' "$@" > "$D/args-$p"; ` + copyTools("tools-$p") + `env > "$D/env-$p.tmp"; pwd > "$D/pwd-$p.tmp"; mv "$D/pwd-$p.tmp" "$D/pwd-$p"; mv "$D/env-$p.tmp" "$D/env-$p"; ` +
 		holdUntil(`$D/release-$p`)
 	wire := func(agent, baseURL string, _ run.Access) (run.Launch, error) {
 		return run.Launch{Path: "/bin/sh", Args: []string{"-c", script, "sh"},
@@ -62,7 +62,8 @@ func (e *env) firstTurn(t *testing.T, folder, agent, prompt string, sandbox bool
 	return startTurn(t, e, fmt.Sprintf(`{"session":%q,"agent":%q,"prompt":%q}`, sess, agent, prompt))
 }
 
-// tokenOf waits for the turn with this prompt and returns its token.
+// tokenOf waits for the turn with this prompt and returns its token, from
+// the tool server config the fake agent copied: its environment holds none.
 func tokenOf(t *testing.T, dir, prompt string) string {
 	t.Helper()
 	p := filepath.Join(dir, "env-"+prompt)
@@ -75,10 +76,14 @@ func tokenOf(t *testing.T, dir, prompt string) string {
 	if strings.Contains(string(b), token) {
 		t.Fatal("the main token reached the child")
 	}
-	for _, kv := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(kv, "AGENTBUS_TOKEN="); ok {
-			return v
-		}
+	vars := map[string]string{}
+	for _, kv := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		k, v, _ := strings.Cut(kv, "=")
+		vars[k] = v
+	}
+	noTurnVars(t, vars)
+	if tok, _ := toolsOf(t, filepath.Join(dir, "tools-"+prompt)); tok != "" {
+		return tok
 	}
 	t.Fatalf("turn %q has no token", prompt)
 	return ""
@@ -1194,10 +1199,10 @@ func TestAskFromAWorktree(t *testing.T) {
 	release(dir, "child")
 }
 
-// An asked agent is told where it was asked from: the asking session and
-// turn in its environment, and a line in its instructions. With its own
-// token it reads what the asking turn changed, once that turn has ended,
-// although its own copy does not hold the change.
+// An asked agent is told where it was asked from, in a line of its
+// instructions and in its own turn's origin; its environment holds nothing
+// of it (0.6.12). With its own token it reads what the asking turn changed,
+// once that turn has ended, although its own copy does not hold the change.
 func TestAskedAgentReadsTheAskersChanges(t *testing.T) {
 	e, dir := askEnv(t)
 	folder := t.TempDir()
@@ -1211,17 +1216,17 @@ func TestAskedAgentReadsTheAskersChanges(t *testing.T) {
 	// the child reads both once it runs.
 	release(dir, "root")
 	childTok := tokenOf(t, dir, "child")
-	b, _ := os.ReadFile(filepath.Join(dir, "env-child"))
-	for _, want := range []string{"AGENTBUS_ASKED_BY_SESSION=" + root.Session + "\n", "AGENTBUS_ASKED_BY_TURN=" + root.Turn + "\n"} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("the child's environment lacks %q", want)
-		}
+	if b, _ := os.ReadFile(filepath.Join(dir, "env-child")); strings.Contains(string(b), "AGENTBUS_ASKED_BY") {
+		t.Error("the child's environment names who asked")
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args-child"))
-	// The line points the agent at the changes route through agentbus-api (curl
-	// form here, no API client on PATH in the test), not at a turn_changes tool.
-	if want := "/api/v0/turns/" + root.Turn + "/changes?session=" + root.Session; !strings.Contains(string(args), want) {
-		t.Errorf("the child's instructions do not name %s: %s", want, args)
+	// The line names who asked and points the agent at the changes route
+	// through call_api.
+	for _, want := range []string{"from session " + root.Session + ", turn " + root.Turn,
+		`call_api GET "/api/v0/turns/` + root.Turn + "/changes?session=" + root.Session} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("the child's instructions do not name %s: %s", want, args)
+		}
 	}
 	// The asked agent shares the asker's copy (his decision, 2026-11-21), so it
 	// reads the asker's uncommitted edit directly, in the same folder.

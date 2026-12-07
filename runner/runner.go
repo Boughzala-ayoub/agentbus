@@ -1752,7 +1752,7 @@ func (r *Runner) prepare(ctx context.Context, at *attempt) *queue.Result {
 	switch {
 	// B15: no review workspace recipe. A review is a normal turn, so it runs in
 	// a fresh copy of the folder like any asked turn and reads the reviewed
-	// turn's diff through agentbus-api, not from a copy of its workspace.
+	// turn's diff through its call_api tool, not from a copy of its workspace.
 	case sp.Repo != "" || sp.RepoRef != "":
 		repo, ok := r.folderPath(sp.Repo, sp.RepoRef, sp.Machine)
 		if !ok {

@@ -36,6 +36,8 @@ type Harness struct {
 	Access []AccessOption `json:"access" doc:"Each way the harness can reach a model, in the order a form shows them."`
 	// AlwaysOff is the registry's Info.AlwaysOff, as data for the Agents tab.
 	AlwaysOff []AlwaysOff `json:"always_off" doc:"What of the harness's own AgentBus turns off on every turn, in Direct, Copy and Sandbox alike. No setting changes it. Empty when it turns nothing off."`
+	// Tools is the registry's Info.ToolServer.
+	Tools bool `json:"tools" doc:"True when its turns get AgentBus's tools (ask_agent, review_turn, run_command, call_api), the only way an agent reaches AgentBus. False: its turns still answer and their replies reach whoever asked, but they cannot ask, review or read the record, so it cannot be a reviewer."`
 }
 
 // AlwaysOff is one thing of a harness's own that every turn has off.
@@ -92,7 +94,7 @@ func (a *API) listHarnesses(w http.ResponseWriter, r *http.Request) {
 	list := make([]Harness, 0, len(harness.All())+len(harness.Planned()))
 	for _, h := range harness.All() {
 		info := h.Info()
-		ag := Harness{Name: info.Name, Label: info.Label, Access: accessOptions(info), Runners: []RunnerHarness{}, AlwaysOff: alwaysOff(info)}
+		ag := Harness{Name: info.Name, Label: info.Label, Access: accessOptions(info), Runners: []RunnerHarness{}, AlwaysOff: alwaysOff(info), Tools: info.ToolServer}
 		now := a.cfg.Now()
 		for _, rn := range runners {
 			for _, row := range rn.Caps.CLIs {
@@ -114,7 +116,7 @@ func (a *API) listHarnesses(w http.ResponseWriter, r *http.Request) {
 		list = append(list, ag)
 	}
 	for _, p := range harness.Planned() {
-		list = append(list, Harness{Name: p.Name, Label: p.Label, Disabled: true, Access: []AccessOption{}, Runners: []RunnerHarness{}, AlwaysOff: alwaysOff(p)})
+		list = append(list, Harness{Name: p.Name, Label: p.Label, Disabled: true, Access: []AccessOption{}, Runners: []RunnerHarness{}, AlwaysOff: alwaysOff(p), Tools: p.ToolServer})
 	}
 	writeJSON(w, http.StatusOK, HarnessList{list})
 }

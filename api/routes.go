@@ -73,7 +73,7 @@ type route struct {
 	// wrappable marks a route a person may build a CUSTOM tool on, though it
 	// ships no default tool of its own. The read routes set it: read-only turns
 	// and the default read-tool copies retired in 0.6 (B12, reading is done
-	// through agentbus-api), but a route safe to serve as a tool stays open to a
+	// through call_api), but a route safe to serve as a tool stays open to a
 	// custom tool. A route that ships a default tool is wrappable regardless.
 	wrappable bool
 	serve     func(a *API, w http.ResponseWriter, r *http.Request, id string)
@@ -211,7 +211,7 @@ var routes = slices.Concat([]route{
 		// B15: ask_agent is no longer a tool on this route; it is a default app
 		// (apps.go, askAgentApp) that opens a session, whose opening registers
 		// the on over it (reportToOpener), then calls this operation (startTurn). The route stays —
-		// the app and an agent's own agentbus-api both call it — but ships no
+		// the app and an agent's own call_api both call it — but ships no
 		// tool of its own. "A turn is a turn." It stays wrappable, so a person
 		// may still build a custom tool (or app step) on it. Its delivery field
 		// was removed in 0.6.8 (410): no shortcuts in the API.
@@ -892,7 +892,8 @@ var routes = slices.Concat([]route{
 		summary: "Call the API as tools",
 		doc: "The operations an agent uses, as tools, over the Model Context Protocol: stateless Streamable HTTP, one JSON-RPC message per POST, answered as JSON. " +
 			"A turn's harness is pointed here with the turn's own token, so its agent sees the apps it may call, such as ask_agent, as tools of its own. " +
-			"Reading the record (turns, diffs, sessions, saved agents) and starting, reviewing, applying or stopping work are the API's own routes, reached with agentbus-api, not tools.\n\n" +
+			"Reading the record (turns, diffs, sessions, saved agents), applying and stopping are the API's own routes, which an agent calls with the call_api tool: one call it names by method, path and body, with its own token. " +
+			"A GET runs; any other method is decided by the rules as any tool is, by the names call_api and call_api:<METHOD>. Its reply is cut at 64 KiB, with a note naming, for a GET, the from argument that reads the next part; a write is never called again.\n\n" +
 			"tools/list answers the tools the token may call: a turn token's under [agent_api] in the settings. " +
 			"The list is discovery only. tools/call sends the operation it names through this API with the same token, so it is refused, limited and answered exactly as that HTTP call is. " +
 			"A tool's answer is the operation's JSON; one that failed is an error result that starts with its HTTP status. " +
@@ -1026,7 +1027,7 @@ func (a *API) self(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // Methods is every HTTP method the client API's routes take, in the order
-// the route table first names them. agentbus-api accepts exactly these.
+// the route table first names them.
 func Methods() []string {
 	var out []string
 	for i := range routes {

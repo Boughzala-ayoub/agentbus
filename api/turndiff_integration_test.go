@@ -35,7 +35,7 @@ func diffEnv(t *testing.T, perm string) (*env, string) {
 		`case "$p" in ` +
 		`edit1) printf 'one\nTWO\n' > a.txt; echo new > b.txt; rm -f gone.txt;; ` +
 		`edit2) printf 'one\nthree\n' > a.txt;; ` +
-		`hold) env > "$D/env-hold.tmp"; mv "$D/env-hold.tmp" "$D/env-hold"; ` +
+		`hold) ` + copyTools("tools-hold") + `env > "$D/env-hold.tmp"; mv "$D/env-hold.tmp" "$D/env-hold"; ` +
 		holdUntil(`$D/release-hold`) + `;; ` +
 		`esac`
 	wire := func(agent, baseURL string, _ run.Access) (run.Launch, error) {

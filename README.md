@@ -138,9 +138,9 @@ turn's commands did outside the copy is shown in the turn view; it is not undone
 | Every model call recorded | yes | yes | yes | yes | no model calls |
 | AgentBus builds each turn's history (own replay) | yes | yes | yes | no: the vendor's own resume | not needed |
 | A note reaches a running turn | yes | yes | yes | at the next turn's start | no |
-| Can ask other agents, review, run_command | yes | yes | yes | yes | no |
-| Can be the reviewer (review_turn) | yes | yes | yes | yes | no: it has no model to read a turn |
-| Known limits | chained commands can be blocked by its own rules in Sandbox; its Chrome browser does not run, since it needs the tool's own sign-in | a Sandbox turn whose rules forbid edits is refused | gets no instructions or AgentBus tools (it reaches the API through `agentbus-api`); a turn with forbidden or asked commands is refused; a command on no list is refused, not held; below a git repository's root it runs without edits, since OpenCode would edit the whole repository | gets no instructions; a turn with forbidden commands is refused; it cannot turn off its own subagents | runs one command line; an agent starts one with run_command, you with a "!" line |
+| Can ask other agents, review, run_command | yes | yes | yes | no: agy takes AgentBus's tools from no per-turn setting | no |
+| Can be the reviewer (review_turn) | yes | yes | yes | no: it cannot read the changes without AgentBus's tools | no: it has no model to read a turn |
+| Known limits | chained commands can be blocked by its own rules in Sandbox; its Chrome browser does not run, since it needs the tool's own sign-in | a Sandbox turn whose rules forbid edits is refused | gets no instructions, only AgentBus's tools; a turn with forbidden or asked commands is refused; a command on no list is refused, not held; below a git repository's root it runs without edits, since OpenCode would edit the whole repository | gets no instructions and no AgentBus tools, so it cannot ask, review or read the record; a turn with forbidden commands is refused; it cannot turn off its own subagents | runs one command line; an agent starts one with run_command, you with a "!" line |
 
 ## Logins and keys
 

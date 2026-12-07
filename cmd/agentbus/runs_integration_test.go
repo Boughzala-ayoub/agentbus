@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,7 +233,7 @@ func TestRunSetsBaseURLInChildOnlyAndClosesWithExitCode(t *testing.T) {
 		t.Fatalf("--settings %q, want it to carry the gateway %q", s, base)
 	}
 	// The prompt comes last, after --, so a prompt shaped like a flag stays a prompt.
-	want := "--settings SETTINGS -p --output-format json --append-system-prompt HINT --allowedTools EDIT,Bash,mcp__agentbus --mcp-config MCP --no-chrome --disallowedTools PROTECT,Task,Agent,Workflow,ListAgents,SendMessage --model haiku -- --dangerously-skip-permissions hello"
+	want := "--settings SETTINGS -p --output-format json --append-system-prompt HINT --allowedTools EDIT,Bash,mcp__NAME --mcp-config MCP --no-chrome --disallowedTools PROTECT,Task,Agent,Workflow,ListAgents,SendMessage --model haiku -- --dangerously-skip-permissions hello"
 	if got := argsOf(t, r.Args, id); got != want {
 		t.Fatalf("child args %q, want %q", got, want)
 	}
@@ -243,14 +245,18 @@ func TestRunSetsBaseURLInChildOnlyAndClosesWithExitCode(t *testing.T) {
 	if strings.Contains(all, tok) {
 		t.Fatal("the token reached the child")
 	}
-	// The turn's own token, and the service's address, for reading its
-	// session's history.
-	if u, _ := envValue(r.Env, "AGENTBUS_URL"); u != "http://"+svc.addr {
-		t.Errorf("child AGENTBUS_URL %q, want http://%s", u, svc.addr)
+	// The turn's own token for its tool server, in its environment as every
+	// agent's key is (harness.ToolsKeyEnv), and no address of the service
+	// there (0.6.12).
+	if r.ToolsBase != "http://"+svc.addr {
+		t.Errorf("child's tool server at %q, want http://%s", r.ToolsBase, svc.addr)
 	}
 	// Control's, which its model calls carry to up's relay too.
-	if v, _ := envValue(r.Env, "AGENTBUS_TOKEN"); !strings.HasPrefix(v, jobs.TokenPrefix) || v == tok {
-		t.Errorf("child AGENTBUS_TOKEN is not a turn token (%d bytes)", len(v))
+	if v := r.ToolsToken; !strings.HasPrefix(v, jobs.TokenPrefix) || v == tok {
+		t.Errorf("child's tool server token is not a turn token (%d bytes)", len(v))
+	}
+	if _, ok := envValue(r.Env, "AGENTBUS_URL"); ok {
+		t.Error("the child's environment holds AGENTBUS_URL")
 	}
 }
 
@@ -367,12 +373,16 @@ func TestRunReadOnlyRetired(t *testing.T) {
 		agent string
 		want  string // with BASE for the session's base URL
 	}{
-		{"claude", "--settings SETTINGS -p --output-format json --append-system-prompt HINT --allowedTools EDIT,Bash,mcp__agentbus --mcp-config MCP --no-chrome --disallowedTools PROTECT,Task,Agent,Workflow,ListAgents,SendMessage -- hi"},
-		{"codex", codexOwnArgs + ` exec --skip-git-repo-check --json --sandbox workspace-write -c developer_instructions=HINT -c mcp_servers.agentbus.url=TOOLS -c mcp_servers.agentbus.bearer_token_env_var="AGENTBUS_TOKEN" -c sandbox_workspace_write.network_access=true --disable apps --disable plugins -c agents.enabled=false --disable multi_agent --disable multi_agent_v2 -- hi`},
+		{"claude", "--settings SETTINGS -p --output-format json --append-system-prompt HINT --allowedTools EDIT,Bash,mcp__NAME --mcp-config MCP --no-chrome --disallowedTools PROTECT,Task,Agent,Workflow,ListAgents,SendMessage -- hi"},
+		{"codex", codexOwnArgs + ` exec --skip-git-repo-check --json --sandbox workspace-write -c developer_instructions=HINT -c mcp_servers.NAME.url=TOOLS -c mcp_servers.NAME.bearer_token_env_var="AGENTBUS_TOKEN" -c sandbox_workspace_write.network_access=true --disable apps --disable plugins -c agents.enabled=false --disable multi_agent --disable multi_agent_v2 -- hi`},
 	} {
 		for _, readOnly := range []any{nil, true, false} {
 			report := filepath.Join(t.TempDir(), "report")
 			t.Setenv("AGENTBUS_FAKE_OUT", report)
+			// The fake runs until its report is read, so the turn is seen
+			// running: one that exits at once can end between two polls.
+			release := filepath.Join(t.TempDir(), "go")
+			t.Setenv("AGENTBUS_FAKE_WAIT", release)
 			// Direct: no permission rules reach the harness (rules apply only
 			// in Sandbox), so the tool server is on whatever tool:* says.
 			body := map[string]any{"agent": tc.agent, "folder": t.TempDir(), "isolate": false, "prompt": "hi"}
@@ -385,8 +395,11 @@ func TestRunReadOnlyRetired(t *testing.T) {
 			if got := argsOf(t, rep.Args, out["session"].(string)); got != want {
 				t.Errorf("%s read_only %v: args %q, want %q", tc.agent, readOnly, got, want)
 			}
-			if v, _ := envValue(rep.Env, "AGENTBUS_TOKEN"); !strings.HasPrefix(v, jobs.TokenPrefix) || v == tok {
-				t.Errorf("%s read_only %v: no turn token in the child's environment", tc.agent, readOnly)
+			if v := rep.ToolsToken; !strings.HasPrefix(v, jobs.TokenPrefix) || v == tok {
+				t.Errorf("%s read_only %v: no turn token for the child's tool server", tc.agent, readOnly)
+			}
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Fatal(err)
 			}
 			waitClosed(t, svc.store, out["session"].(string))
 		}
@@ -689,15 +702,15 @@ func argsOf(t *testing.T, args []string, session string) string {
 	for i, a := range out {
 		switch {
 		case i > 0 && out[i-1] == "--mcp-config":
-			if !strings.Contains(a, `"Bearer ${AGENTBUS_TOKEN}"`) || !strings.Contains(a, "/api/v0/mcp") {
+			if !strings.Contains(a, `"Bearer ${AGENTBUS_TOKEN}"`) || !strings.Contains(a, "/api/v0/mcp") || !anyToolsName.MatchString(a) {
 				t.Errorf("claude's tool server: %q", a)
 			}
 			out[i] = "MCP"
-		case strings.HasPrefix(a, "mcp_servers.agentbus.url="):
+		case codexToolsURL.MatchString(a):
 			if !strings.HasSuffix(a, `/api/v0/mcp"`) {
 				t.Errorf("codex's tool server: %q", a)
 			}
-			out[i] = "mcp_servers.agentbus.url=TOOLS"
+			out[i] = "mcp_servers.NAME.url=TOOLS"
 		case i > 0 && out[i-1] == "--settings":
 			// The gateway URL and the per-turn stand-in travel here; both are
 			// dynamic. TestRunSetsBaseURLInChildOnlyAndClosesWithExitCode
@@ -717,8 +730,17 @@ func argsOf(t *testing.T, args []string, session string) string {
 			out[i] = editRulesShort(a)
 		}
 	}
-	return strings.Join(out, " ")
+	// The turn's own name for the tool server (harness.NewToolsName) is
+	// new each turn: NAME, once it is checked to be one name throughout.
+	joined := strings.Join(out, " ")
+	if names := slices.Compact(slices.Sorted(slices.Values(anyToolsName.FindAllString(strings.Join(args, " "), -1)))); len(names) > 1 {
+		t.Errorf("the tool server goes by more than one name: %q", names)
+	}
+	return anyToolsName.ReplaceAllString(joined, "NAME")
 }
+
+// anyToolsName is a turn's own name for the tool server, anywhere in a text.
+var anyToolsName = regexp.MustCompile(`agentbus_[0-9a-f]{8}`)
 
 // settingsArg returns the value of the child's --settings argument, or "".
 func settingsArg(args []string) string {

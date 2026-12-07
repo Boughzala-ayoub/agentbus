@@ -90,14 +90,9 @@ func TestXProcTurnTokenEndsWhenChildExits(t *testing.T) {
 	if err := json.Unmarshal(b, &rep); err != nil {
 		t.Fatal(err)
 	}
-	tok := ""
-	for _, kv := range rep.Env {
-		if v, ok := strings.CutPrefix(kv, "AGENTBUS_TOKEN="); ok {
-			tok = v
-		}
-	}
+	tok := rep.ToolsToken
 	if !strings.HasPrefix(tok, "abr_") {
-		t.Fatalf("no control-minted turn token in the agent's environment: %q", tok)
+		t.Fatalf("no control-minted turn token for the agent's tool server: %q", tok)
 	}
 	call := func() int {
 		req, _ := http.NewRequest("GET", x.base+"/api/v0/sessions/"+st.Session+"/events", nil)

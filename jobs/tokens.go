@@ -1,8 +1,9 @@
 package jobs
 
 // Turn tokens for runners' turns, minted by control. A runner gets one with
-// each turn or review it starts (AttemptStarted.Token), and its agent uses it
-// as AGENTBUS_TOKEN, to call control's API (read its request tree, ask other
+// each turn or review it starts (AttemptStarted.Token), and its agent's tool
+// server client sends it from the CLI's environment (harness.ToolsKeyEnv), to
+// call control's API through tools (read its request tree, ask other
 // agents). The runner never names what the token is for: it names the
 // attempt control assigned, and control reads the job's session, request
 // tree and access from its own queue.

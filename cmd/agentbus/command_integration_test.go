@@ -376,7 +376,7 @@ func TestRunCommandNeverGetsMoreThanItsTurn(t *testing.T) {
 	}
 	line := `echo x > written-by-command.txt`
 	// try runs a turn of agent that hands line to AgentBus, over HTTP (as
-	// agentbus-api: a turn of the agent shell in a new session of its
+	// call_api: a turn of the agent shell in a new session of its
 	// workspace) or over MCP (the run_command tool), and returns the answer.
 	// mode is its workspace's: direct, copy or sandbox.
 	mode := "direct"

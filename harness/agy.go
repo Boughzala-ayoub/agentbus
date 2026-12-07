@@ -66,8 +66,34 @@ func (agy) Info() Info {
 		// login-live-checks.md). agy has no status command, so readings are
 		// keyed by machine.
 		Plan: &Plan{Quota: &PlanQuota{Path: "/v1internal:retrieveUserQuotaSummary", Format: QuotaBuckets}},
+		// The tool server comes in as an MCP server of a folder of the
+		// turn's own, added to its workspace (ToolsFiles, Args).
+		ToolServer: true,
 	}
 }
+
+// ToolsFiles: agy refuses mcpServers in --settings and reads MCP servers
+// from mcp_config.json files only: ~/.gemini/config (the person's own,
+// never written) and <root>/.agents of each root of its workspace, the
+// folders --add-dir adds included. So a turn's server goes in
+// <Turn.ToolsDir>/.agents/mcp_config.json, and Args adds that folder.
+// agy 1.5.25, 2026-12-06, against a local listener with a scratch home: it
+// started the servers of both a working folder's and an --add-dir folder's
+// .agents/mcp_config.json (server/discover, initialize, tools/list), and sent
+// a header as written, with no variable filled in ($V, ${V}, ${env:V},
+// {env:V} and {{V}} each went out as typed), so the key is in the file.
+func (agy) ToolsFiles(t Turn, key string) map[string][]byte {
+	if t.Tools == "" || t.ToolsName == "" {
+		return nil
+	}
+	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{
+		t.ToolsName: map[string]any{"serverUrl": t.Tools, "headers": map[string]string{"Authorization": "Bearer " + key}},
+	}})
+	return map[string][]byte{agyToolsConfig: b}
+}
+
+// agyToolsConfig is where in a workspace root agy reads MCP servers.
+const agyToolsConfig = ".agents/mcp_config.json"
 
 // Wire: agy sends every Code Assist call, model calls included, to
 // CLOUD_CODE_URL when it is set, else to https://daily-cloudcode-pa.googleapis.com.
@@ -134,9 +160,6 @@ func (agy) Edit(folders, protect []string) ([]string, string) {
 // change the person's own files, so a turn's hint is left out.
 func (agy) OwnInstructions([]string, string) string { return "agy_no_instruction_flag" }
 
-// OwnTools is never asked: agy takes no tool server yet (Info.ToolServer).
-func (agy) OwnTools([]string, string) string { return "" }
-
 // Native: agy reads the AGENTS.md and the GEMINI.md of its working folder,
 // git repository or not, into its system prompt as user rules (checked live
 // with a marker in each, read back from the request).
@@ -193,6 +216,10 @@ func (agy) Args(t Turn) []string {
 	if t.Model != "" {
 		a = append(a, "--model", t.Model)
 	}
+	// The turn's tool server (ToolsFiles).
+	if t.Tools != "" && t.ToolsDir != "" {
+		a = append(a, "--add-dir", t.ToolsDir)
+	}
 	// agy takes no argument after its flags (a stray one is an error), so
 	// the prompt is --print's value, joined with "=": it can never be read
 	// as a flag, and -p alone would take the next flag as its prompt.
@@ -217,8 +244,9 @@ func agySettings(t Turn) string {
 	allow := []string{}
 	var deny []string
 	// Every turn may call the MCP servers the person copied into the
-	// session's home (Home files). Read-only turns retired in 0.6 (B12): a
-	// review runs like any turn, so it gets the mcp rule too.
+	// session's home (Home files), and the turn's tool server (ToolsFiles),
+	// whose calls control's tool gate decides. Read-only turns retired in
+	// 0.6 (B12): a review runs like any turn, so it gets the mcp rule too.
 	allow = append(allow, "mcp(*)")
 	for _, f := range t.Writes.Edit {
 		allow = append(allow, "write_file("+f+")", "edit_file("+f+")")
