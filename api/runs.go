@@ -68,6 +68,8 @@ type Started struct {
 	// made this turn.
 	Existing bool `json:"existing,omitempty" doc:"True when idempotency_key had already made this turn, so nothing new was made."`
 	Ahead    int  `json:"ahead,omitempty" doc:"With state queued: how many turns of the session, running or waiting, are before this one. Absent when the turn waits only for a runner."`
+	// Message is the id control gave the turn's message.
+	Message ids.MessageID `json:"message,omitempty" doc:"The id of the turn's message (m_ and 16 hex digits), made by control when the turn was asked for. Every event of the turn carries it in message, and the answer AgentBus delivers to the asker names it in origin.reply_to. A retry with the same idempotency_key answers the same id."`
 }
 
 // idempotencyKey is the shape of any idempotency_key a request sends. It
@@ -259,7 +261,7 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 // answer would say running for a turn the call had only queued. A turn queued
 // behind its session's earlier turns says how many are ahead.
 func (a *API) answerCreated(w http.ResponseWriter, j queue.Job) {
-	st := Started{Session: j.Session, Turn: j.Turn, State: queue.TurnQueued}
+	st := Started{Session: j.Session, Turn: j.Turn, State: queue.TurnQueued, Message: j.Links.Message}
 	if j.Session != "" {
 		var err error
 		if st.Ahead, err = a.turnsAhead(j.ID); err != nil {
@@ -390,17 +392,19 @@ func (a *API) answerStarted(w http.ResponseWriter, id string, existing bool) {
 		if j.Ended != nil {
 			// A retry of a turn that ran and ended says how it ended, as GET
 			// /api/v0/turns/{id} does, never running (review of dd2dcb1).
-			writeJSON(w, http.StatusAccepted, Started{Session: j.Session, Turn: turn, State: a.endedState(j, turn), Existing: existing})
+			writeJSON(w, http.StatusAccepted, Started{Session: j.Session, Turn: turn, State: a.endedState(j, turn), Existing: existing, Message: j.Links.Message})
 			return
 		}
-		writeJSON(w, http.StatusAccepted, a.startedRunning(j, turn, existing))
+		st := a.startedRunning(j, turn, existing)
+		st.Message = j.Links.Message
+		writeJSON(w, http.StatusAccepted, st)
 		return
 	}
 	if j.Ended != nil {
 		a.notStarted(w, j)
 		return
 	}
-	st := Started{Session: j.Session, Turn: j.Turn, State: queue.TurnQueued, Existing: existing}
+	st := Started{Session: j.Session, Turn: j.Turn, State: queue.TurnQueued, Existing: existing, Message: j.Links.Message}
 	if j.Session != "" {
 		if st.Ahead, err = a.turnsAhead(j.ID); err != nil {
 			a.internal(w)

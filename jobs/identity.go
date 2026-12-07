@@ -13,7 +13,7 @@ func jobOrigin(j queue.Job) *event.Origin {
 		return &event.Origin{Kind: event.OriginRetry, Session: j.Session, Turn: l.Retry.Of}
 	case l.ResultOf != nil:
 		return &event.Origin{Kind: event.OriginResult, Session: l.ResultOf.Session, Turn: l.ResultOf.Turn,
-			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent}
+			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent, ReplyTo: l.ResultOf.ReplyTo}
 	case l.Chain != nil && l.Chain.By != "":
 		return &event.Origin{Kind: event.OriginAsked, Session: l.Chain.BySession, Turn: l.Chain.By}
 	}

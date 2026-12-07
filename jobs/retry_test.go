@@ -155,6 +155,14 @@ func TestUnreachedTurnIsContinued(t *testing.T) {
 	if n.Links.ResultOf != nil || n.Links.Chain == nil || n.Links.Chain.Root != "s_root" || n.Links.Chain.By != "t_asker" {
 		t.Fatalf("the next turn's links: %+v", n.Links)
 	}
+	// It repeats the failed turn's message, so it keeps that message's id.
+	if first.Links.Message == "" || n.Links.Message != first.Links.Message {
+		t.Fatalf("the next turn's message %q, want the failed turn's %q", n.Links.Message, first.Links.Message)
+	}
+	// turn.ended names the message too: control writes it from the job.
+	if ev, ok, err := e.st.EventByID("", first.Turn, endedID(first.ID)); err != nil || !ok || ev.Message != first.Links.Message {
+		t.Fatalf("turn.ended's message: %+v %v %v", ev.Message, ok, err)
+	}
 	if n.NotBefore == nil || n.NotBefore.Before(before.Add(queue.DefaultRetry.First)) {
 		t.Fatalf("the next turn may start at %v, want after the first wait", n.NotBefore)
 	}
@@ -307,6 +315,12 @@ func TestUnreachedRetryOfDeliveredResultStaysDelegated(t *testing.T) {
 	if d, err := e.q.JobDelegated(queue.DefaultTeam, next[0].ID); err != nil || !d {
 		t.Fatalf("the retry is delegated: %v %v; want true", d, err)
 	}
+	// It repeats the result's message, and answers what the result did: the
+	// ask that opened the session, never the result (CodeRabbit, major).
+	if first.Answering() == "" || res.Answering() != first.Answering() ||
+		next[0].Links.Message != res.Links.Message || next[0].Answering() != first.Answering() {
+		t.Fatalf("the ask answers %q; the result %q; the retry carries %q and answers %q", first.Answering(), res.Answering(), next[0].Links.Message, next[0].Answering())
+	}
 }
 
 // At most one go-on turn per session at a time (2026-12-07: an outage queued
@@ -338,9 +352,12 @@ func TestOneGoOnTurnPerSession(t *testing.T) {
 
 	// While the go-on turn waits, more turns come into the session (results
 	// delivered to it, a person's message) and fail on the vendor too.
-	for i := 0; i < 3; i++ {
+	var lastAsk ids.MessageID
+	// The last one is a result that fails after the person's message
+	// (CodeRabbit, P2): it must not take the go-on turn back to the first ask.
+	for i := 0; i < 4; i++ {
 		links := queue.Links{}
-		if i < 2 {
+		if i != 2 {
 			links.ResultOf = &queue.ResultOf{Job: "job_x" + string(rune('0'+i)), Kind: queue.KindTurn, Turn: "t_x" + string(rune('0'+i))}
 		}
 		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "more",
@@ -348,6 +365,9 @@ func TestOneGoOnTurnPerSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := e.run(t, agentFailed, unreached)
+		if links.ResultOf == nil {
+			lastAsk = got.Links.Message
+		}
 		if got.ID == goOn.ID {
 			t.Fatalf("attempt %d took the go-on turn before its wait", i)
 		}
@@ -357,6 +377,16 @@ func TestOneGoOnTurnPerSession(t *testing.T) {
 		if g := goOns(session); len(g) != 1 || g[0].ID != goOn.ID {
 			t.Fatalf("attempt %d: go-on turns queued %+v, want only %s", i, g, goOn.ID)
 		}
+	}
+
+	// The go-on turn now goes on with the person's later message, so it
+	// answers that message, not the first one (Codex review, P2): an answer
+	// it gives replies to the latest ask. The results it also continues are
+	// no caller's messages.
+	if goOn, err := e.q.Get(queue.DefaultTeam, goOn.ID); err != nil || lastAsk == "" {
+		t.Fatalf("the go-on turn: %v, the later ask %q", err, lastAsk)
+	} else if goOn.Answering() != lastAsk {
+		t.Fatalf("the go-on turn answers %q, want the later ask %q", goOn.Answering(), lastAsk)
 	}
 
 	// The go-on turn runs and the vendor is still away: it makes the next
@@ -379,6 +409,9 @@ func TestOneGoOnTurnPerSession(t *testing.T) {
 	done := e.run(t, queue.Finish{Status: queue.Finished}, func(j queue.Job) { e.call(t, j, 1, 200, "") })
 	if done.ID != g[0].ID || done.State != queue.Finished || done.Spec.Prompt != queue.ContinuePrompt {
 		t.Fatalf("ran %s ended %s, want the go-on turn %s finished", done.ID, done.State, g[0].ID)
+	}
+	if done.Answering() != lastAsk {
+		t.Fatalf("the turn that went on answers %q, want the later ask %q", done.Answering(), lastAsk)
 	}
 	if q := e.queued(t, session); len(q) != 0 {
 		t.Fatalf("%d turns queued after the session went on, want none", len(q))

@@ -71,6 +71,8 @@ type Turn struct {
 	// IdempotencyKey is the key the turn was started with, so a client that
 	// lost the reply to POST /api/v0/turns can still find its turn.
 	IdempotencyKey string `json:"idempotency_key,omitempty" doc:"The idempotency_key POST /api/v0/turns was sent with, from the turn's turn.started."`
+	// Message is the id of the message the turn carries (event.Event.Message).
+	Message ids.MessageID `json:"message,omitempty" doc:"The id of the message this turn carries (m_ and 16 hex digits): the person's message, an agent's ask, or a delivered result. A retry keeps the id of the message it repeats. An answer delivered to the asker names it in origin.reply_to. Absent for a turn asked for before 0.6.14."`
 	// Usage, CostUSD and CostComplete follow Session's rules, over the
 	// turn's own model.responded events.
 	Usage        *event.Usage `json:"usage" doc:"Sums the turn's replies that carried usage. Null when none did: unknown, never zero."`
@@ -142,7 +144,7 @@ func turnsSQL(where string) string {
 		)
 		SELECT s.seq, s.session, s.turn, s.time,
 			COALESCE(json_extract(s.data, '$.agent'), ''), COALESCE(json_extract(s.data, '$.agent_id'), ''),
-			COALESCE(json_extract(s.data, '$.folder'), ''), COALESCE(json_extract(s.data, '$.idempotency_key'), ''),
+			COALESCE(json_extract(s.data, '$.folder'), ''), COALESCE(json_extract(s.data, '$.idempotency_key'), ''), COALESCE(json_extract(s.data, '$.message'), ''),
 			COALESCE(json_extract(s.data, '$.origin'), ''),
 			u.calls, COALESCE(json_extract(q.data, '$.model'), ''),
 			COALESCE(json_extract(r.data, '$.status'), 0), COALESCE(json_extract(r.data, '$.error'), ''),
@@ -249,7 +251,7 @@ func (s *Store) Turns(q TurnQuery) (TurnList, error) {
 		var origin string
 		var replyStatus int64
 		var replyErr string
-		if err := rows.Scan(&t.StartedSeq, &t.Session, &t.ID, &tm, &t.Harness, &t.AgentID, &t.Folder, &t.IdempotencyKey, &origin,
+		if err := rows.Scan(&t.StartedSeq, &t.Session, &t.ID, &tm, &t.Harness, &t.AgentID, &t.Folder, &t.IdempotencyKey, &t.Message, &origin,
 			&t.ModelCalls, &t.Model, &replyStatus, &replyErr, &t.Number); err != nil {
 			rows.Close()
 			return list, fmt.Errorf("store: read turns: %w", err)

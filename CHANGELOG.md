@@ -15,6 +15,13 @@ All notable changes to AgentBus. Full notes for each release are on the
   `/api/v0/settings/permissions` and `/api/v0/settings/instructions` sends the settings version its
   value belongs to, read with the value in one transaction. A client orders two answers by it; the
   ETag only says whether they differ. A write that changes nothing answers the current one.
+- **Every message has an id, and an answer names the ask it replies to.** Control gives each turn's
+  message an id (`m_…`) when the turn is asked for. `POST /api/v0/turns`, `ask_agent` and
+  `review_turn` return it as `message`, and every event of the turn carries it. A retry keeps the id
+  of the message it repeats. A result AgentBus delivers to the asker names the ask in
+  `origin.reply_to`.
+- **A turn's token names the agent it runs as.** An agent's apply, discard, update or close records
+  that agent in `by.agent`.
 
 ## 0.6.12 (2026-12-07)
 

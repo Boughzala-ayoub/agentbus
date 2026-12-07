@@ -155,6 +155,17 @@ func (q *Queue) continueTurn(tx *sql.Tx, j Job, now time.Time) (string, error) {
 		return "", fmt.Errorf("queue: read session: %w", err)
 	}
 	if pending > 0 {
+		// The go-on turn now goes on with j's work too, so it answers
+		// what j answered (message.go): j ran after it was queued, so j's
+		// target is the session's later one. Only the queued go-on turn's
+		// own target changes; its message and every other row stay.
+		if j.Links.Answers != "" {
+			if _, err := tx.Exec(`UPDATE jobs SET links = json_set(links, '$.answers', ?) WHERE session = ? AND state = 'queued'
+				AND team = ? AND kind = ? AND id != ? AND json_extract(links, '$.retry') IS NOT NULL`,
+				string(j.Links.Answers), session, j.Team, KindTurn, j.ID); err != nil {
+				return "", fmt.Errorf("queue: carry an ask to the go-on turn: %w", err)
+			}
+		}
 		return ReasonContinued, nil
 	}
 	var open int
@@ -200,7 +211,9 @@ func (q *Queue) continueTurn(tx *sql.Tx, j Job, now time.Time) (string, error) {
 	// The same tree and the same asker as the turn it continues, so lanes and
 	// caps read it as they read that turn; not the result it delivered, so it
 	// is never counted as a second delivery of it.
-	links := Links{Chain: j.Links.Chain, Retry: &Retry{Of: j.Turn, First: first, Try: try}}
+	// It repeats the failed turn's message, so it keeps that message's id,
+	// and answers what that turn answered.
+	links := Links{Chain: j.Links.Chain, Retry: &Retry{Of: j.Turn, First: first, Try: try}, Message: j.Links.Message, Answers: j.Links.Answers}
 	sb, _ := json.Marshal(spec)
 	lb, _ := json.Marshal(stored(links))
 	specBytes, err := spec.asked().hashBytes()

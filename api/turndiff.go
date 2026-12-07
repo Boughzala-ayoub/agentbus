@@ -622,7 +622,7 @@ func (a *API) applyStateOf(j queue.Job) (ApplyState, error) {
 func applyHead(j queue.Job) ApplyState {
 	st := ApplyState{Turn: j.Links.AppliesTurn, Session: j.Session, Turns: j.Links.AppliesTurns, Event: jobs.OutcomeID(j)}
 	if b := j.Links.ApplyBy; b != nil {
-		st.By = &event.By{Kind: b.Kind, Session: b.Session, Turn: b.Turn}
+		st.By = &event.By{Kind: b.Kind, Session: b.Session, Turn: b.Turn, Agent: b.Agent}
 	}
 	return st
 }

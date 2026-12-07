@@ -644,6 +644,15 @@ type Links struct {
 	// Retry: AgentBus made this turn job to continue its session after a
 	// turn whose vendor could not be reached (retry.go).
 	Retry *Retry `json:"retry,omitempty"`
+	// Message: the id of the message this turn job carries, made by control
+	// when the job is made (createAt), never by a caller: every turn job has
+	// one. A retry repeats the message of the turn it continues and keeps its
+	// id. Not part of the request's identity (hashLinks).
+	Message ids.MessageID `json:"message,omitempty"`
+	// Answers: the id of the ask this turn's work answers, fixed when the
+	// job is made (message.go, answersOf). Not part of the request's
+	// identity either.
+	Answers ids.MessageID `json:"answers,omitempty"`
 }
 
 // Because is why an on queued a job: the on, and the record event it fired on,
@@ -943,9 +952,10 @@ type Queue struct {
 // By says who asked for a job, by the kind of token it came with (the
 // record's event.By). Never the token.
 type By struct {
-	Kind    string `json:"kind"` // person or agent
-	Session string `json:"session,omitempty"`
-	Turn    string `json:"turn,omitempty"`
+	Kind    string      `json:"kind"` // person or agent
+	Session string      `json:"session,omitempty"`
+	Turn    string      `json:"turn,omitempty"`
+	Agent   ids.AgentID `json:"agent,omitempty"` // agent: the saved agent its token names
 }
 
 // ChangesReader reads what a turn job changed, from where it is kept.
@@ -1119,6 +1129,9 @@ func (q *Queue) wake() {
 }
 
 // NewID is a prefix and 16 random hex characters.
+// NewMessageID is a new message's id (ids.MessageID): m_ and 16 hex digits.
+func NewMessageID() ids.MessageID { return ids.MessageID(NewID("m_")) }
+
 func NewID(prefix string) string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
@@ -1555,6 +1568,14 @@ func (q *Queue) createAt(team, kind, key string, spec Spec, links Links, budget 
 		switch kind {
 		case KindTurn:
 			turn = NewID("t_")
+			// Every turn's message gets its id here, once, when the job is
+			// made, whatever links sent: a retry of the request finds this
+			// job and its id. (A turn that repeats a message, retry.go, is
+			// made there and keeps the id it repeats.)
+			links.Message = NewMessageID()
+			if links.Answers, err = answersOf(tx, team, session, links); err != nil {
+				return err
+			}
 		case KindExec:
 			turn = NewID("c_") // the command's id, which its on watches
 		}

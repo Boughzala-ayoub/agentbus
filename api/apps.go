@@ -157,9 +157,9 @@ func reviewTurnApp() toolreg.Tool {
 								"Reply with your findings, most serious first, and say plainly whether the changes are safe to apply.",
 						},
 					},
-					Outputs: map[string]string{"turn": "$response.body#/turn", "session": "$response.body#/session"}},
+					Outputs: map[string]string{"turn": "$response.body#/turn", "session": "$response.body#/session", "message": "$response.body#/message"}},
 			},
-			Outputs: map[string]string{"turn": "$steps.start.outputs.turn", "session": "$steps.start.outputs.session"},
+			Outputs: map[string]string{"turn": "$steps.start.outputs.turn", "session": "$steps.start.outputs.session", "message": "$steps.start.outputs.message"},
 		}},
 	}
 }
@@ -179,14 +179,15 @@ func askAgentApp() toolreg.Tool {
 		Name: "ask_agent",
 		Description: "Ask a saved AgentBus agent (from GET /api/v0/agents, any vendor) to do work. " +
 			"It starts a new session on that agent, in your workspace's copy of your folder (the same copy your turn runs in). " +
-			"The reply names the new turn and session at once. Its result comes back to your session as a later turn, once, when the asked work is done: if the agent asks for a review or runs a command, you hear its last turn after it has read those, not each step. Do not wait or poll for it. " +
+			"The reply names the new turn, session and message (the id of your ask) at once. Its result comes back to your session as a later turn, once, when the asked work is done: if the agent asks for a review or runs a command, you hear its last turn after it has read those, not each step. Do not wait or poll for it. " +
 			"report every sends you each of its turns instead; report none sends nothing, and you read its session through call_api. " +
 			"This is not your harness's own subagent: it is recorded, and can be another vendor. " +
+			"Its result names your ask's message id in origin.reply_to, so you can tell which ask it answers. " +
 			"Each ask is a new session: to follow up, ask again with what the result said.",
 		Inputs: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"agent":  map[string]any{"type": "string", "description": "The saved agent to ask (its id, from GET /api/v0/agents)."},
+				"agent":  map[string]any{"type": "string", "description": "The saved agent to ask: its id (not its name or harness), from GET /api/v0/agents."},
 				"prompt": map[string]any{"type": "string", "description": "What to ask it to do."},
 				"report": map[string]any{"type": "string", "enum": []any{"done", "every", "none"},
 					"description": "Optional. When you hear back: done (the default), once when its work is done; every, after each of its turns; none, never."},
@@ -211,9 +212,9 @@ func askAgentApp() toolreg.Tool {
 				{StepID: "start", OperationID: "startTurn",
 					RequestBody: map[string]any{"session": "$steps.session.outputs.session",
 						"agent": "$inputs.agent", "prompt": "$inputs.prompt"},
-					Outputs: map[string]string{"turn": "$response.body#/turn", "session": "$response.body#/session"}},
+					Outputs: map[string]string{"turn": "$response.body#/turn", "session": "$response.body#/session", "message": "$response.body#/message"}},
 			},
-			Outputs: map[string]string{"turn": "$steps.start.outputs.turn", "session": "$steps.start.outputs.session"},
+			Outputs: map[string]string{"turn": "$steps.start.outputs.turn", "session": "$steps.start.outputs.session", "message": "$steps.start.outputs.message"},
 		}},
 	}
 }

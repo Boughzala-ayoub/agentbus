@@ -954,7 +954,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 				return nil, storeFailed
 			}
 		}
-		if tok, err = e.turnTokens.mint(Grant{Session: t.session, Turn: t.id, Root: root, Depth: t.depth, Harness: t.harness,
+		if tok, err = e.turnTokens.mint(Grant{Session: t.session, Turn: t.id, Root: root, Depth: t.depth, Agent: t.agentID, Harness: t.harness,
 			Rules: snap.PolicyVersion, RulesAt: e.cfg.Now().UTC()}); err != nil {
 			return nil, storeFailed
 		}

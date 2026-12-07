@@ -49,6 +49,9 @@ type ResultOf struct {
 	Session string `json:"session,omitempty"` // the session the work ran in
 	Turn    string `json:"turn,omitempty"`    // the work's turn
 	Agent   string `json:"agent,omitempty"`   // the saved agent, or harness, that did it
+	// ReplyTo: the ask the delivered work answers (Job.Answering). Empty
+	// for work that answers no message, such as a command.
+	ReplyTo ids.MessageID `json:"reply_to,omitempty"`
 }
 
 // noAgentToHear is why a result is not delivered when the only agent to hear
@@ -252,7 +255,7 @@ func (q *Queue) deliverResult(team, onID, toSession, askingTurn string, j Job, t
 		return "", noAgentToHear, nil
 	}
 	spec.Harness, spec.AgentID, spec.Access, spec.KeyEnv, spec.AgentModel = from.Harness, from.AgentID, from.Access, from.KeyEnv, from.AgentModel
-	res := &ResultOf{Job: j.ID, Kind: j.Kind, Session: resultSession(j), Turn: j.Turn, Agent: agentName(j.Spec)}
+	res := &ResultOf{Job: j.ID, Kind: j.Kind, Session: resultSession(j), Turn: j.Turn, Agent: agentName(j.Spec), ReplyTo: j.Answering()}
 	links := Links{ResultOf: res}
 	// Who pays for a delivered turn is decided here, once, for every on (his
 	// rule, 2026-11-28, replacing "a delivery is free"). A delivery an on of a
@@ -360,7 +363,8 @@ func ResultKey(on, id, session string) string { return "result/" + on + "/" + id
 // tree then gets the job the key first made; one from another tree gets
 // ErrKeyConflict.
 func hashLinks(l Links) Links {
-	l.ApplyBy = nil // who asked, not what
+	l.ApplyBy = nil               // who asked, not what
+	l.Message, l.Answers = "", "" // control makes them, the caller never sends them
 	if l.Chain != nil && l.Chain.By != "" {
 		l.Chain = &Chain{Root: l.Chain.Root}
 	}

@@ -37,3 +37,10 @@ type OwnerID string
 
 // TurnID names one message and its answer.
 type TurnID string
+
+// MessageID names one message into a thread: what a caller (the person, or
+// an agent through ask_agent) wrote, or a result AgentBus delivered. Control
+// makes it when the turn is asked for (m_ and 16 hex digits). A retry repeats
+// its message and keeps its id. It is A2A's messageId, and an ask's message id
+// is the id its answer replies to.
+type MessageID string

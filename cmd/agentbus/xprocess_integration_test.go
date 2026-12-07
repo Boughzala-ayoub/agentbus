@@ -412,6 +412,7 @@ type turnStart struct {
 	Session string `json:"session"`
 	Turn    string `json:"turn"`
 	State   string `json:"state"`
+	Message string `json:"message"`
 }
 
 // startTurnX starts a turn. A first turn (a folder or folder_ref, no session)

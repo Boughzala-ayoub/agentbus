@@ -13,7 +13,11 @@ import (
 // existing turn facts, not a sender's new identity fields. No historical
 // event is rewritten, and no reader changes how it derives its facts.
 func (s *Store) identify(x execer, e *event.Event) error {
-	e.From, e.To = nil, ""
+	// A message id is control's fact, bound to a forwarded event from its job
+	// (jobs/record.go) and written on control's own turn.ended; a turn's
+	// first stored event is its own seed, so it keeps the id it came with.
+	sent := e.Message
+	e.From, e.To, e.Message = nil, "", ""
 	e.For = &event.Owner{Kind: event.OwnerPerson, ID: ids.OwnerID(s.owner)}
 	turn := e.Turn
 	if turn == "" && e.Probe {
@@ -27,9 +31,11 @@ func (s *Store) identify(x execer, e *event.Event) error {
 		// Control binds a forwarded event's existing agent and origin to
 		// its job, including when the runner sends it before the start.
 		seed, found = *e, true
+		seed.Message = sent
 	}
 	if found {
 		e.To = ids.AgentID(seed.AgentID)
+		e.Message = seed.Message
 		e.From, err = s.messageCaller(x, seed.Origin, map[string]bool{e.Session + "/" + turn: true})
 	} else if e.Origin != nil {
 		e.From, err = s.messageCaller(x, e.Origin, map[string]bool{})

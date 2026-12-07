@@ -116,7 +116,7 @@ func (s *Server) attemptJob(msg string) (queue.Job, run.Grant, bool) {
 	// it started (turnRules).
 	// Its tree is the one the job recorded when it was made (jobs.tree),
 	// the same fact the caps count by.
-	g := run.Grant{Session: session, Turn: j.Turn, Root: j.Tree, Harness: j.Spec.Harness, Rules: settings.Version(a.Rules)}
+	g := run.Grant{Session: session, Turn: j.Turn, Root: j.Tree, Agent: j.Spec.AgentID, Harness: j.Spec.Harness, Rules: settings.Version(a.Rules)}
 	if a.Started != nil {
 		g.RulesAt = *a.Started
 	}

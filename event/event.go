@@ -453,6 +453,9 @@ type Event struct {
 	From  *Caller     `json:"from,omitempty" doc:"Who supplied this turn's message: the person, or the saved agent and turn that asked (including reviews). Repeated on every event of the turn, including probes linked by run. A retry keeps the original caller. Events without a turn carry it only when origin names a caller. Absent when unknown, including old stored events."`
 	To    ids.AgentID `json:"to,omitempty" doc:"The id of the saved agent answering this turn, repeated on its events and probes linked by run. Absent for a harness-only turn, an event with no turn or run, or an old stored event. The existing agent_id field keeps its meaning."`
 	For   *Owner      `json:"for,omitempty" doc:"The owner whose authority and subscription the answering agent uses. Today the person who owns this record, also on events without a turn such as settings changes and machine reports. Absent on old stored events. This adds identity only and changes no authority checks."`
+	// Message is the id of the message the turn carries, made by control
+	// when the turn was asked for (queue.Links.Message).
+	Message ids.MessageID `json:"message,omitempty" doc:"The id of the message this turn carries (m_ and 16 hex digits), made by control when the turn was asked for: the person's message, an agent's ask, or a result AgentBus delivered. A retry repeats its message and keeps its id. Repeated on every event of the turn, including probes linked by run. An answer delivered to the asker names it in origin.reply_to. Absent on events of no turn or run, and on events stored before 0.6.14."`
 
 	Model        string   `json:"model,omitempty" doc:"On model.requested: the model asked for. On a run's turn.started and run.started: the model the run was started with, absent for the harness's default; a session's next turn that names no agent and no model keeps it."`
 	Text         string   `json:"text,omitempty" doc:"The person's words on turn.started, the reply on model.responded, a program's text."`
@@ -888,6 +891,8 @@ type By struct {
 	Kind    string `json:"kind" doc:"person (the main token) or agent (a turn's own token)."`
 	Session string `json:"session,omitempty" doc:"agent: the session of the turn whose token asked."`
 	Turn    string `json:"turn,omitempty" doc:"agent: the turn whose token asked."`
+	// Agent is the saved agent the asking turn ran as, read from its token.
+	Agent ids.AgentID `json:"agent,omitempty" doc:"agent: the saved agent the turn whose token asked ran as, read from that token. Absent for a turn named by harness alone, and on events stored before 0.6.14."`
 }
 
 // The kinds of a By.
@@ -980,6 +985,8 @@ type Origin struct {
 	// stored before 0.4 holds job and job_kind instead.
 	TurnKind string `json:"turn_kind,omitempty" doc:"result: turn or review: the kind of the work's turn."`
 	Agent    string `json:"agent,omitempty" doc:"result: the saved agent, or harness, that did the work."`
+	// ReplyTo, for result: the message the delivered work answers.
+	ReplyTo ids.MessageID `json:"reply_to,omitempty" doc:"result: the id of the message the delivered work answers: the latest message its session was given before the work ended, not counting results delivered into it. For an ask_agent session it is the ask (ask_agent's message). Absent for a command's result and for work asked for before 0.6.14."`
 }
 
 // Origin kinds.
