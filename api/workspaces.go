@@ -122,10 +122,10 @@ const MaxWorkspaceFolders = 8
 
 // SessionRequest is the body of POST /api/v0/sessions.
 type SessionRequest struct {
-	Workspace      string `json:"workspace" doc:"The workspace the session's turns run in (ws_ and 16 hex digits), from POST /api/v0/workspaces. Required."`
-	Title          string `json:"title,omitempty" doc:"An optional name for the session, at most 120 characters. GET /api/v0/sessions shows it until a later rename or, without a title, the first message replaces it."`
-	IdempotencyKey string `json:"idempotency_key,omitempty" doc:"Optional, 1 to 128 characters of A-Z, a-z, 0-9 and . _ : -. A retry with the same key returns the session the key first created and makes nothing new."`
-	Report         string `json:"report,omitempty" doc:"For a session a turn token opens: when the opening turn's session hears back. done (the default): once, when this session's work is done, with its latest turn's reply; a turn that ends while this session still has something of its own in flight (a turn queued or running, a result delivered into it and not yet read, an ask, review or command it started that has not come back) reports nothing, and a turn that fails or is stopped with nothing in flight reports too. every: each turn's reply as it ends. none: never; read the record (GET /api/v0/turns?session=) or register an on (POST /api/v0/ons). The main token's sessions report to no session whatever it says."`
+	Workspace      *string `json:"workspace" doc:"The workspace the session's turns run in (ws_ and 16 hex digits), from POST /api/v0/workspaces. Required of the main token; a turn token that leaves it out opens the session in its own workspace. Sent empty, it answers 400 for every token."`
+	Title          string  `json:"title,omitempty" doc:"An optional name for the session, at most 120 characters. GET /api/v0/sessions shows it until a later rename or, without a title, the first message replaces it."`
+	IdempotencyKey string  `json:"idempotency_key,omitempty" doc:"Optional, 1 to 128 characters of A-Z, a-z, 0-9 and . _ : -. A retry with the same key returns the session the key first created and makes nothing new."`
+	Report         string  `json:"report,omitempty" doc:"For a session a turn token opens: when the opening turn's session hears back. done (the default): once, when this session's work is done, with its latest turn's reply; a turn that ends while this session still has something of its own in flight (a turn queued or running, a result delivered into it and not yet read, an ask, review or command it started that has not come back) reports nothing, and a turn that fails or is stopped with nothing in flight reports too. every: each turn's reply as it ends. none: never; read the record (GET /api/v0/turns?session=) or register an on (POST /api/v0/ons). The main token's sessions report to no session whatever it says."`
 }
 
 // ReportNone is SessionRequest.Report's choice to hear nothing: no on is made.
@@ -841,13 +841,23 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "report must be done, every or none")
 		return
 	}
+	// A workspace sent empty names no workspace: it is refused, never read
+	// as left out (gap 12-07: "workspace":"" made a session a turn was then
+	// queued in).
+	if body.Workspace != nil && *body.Workspace == "" {
+		writeError(w, http.StatusBadRequest, "workspace must name a workspace: leave it out or send a workspace id, never an empty one")
+		return
+	}
 	// A turn token creates a session in its own workspace (the ask opens one
 	// beside the asker, in the same copy) or in one its session made; the main
 	// token names any. The
 	// asker is recorded on the session so only the token that opened a session
 	// may start its turn (askChecks), now that asks share one workspace.
 	c := callerOf(r)
-	wsID := ids.WorkspaceID(body.Workspace)
+	var wsID ids.WorkspaceID
+	if body.Workspace != nil {
+		wsID = ids.WorkspaceID(*body.Workspace)
+	}
 	if wsID == "" {
 		// The grant's home when the body names none: an ask opens its session
 		// beside the asker, in its own workspace.

@@ -228,8 +228,13 @@ func (q *Queue) RegisterWatchOn(team, event string, filter OnFilter, to, report,
 		// The first on over a session starts the team's shared position
 		// (FireWatchOns) here. A later one finds it set: its events before
 		// that position ended before it was made (marked above), and those
-		// after from it reads.
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO watch_cursors(team, kind, seq) VALUES(?,?,?)`, team, recordKindOf(event), from); err != nil {
+		// after from it reads. When this is the only live on of its event,
+		// the position moves up to from: the tick read nothing while no on
+		// was live (readWatched), and nothing before from is this on's.
+		if _, err := tx.Exec(`INSERT INTO watch_cursors(team, kind, seq) VALUES(?1,?2,?3)
+			ON CONFLICT(team, kind) DO UPDATE SET seq = excluded.seq
+			WHERE watch_cursors.seq < excluded.seq AND NOT EXISTS (SELECT 1 FROM ons WHERE team = ?1 AND event = ?4 AND id != ?5 AND off IS NULL AND subject = '' AND filter IS NOT NULL)`,
+			team, recordKindOf(event), from, event, o.ID); err != nil {
 			return fmt.Errorf("queue: start the record position: %w", err)
 		}
 		return nil
@@ -305,8 +310,11 @@ func reaches(tx *sql.Tx, team, from, target string) (bool, error) {
 // an on over one turn. A done on holds the turn instead. Then each done on
 // that holds a turn (ons_held), and only those, delivers it once its session
 // has nothing in flight (waits). It says how many turns it queued. to, name
-// and agent are FireOns'. A full queue stops the check with no error and
-// leaves the position and the held turn, to try again later.
+// and agent are FireOns'. A full queue stops the read of the record with no
+// error and leaves its position, and the release of each held turn it meets
+// leaves that turn held, to try again later; the check still goes on to the
+// held turns, so a backlog of one on never holds back another's release.
+// With no live on, the tick reads no record at all.
 //
 // So a tick costs one record read, plus work per event read and per on that
 // holds a result: an on that has reported and holds nothing is not read again
@@ -327,9 +335,13 @@ func (q *Queue) FireWatchOns(team string, read RecordReader, to func(session str
 	n := 0
 	for _, event := range WatchEvents {
 		kind := recordKindOf(event)
-		m, stop, err := q.readWatched(team, event, kind, read, to, name, agent)
+		// A full queue stops this event's read where it is (its position
+		// stays) but not the tick: a done on below may still release its
+		// held turn, as a slot can free meanwhile (#219 follow-up, CodeRabbit
+		// on df0c86e: one event's backlog held back every release).
+		m, _, err := q.readWatched(team, event, kind, read, to, name, agent)
 		n += m
-		if err != nil || stop {
+		if err != nil {
 			return n, err
 		}
 	}
@@ -351,7 +363,7 @@ func (q *Queue) FireWatchOns(team string, read RecordReader, to func(session str
 			return n, err
 		}
 		if full {
-			return n, nil // the queue is full: the turn stays held, try again later
+			continue // the queue is full: the turn stays held, try again later
 		}
 		if did {
 			n++
@@ -371,6 +383,16 @@ func (q *Queue) readWatched(team, event, kind string, read RecordReader, to func
 		return 0, false, nil // no on over a session was ever made: nothing to read
 	case err != nil:
 		return 0, false, fmt.Errorf("queue: read the record position: %w", err)
+	}
+	// With no live on of event the record is not read: no event in it is
+	// any on's to hear (#219 follow-up). The position stays; the next on
+	// made moves it up to its own start (RegisterWatchOn), so the events
+	// skipped meanwhile are never read.
+	var live bool
+	if err := q.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ons WHERE team = ? AND event = ? AND off IS NULL AND subject = '' AND filter IS NOT NULL)`, team, event).Scan(&live); err != nil {
+		return 0, false, fmt.Errorf("queue: list ons: %w", err)
+	} else if !live {
+		return 0, false, nil
 	}
 	evs, err := read(kind, pos, recordPage)
 	if err != nil {

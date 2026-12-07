@@ -646,6 +646,12 @@ func describe(runner bool) (*openapi3.T, error) {
 					Description: "The setting's version, quoted. Send it in If-Match to change the setting.",
 					Schema:      &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"string"}}}}}}}
 			}
+			if rt.versioned && r.status == http.StatusOK {
+				min := float64(0)
+				resp.Value.Headers[SettingsVersionHeader] = &openapi3.HeaderRef{Value: &openapi3.Header{Parameter: openapi3.Parameter{
+					Description: settingsVersionDoc,
+					Schema:      &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"integer"}, Format: "int64", Min: &min}}}}}
+			}
 			if op.Responses.Value(strconv.Itoa(r.status)) != nil {
 				return nil, fmt.Errorf("api: %s %s lists %d twice", rt.method, rt.path, r.status)
 			}

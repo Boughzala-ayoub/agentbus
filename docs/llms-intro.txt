@@ -33,8 +33,10 @@ A turn reaches AgentBus through tools only: the MCP server at `POST /api/v0/mcp`
 codex or opencode turn has as tools of its own, named `agentbus_` and 8 hex digits only that
 turn uses (so its tools read like `mcp__agentbus_1a2b3c4d__call_api` in claude). Its apps are `ask_agent`,
 `review_turn`, `run_command` and any other app. `call_api` makes one call on this API with your
-turn's own token: give it `method`, `path` (starting `/api/v0/`) and, for a write, `body`. A GET
-runs at once; any other method may be held for the person or refused by their rules. Its reply is
+turn's own token: give it `method`, `path` (starting `/api/v0/`; the one path outside it is this guide,
+`GET /docs/llms.txt`) and, for a write, `body`. A GET runs at once; any other method may be held
+for the person or refused by their rules. A call the route refuses answers a tool error that starts
+with its status, such as `HTTP 403 Forbidden`, then the route's JSON error. Its reply is otherwise
 the route's JSON, cut at 64 KiB with a note: for a GET, call again with the `from` it names for the next
 part. Your shell has no AgentBus program and no address of this API: call the tools.
 

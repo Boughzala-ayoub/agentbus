@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,7 +42,47 @@ func TestMain(m *testing.M) {
 	if os.Getenv("ABTEST_FAKE_AGENT") == "1" {
 		fakeAgent()
 	}
+	// Started as an agent with no instructions: fail at once. A turn drops
+	// every inherited AGENTBUS_ variable, so a test that named the fake's
+	// settings AGENTBUS_FAKE_* left it none, and the binary then ran every
+	// test of the package again as the turn's agent, holding the turn for
+	// 33 minutes instead of failing (12-07, TestXProcTurnEventIdentity).
+	if !testRunArgs(os.Args[1:]) {
+		fmt.Fprintln(os.Stderr, "the test binary was started as an agent with no instructions: set ABTEST_FAKE_AGENT=1 and ABTEST_FAKE_* for it (a turn drops every AGENTBUS_ variable)")
+		os.Exit(3)
+	}
+	// The guard's own check (TestFakeAgentWithNoInstructionsFailsFast) never
+	// runs the tests again in a child, whatever the guard above decided.
+	if os.Getenv(guardChildEnv) == "1" {
+		fmt.Fprintln(os.Stderr, "the guard's child reached the tests")
+		os.Exit(4)
+	}
 	os.Exit(m.Run())
+}
+
+// guardChildEnv marks the child TestFakeAgentWithNoInstructionsFailsFast
+// starts, so it can never run the tests itself.
+const guardChildEnv = "ABTEST_GUARD_CHILD"
+
+// testRunArgs says args are a test binary's own: flags it defines (the
+// testing package's -test.*, the package's own such as -update-launch),
+// with their values. An agent's flags and prompt are not.
+func testRunArgs(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			return false
+		}
+		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		f := flag.Lookup(name)
+		if f == nil {
+			return false
+		}
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !hasValue && !(ok && b.IsBoolFlag()) {
+			i++ // the value is the next argument
+		}
+	}
+	return true
 }
 
 // fakeAPI is the service's address, as the fake agent's harness was given its

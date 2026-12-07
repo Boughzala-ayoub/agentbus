@@ -3,6 +3,14 @@
 All notable changes to AgentBus. Full notes for each release are on the
 [releases page](https://github.com/staysup/agentbus/releases).
 
+## Unreleased
+
+### Added
+- **The policy and instructions answers carry `Settings-Version`.** Every GET, PUT and PATCH of
+  `/api/v0/settings/permissions` and `/api/v0/settings/instructions` sends the settings version its
+  value belongs to, read with the value in one transaction. A client orders two answers by it; the
+  ETag only says whether they differ. A write that changes nothing answers the current one.
+
 ## 0.6.12 (2026-12-07)
 
 ### Security

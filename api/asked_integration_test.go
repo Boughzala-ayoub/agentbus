@@ -1366,3 +1366,20 @@ func TestDeliveryPastACapIsRefusedOnTheRecord(t *testing.T) {
 		t.Fatalf("the refusal on the record: %q, want the cost cap and the parent's turn as the work", why)
 	}
 }
+
+// A workspace sent empty is refused for every token, never read as left out
+// (gap 12-07: "workspace":"" made a session with no workspace, and a turn was
+// queued in it). A turn token that leaves it out still opens beside itself.
+func TestSessionWithAnEmptyWorkspaceIsRefused(t *testing.T) {
+	e, dir := askEnv(t)
+	e.firstTurn(t, t.TempDir(), "claude", "root", true)
+	tok := tokenOf(t, dir, "root")
+	for _, who := range []struct{ name, tok string }{{"the main token", token}, {"a turn token", tok}} {
+		if code, out := as(t, e, who.tok, "POST", "/api/v0/sessions", `{"workspace":""}`); code != 400 {
+			t.Errorf("%s with an empty workspace: %d %s, want 400", who.name, code, out)
+		}
+	}
+	if code, out := as(t, e, tok, "POST", "/api/v0/sessions", `{}`); code != 201 {
+		t.Errorf("a turn token leaving workspace out: %d %s, want 201", code, out)
+	}
+}

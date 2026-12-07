@@ -101,9 +101,11 @@ const (
 	SessionArchived Kind = "session.archived"
 
 	// ToolsListed: control served a turn's tool list (the tool server's
-	// tools/list, [agent_api] tools), once per turn. Server names the tool
-	// server, Tools the tools it served, and ToolsHidden the harness's own
-	// tools the turn does not get, with why. Names only, never a value.
+	// tools/list, [agent_api] tools), once per turn. Server is the start of
+	// the tool server's name, agentbus (harness.ToolServer: the turn's own
+	// name adds _ and 8 hex digits), Tools the tools it served, and
+	// ToolsHidden the harness's own tools the turn does not get, with why.
+	// Names only, never a value.
 	ToolsListed Kind = "tools.listed"
 
 	// ToolServed: control's tool server answered one tool call of a turn.

@@ -176,8 +176,11 @@ func (a *API) servedCurrent(w http.ResponseWriter, r *http.Request, id string, w
 }
 
 // previewStale says whether the stored preview p is out of date for the
-// session now: it was closed, or its appliable cursor has moved off the one
-// the preview recorded (a new appliable turn, or any apply). It is what the
+// session now: it was closed, its appliable cursor has moved off the one
+// the preview recorded (a new appliable turn, or any apply), or a turn of it
+// is taking in the folder (update_files), so a plain GET answers the 409 a
+// fresh preview and an apply answer until that turn ends (Codex P2 on
+// 401dad9: the saved preview was still served). It is what the
 // reuse check tests, read here so a pinned page reports the same stale status
 // the first page did.
 func (a *API) previewStale(ws ids.WorkspaceID, p *event.Previewed) (bool, error) {
@@ -192,6 +195,9 @@ func (a *API) previewStale(ws ids.WorkspaceID, p *event.Previewed) (bool, error)
 	// first and its fresh preview is not marked stale for having no turn of its
 	// own. The caller resolved the workspace (workspaceOf) and already answered
 	// 404 for an unknown session.
+	if updating, err := a.cfg.Queue.TurnUpdating(queue.DefaultTeam, ws); err != nil || updating {
+		return updating, err
+	}
 	turn, applies, ok, err := a.cfg.Queue.AppliableCursor(queue.DefaultTeam, ws)
 	if err != nil {
 		return false, err
