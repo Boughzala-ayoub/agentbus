@@ -42,6 +42,10 @@ One line each, with a short reason where it helps.
     pinned. The person's own tools (their CLIs, their git) stay theirs: AgentBus
     detects and reports them, and never installs or manages them.
 16. **Start simple.** The smallest version that works, widened from real use.
+23. **A write names the version it read.** Every change to a stored thing (a
+    setting, an agent, a thread's status) carries the version it was based on
+    (HTTP's `ETag` / `If-Match`). A change based on an old version is refused,
+    never silently applied.
 
 ## How we decide and change things
 
