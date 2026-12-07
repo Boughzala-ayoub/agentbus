@@ -636,6 +636,9 @@ func start(c config) (*service, error) {
 			st.Close()
 			return nil, err
 		}
+		if skew := c.clockSkew; skew > 0 {
+			fr.SetClock(func() time.Time { return time.Now().Add(skew) })
+		}
 		workdir, old := copyDirs(c.home)
 		fr.CopiesIn(append([]string{workdir}, old...)...)
 		for _, f := range c.folders {

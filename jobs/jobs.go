@@ -186,9 +186,12 @@ const (
 // refusal on its row. 12: a clis row may say login ineligible (the vendor
 // refuses the account logged in there), and carry the plan usage its status
 // command printed (plan), which control records as plan.usage of the
-// runner (recordPlans). A runner of 11 says nothing of either, and one of 12
-// under a control of 11 would be refused for the keys it does not know;
-// each is refused, and control keeps the refusal on its row.
+// runner (recordPlans); each folder row names when a job last used the
+// folder (used) and whether it is missing (missing), and a folder unused
+// for 30 days is left out (folders.List). A runner of 11 says nothing of
+// these and would list every folder it ever held, and one of 12 under a
+// control of 11 would be refused for the keys it does not know; each is
+// refused, and control keeps the refusal on its row.
 const ProtocolVersion = 12
 
 // Config is what the server needs.

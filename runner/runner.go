@@ -1381,6 +1381,7 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 		at.finish(ctx, queue.Finish{Status: queue.Cancelled})
 		return
 	}
+	r.useFolders(job)
 	switch {
 	case job.Kind == queue.KindApply || job.Kind == queue.KindPreview || job.Kind == queue.KindFolder:
 		at.finish(ctx, r.folderWork(ctx, at))
