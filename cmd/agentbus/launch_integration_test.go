@@ -476,7 +476,10 @@ func runLaunchCase(t *testing.T, self string, c launchCase) string {
 		s = tokenValue.ReplaceAllString(s, "$1=<token>")
 		s = anyToolsName.ReplaceAllString(s, "agentbus_<name>")
 		for _, r := range [][2]string{{self, "<bin>"}, {data, "<data>"}, {folder, "<folder>"}, {homes, "<homes>"}, {home, "<home>"},
-			{launch, "<launch>"}, {readFolder, "<readfolder>"}, {filepath.Clean(os.TempDir()), "<tmp>"}} {
+			{launch, "<launch>"}, {readFolder, "<readfolder>"},
+			// Paths under the temp folder only: on Linux it is /tmp itself, and a bare
+			// /tmp (CLAUDE_CODE_TMPDIR) is a value, the same on every machine.
+			{filepath.Clean(os.TempDir()) + "/", "<tmp>/"}} {
 			s = strings.ReplaceAll(s, r[0], r[1])
 		}
 		return toolsFolder.ReplaceAllString(s, "agentbus-tools-<n>")
