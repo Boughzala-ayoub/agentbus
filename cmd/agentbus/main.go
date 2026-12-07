@@ -2385,9 +2385,16 @@ func counted(n int, thing string) string {
 }
 
 // dataFolder is $AGENTBUS_HOME, else $XDG_DATA_HOME/agentbus, else
-// ~/.local/share/agentbus. Never v1's ~/.agentbus.
+// ~/.local/share/agentbus. Never v1's ~/.agentbus. A relative AGENTBUS_HOME,
+// often ~/... that a shell left as it is inside quotes, is refused, as Go
+// refuses a relative GOPATH: it names another folder from each folder
+// agentbus starts in, and the check that a copied folder does not hold it
+// (isolation.holds) cannot compare one.
 func dataFolder(getenv func(string) string) (string, error) {
 	if h := getenv("AGENTBUS_HOME"); h != "" {
+		if !filepath.IsAbs(h) {
+			return "", fmt.Errorf("AGENTBUS_HOME must be an absolute path, and %q is not (a shell expands ~ only outside quotes): set it to the absolute path of the folder you used before, or for a new install one such as \"$HOME/agentbus\"", h)
+		}
 		return h, nil
 	}
 	if x := getenv("XDG_DATA_HOME"); x != "" {
