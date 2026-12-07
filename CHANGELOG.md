@@ -3,7 +3,32 @@
 All notable changes to AgentBus. Full notes for each release are on the
 [releases page](https://github.com/staysup/agentbus/releases).
 
-## Unreleased
+## 0.6.12 (2026-12-07)
+
+### Security
+- **SECURITY.md says what the security boundary is: the wall and Apply,** in Copy and Sandbox. The
+  wall is early work and still being hardened. Forbid and Ask guard against mistakes and are not a
+  security boundary: a program that runs other code can get past them. Getting a command past Forbid
+  or Ask is welcome as a public issue or PR. The README and the API docs say the same.
+- **"Always" allows exactly what was approved.** It never adds or removes a wildcard, and a tool
+  approval records `tool:<name>`. A named allow now wins over a wildcard ask; Forbid still wins over
+  everything, at the tool and the tool-method level.
+- **The gateway refuses a request whose body it cannot read,** with fixed wording, instead of
+  forwarding it.
+- **Apply and snapshots leave out `.git` in every spelling the disk reads as `.git`:** case folded,
+  and the characters HFS+ ignores skipped.
+- **A turn inherits no `AGENTBUS_` variable from the runner's own environment.** Before, only a
+  fixed list was dropped, so another `AGENTBUS_` variable set where the service started reached the
+  agent. Shell commands already dropped them all.
+
+### Added
+- **Tools only.** Every harness gets the AgentBus tool server (`call_api` beside `ask_agent`,
+  `review_turn` and `run_command`) through the harness registry, and no agent shell gets
+  `agentbus-api` or an `AGENTBUS_*` variable. Antigravity reads it from a per-turn
+  `.agents/mcp_config.json` in an `--add-dir` folder outside your files (0600, removed when the turn
+  ends). A held `call_api` write is approved as `tool:call_api:<METHOD>`. A turn gets the tool
+  server unless its policy forbids every tool (`tool:*`).
+
 
 ### Changed
 - **AgentBus picks how a copy is made; the isolation setting is gone.** On macOS a copy is one
@@ -16,6 +41,11 @@ All notable changes to AgentBus. Full notes for each release are on the
 - **The git worktree method is retired.** A workspace an older version made as a worktree keeps its
   changes: you can still apply them and close it. A new turn in it, a copy made from it, a Discard
   and an Update are refused, with words that say so. Start a new session for further work.
+
+- **A watch tick follows the live set (#219).** It reads the record once per team and routes each
+  turn end only to the ons that watch its session. A done-on that has reported and holds nothing is
+  not read again until its session gets new work. Delivery stays exactly once for `done`, `every`
+  and `none`.
 
 ### Fixed
 - **Apply keeps your edit after a turn takes in your folder (#211).** A turn's update_files is
