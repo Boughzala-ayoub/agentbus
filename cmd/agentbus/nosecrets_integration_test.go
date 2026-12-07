@@ -446,6 +446,27 @@ func TestRunnerPlanTurnNotLoggedIn(t *testing.T) {
 	}
 }
 
+// A plan turn of agy on a runner whose agy usage says Google refuses the
+// account (agy 1.5.25's shape, harness/agy_test.go) ends failed before the
+// agent starts, saying so. The vendor sees nothing.
+func TestRunnerPlanTurnIneligible(t *testing.T) {
+	ns := startNoSecrets(t)
+	t.Setenv("ABTEST_FAKE_USAGE_EXIT", "1")
+	t.Setenv("ABTEST_FAKE_USAGE_STDERR", "Error: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.\n\nPlease verify your account in your browser to continue:\nhttps://example.invalid/verify\n")
+	waitFor(t, "the runner's report says agy's account is not eligible", func() bool {
+		return runnerLogin(t, ns.server, ns.tok, "far", "agy") == "ineligible"
+	})
+	j := queueTurn(t, ns.server, ns.tok, map[string]any{"agent": "agy", "folder_ref": ns.ref, "connector": ns.connector, "prompt": "hello"})
+	jj := waitJob(t, ns.server, ns.tok, j.ID)
+	const want = "Antigravity is logged in on far with an account it says is not eligible. Log in there with another account, or give this agent a key."
+	if jj.State != queue.Failed || !strings.Contains(string(jj.Result), want) {
+		t.Fatalf("job %s %s", jj.State, jj.Result)
+	}
+	if got := ns.cc.seen(); len(got) != 0 {
+		t.Fatalf("the vendor saw %v", got)
+	}
+}
+
 // codex on its own login on the runner: no stand-in, no provider of ours,
 // codex's own home (CODEX_HOME as the runner's), and its call goes from the
 // runner's gateway to chatgpt.com with codex's own token. The streamed reply

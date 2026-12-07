@@ -183,8 +183,13 @@ const (
 // retired. A runner of 10 reports no default, so its machine would run no
 // delegated turn, and one of 11 under a control of 10 would be refused for
 // keys that control does not know; each is refused, and control keeps the
-// refusal on its row.
-const ProtocolVersion = 11
+// refusal on its row. 12: a clis row may say login ineligible (the vendor
+// refuses the account logged in there), and carry the plan usage its status
+// command printed (plan), which control records as plan.usage of the
+// runner (recordPlans). A runner of 11 says nothing of either, and one of 12
+// under a control of 11 would be refused for the keys it does not know;
+// each is refused, and control keeps the refusal on its row.
+const ProtocolVersion = 12
 
 // Config is what the server needs.
 type Config struct {
@@ -644,6 +649,7 @@ func (s *Server) runnerBeat(w http.ResponseWriter, r *http.Request, rn queue.Run
 			Generation: got.Runner.Generation})
 		return
 	}
+	s.recordPlans(rn, b.Capabilities)
 	writeJSON(w, http.StatusOK, RunnerBeatReply{Runner: got.Runner, ControlVersion: s.cfg.Version, Generation: got.Runner.Generation,
 		Report: got.Ask, ProbeMS: s.cfg.ProbeEvery.Milliseconds()})
 }

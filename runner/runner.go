@@ -177,6 +177,9 @@ type Runner struct {
 	probed  []harness.Report
 	// walled is the last wall probe, under probeMu: nil before the first.
 	walled *wall.Result
+	// plansRead is each plan reading the probe loop last stamped, by
+	// harness and window (stampPlans). Only the probe loop uses it.
+	plansRead map[[2]string]harness.PlanReading
 	// The report's state, under beatMu (caps.go): gen is the report
 	// generation, sentKey the report control last took and sentAt when, and
 	// ask that control wants the whole report with the next beat.

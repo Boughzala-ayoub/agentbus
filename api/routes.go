@@ -739,7 +739,7 @@ var routes = slices.Concat([]route{
 	{method: "GET", path: "/api/v0/harnesses", op: "listHarnesses", action: run.ActRead,
 		tag:     "Agents",
 		summary: "List harnesses",
-		doc: "The harnesses an agent can run on: whether a runner finds each, its version, whether it is logged in there (yes, no or unknown), " +
+		doc: "The harnesses an agent can run on: whether a runner finds each, its version, whether it is logged in there (yes, no, ineligible or unknown), " +
 			"and the access and models each offers, for a form that saves an agent. Each also lists what of its own AgentBus turns off on every turn, in every mode, " +
 			"and says which of those it cannot turn off. Each runner probes its own machine when it starts " +
 			"and once a minute after, and reports it; this service never runs an agent's program to answer. " +
@@ -752,7 +752,7 @@ var routes = slices.Concat([]route{
 		tag:     "Agents",
 		summary: "List runners",
 		doc: "The runners control knows, one per machine, for a person: each one's name, id, machine, role, labels, whether it is online, " +
-			"when it was last seen, and its report: each CLI installed or not, its version and its login (yes, no or unknown, with since and, for unknown, reason), its inventory, and its traits. Online means it asked for work in the last minute. " +
+			"when it was last seen, and its report: each CLI installed or not, its version and its login (yes, no, ineligible or unknown, with since and, for unknown, reason), its inventory, and its traits. Online means it asked for work in the last minute. " +
 			"The report's age is read by control's clock: once reported_at is 3 probe intervals old, every login reads unknown (reason stale) and the runner has no traits, whatever it said last. " +
 			"A machine that runs an older AgentBus is listed with older_protocol, and its logins read unknown (reason older_agentbus): update AgentBus there. " +
 			"pending lists the machines that ran agentbus join and wait for the person's approval. " +

@@ -135,11 +135,43 @@ func (r *Runner) report(ctx context.Context, wg *sync.WaitGroup) {
 		if ctx.Err() != nil {
 			return
 		}
+		r.plansRead = stampPlans(hs, r.plansRead, time.Now())
 		r.probeMu.Lock()
 		r.probed = hs
 		r.probeMu.Unlock()
 		r.beat(ctx, true)
 	})
+}
+
+// stampPlans sets the ReadAt of each plan reading in hs, in place: the one
+// it had in last when the reading is the same and that ReadAt is less than
+// harness.PlanRefresh old, else now. So the report changes only when a
+// reading does, or once per PlanRefresh, and control records each ReadAt
+// once (jobs.recordPlans). It returns the readings stamped, by harness and
+// window, for the next probe.
+func stampPlans(hs []harness.Report, last map[[2]string]harness.PlanReading, now time.Time) map[[2]string]harness.PlanReading {
+	next := map[[2]string]harness.PlanReading{}
+	for i := range hs {
+		for j := range hs[i].Plan {
+			p := &hs[i].Plan[j]
+			k := [2]string{hs[i].Name, p.Window}
+			if was, ok := last[k]; ok && samePlanReading(was, *p) && now.Sub(was.ReadAt) < harness.PlanRefresh {
+				p.ReadAt = was.ReadAt
+			} else {
+				p.ReadAt = now.UTC()
+			}
+			next[k] = *p
+		}
+	}
+	return next
+}
+
+// samePlanReading says a and b say the same of their window, whenever read.
+func samePlanReading(a, b harness.PlanReading) bool {
+	if (a.ResetsAt == nil) != (b.ResetsAt == nil) || (a.ResetsAt != nil && !a.ResetsAt.Equal(*b.ResetsAt)) {
+		return false
+	}
+	return a.UsedPercent == b.UsedPercent && a.WindowMinutes == b.WindowMinutes
 }
 
 // every runs probe now and then once each interval control gave, counted

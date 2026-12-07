@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Access kinds: how a harness reaches its model.
@@ -84,10 +85,20 @@ type Info struct {
 	// so a command AgentBus runs for the turn would get more than the turn.
 	// Inside the wall (Turn.InWall) that sandbox is off.
 	OwnSandbox bool
-	// StatusArgs is its own offline sign-in status command: exit 0 signed
-	// in, 1 not. Its output can name the account: only the fields Plan's
-	// Account lists are read, into a one-way key, and the rest is dropped.
+	// StatusArgs is its own sign-in status command: exit 0 signed in, 1
+	// not, unless ReadStatus reads its answer. Its output can name the
+	// account: only the fields Plan's Account lists are read, into a one-way
+	// key, and what ReadStatus reads; the rest is dropped. A runner runs it
+	// on its own probe schedule only (ProbeEvery), never for a request.
 	StatusArgs []string
+	// StatusTimeout bounds StatusArgs when it needs longer than
+	// ProbeTimeout (a command that asks its vendor over the network). Zero:
+	// ProbeTimeout.
+	StatusTimeout time.Duration
+	// ReadStatus, when set, reads StatusArgs' answer in place of the exit
+	// code alone: its login, and on a login of yes the plan usage it
+	// printed. It keeps nothing of the output but those.
+	ReadStatus func(StatusOutput) StatusReading
 	// OwnEndpointEnv names the variable the harness reads its endpoint
 	// from. A turn never gets the service's own value of it: Wire alone
 	// points the agent, so a value set where agentbus started (the Claude

@@ -29,7 +29,7 @@ type Harness struct {
 	Found    bool   `json:"found" doc:"The binary is on the PATH of a runner seen in the last minute."`
 	Version  string `json:"version,omitempty" doc:"From <bin> --version, on the first runner that found it (the newest seen). Absent when not found or not shaped like a version."`
 	SignedIn *bool  `json:"signed_in,omitempty" doc:"Login on the same runner as a yes or no: true for yes, false for no, absent for unknown. Kept beside login through 0.6.x; it goes in 0.7.0."`
-	Login    string `json:"login,omitempty" doc:"yes, no or unknown, on the same runner: runners[] says each runner's, with since and reason. Absent when not found."`
+	Login    string `json:"login,omitempty" doc:"yes, no, ineligible or unknown, on the same runner: runners[] says each runner's, with since and reason. Absent when not found."`
 	// Runners: what each runner reported of it.
 	Runners []RunnerHarness `json:"runners" doc:"What each runner seen in the last minute reported of this harness, newest seen first. Empty when none did."`
 	// Access lists every kind of access, in the order a form shows them.

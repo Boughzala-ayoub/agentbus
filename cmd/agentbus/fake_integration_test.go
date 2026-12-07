@@ -29,7 +29,8 @@ import (
 // ABTEST_FAKE_EXIT. It prints ABTEST_FAKE_STDOUT to stdout, as an agent
 // prints its result, and ABTEST_FAKE_STDERR to stderr. Asked --version it prints ABTEST_FAKE_VERSION; asked
 // `auth status` (claude) or `login status` (codex) it exits with
-// ABTEST_FAKE_AUTH_EXIT or ABTEST_FAKE_LOGIN_EXIT, 1 when unset.
+// ABTEST_FAKE_AUTH_EXIT or ABTEST_FAKE_LOGIN_EXIT, 1 when unset; asked
+// `usage --json` (agy) it answers with ABTEST_FAKE_USAGE_*.
 func TestMain(m *testing.M) {
 	if d := os.Getenv(launchDirEnv); d != "" {
 		fakeLaunch(d)
@@ -194,6 +195,17 @@ func fakeAgent() {
 		// Both fields claude's entry names its account by (harness.Plan):
 		// neither may reach a reply or the record, only their one-way key.
 		fmt.Println(`{"email":"someone@example.com","orgId":"org-of-someone"}`)
+		os.Exit(code)
+	} else if len(a) == 2 && a[0] == "usage" && a[1] == "--json" {
+		// agy's status command: ABTEST_FAKE_USAGE_STDOUT and _STDERR, and
+		// exit ABTEST_FAKE_USAGE_EXIT, 2 when unset (no clear answer, so
+		// agy reads unknown as it did before it had a status command).
+		code, err := strconv.Atoi(os.Getenv("ABTEST_FAKE_USAGE_EXIT"))
+		if err != nil {
+			code = 2
+		}
+		fmt.Print(os.Getenv("ABTEST_FAKE_USAGE_STDOUT"))
+		fmt.Fprint(os.Stderr, os.Getenv("ABTEST_FAKE_USAGE_STDERR"))
 		os.Exit(code)
 	}
 	// First, so a test that sees the report knows SIGTERM is already ignored.

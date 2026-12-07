@@ -6,6 +6,11 @@ All notable changes to AgentBus. Full notes for each release are on the
 ## Unreleased
 
 ### Added
+- **Antigravity's login is checked.** Each runner runs `agy usage` on its own probe schedule and
+  reports agy as logged in, not logged in, or logged in with an account Google says is not
+  eligible. A plan turn on a machine with an ineligible account ends failed and says so. The quota
+  `agy usage` prints shows in the plan usage. Runners and control must run the same release
+  (runner protocol 12).
 - **The policy and instructions answers carry `Settings-Version`.** Every GET, PUT and PATCH of
   `/api/v0/settings/permissions` and `/api/v0/settings/instructions` sends the settings version its
   value belongs to, read with the value in one transaction. A client orders two answers by it; the
