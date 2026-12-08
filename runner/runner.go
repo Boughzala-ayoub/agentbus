@@ -743,6 +743,7 @@ type attempt struct {
 	// started, or rulesErr why it has none (jobs.AttemptStarted).
 	settings              *settings.RunnerSettings
 	rulesErr              *settings.Error
+	agent                 *jobs.TurnAgent // the turn's saved agent (jobs.AttemptStarted.Agent)
 	cancelOnce, staleOnce sync.Once
 	// notes are the notes of the turn's session control has sent and the
 	// turn has not been given yet; given, those it was given (notes.go).
@@ -1336,6 +1337,7 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 	at.mu.Lock()
 	at.token, at.standIn, at.signin, at.a.OwnLogin = st.Token, st.StandIn, st.Signin, st.Attempt.OwnLogin
 	at.settings = st.Settings
+	at.agent = st.Agent
 	if st.AgentNames != nil {
 		r.namesMu.Lock()
 		r.names = st.AgentNames
@@ -1585,6 +1587,9 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 		// commands and tools here are decided by the same rules as its calls
 		// to control's API.
 		req.Settings, req.RulesError = at.settings, at.rulesErr
+	}
+	if at.agent != nil {
+		req.AgentName, req.AgentDescription = at.agent.Name, at.agent.Description
 	}
 	// The turn's start is in control's record before its child starts: the
 	// child may ask control at once for what control decides by that start (a

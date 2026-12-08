@@ -250,6 +250,25 @@ func TestLaunchGolden(t *testing.T) {
 		launchCase{name: "switch claude to opencode, resume", env: orKey,
 			turns: []engine.Request{with(first("claude"), or), with(next("t_2"), func(r *engine.Request) { r.Harness = "opencode"; ocOR(r) })}},
 	)
+	// A turn of a saved agent is told the agent's name and description, at
+	// the head of AgentBus's instructions: wherever those reach the agent,
+	// it does. A next turn takes them from its own request, as control read
+	// them at that turn's start, so an edit shows from the next turn. With
+	// no description, only the name.
+	saved := func(desc string) func(*engine.Request) {
+		return func(r *engine.Request) { r.AgentName, r.AgentDescription = "Reviewer", desc }
+	}
+	cases = append(cases,
+		launchCase{name: "claude saved agent, then its description edited", turns: []engine.Request{
+			with(first("claude"), saved("Reviews Go changes.")), with(next("t_2"), saved("Reviews Go and SQL changes."))}},
+		launchCase{name: "claude saved agent, no description", turns: []engine.Request{with(first("claude"), saved(""))}},
+		launchCase{name: "codex saved agent", turns: []engine.Request{with(first("codex"), saved("Reviews Go changes."))}},
+		launchCase{name: "codex saved agent, codex config sets developer_instructions", codexConfig: true,
+			turns: []engine.Request{with(first("codex"), saved("Reviews Go changes."))}},
+		launchCase{name: "agy saved agent", turns: []engine.Request{with(first("agy"), saved("Reviews Go changes."))}},
+		launchCase{name: "opencode saved agent", env: orKey,
+			turns: []engine.Request{with(first("opencode"), func(r *engine.Request) { ocOR(r); saved("Reviews Go changes.")(r) })}},
+	)
 
 	var out strings.Builder
 	for _, c := range cases {

@@ -372,6 +372,11 @@ type Request struct {
 	// AgentModel is the named agent's model, for a next turn that names no
 	// Model: the turn runs with it.
 	AgentModel string
+	// AgentName and AgentDescription are the turn's saved agent as control
+	// held it when the turn started (jobs.AttemptStarted.Agent). The turn is
+	// told its agent's name and description (agentText). An empty AgentName
+	// tells it nothing.
+	AgentName, AgentDescription string
 	// Origin, when set, is stored on turn.started: who started the turn
 	// when the person did not.
 	Origin *event.Origin
@@ -550,7 +555,7 @@ func (e *Engine) Start(req Request) (*Turn, error) {
 	}
 	return e.start(turn{harness: req.Harness, folder: req.Folder, continuity: continuity, context: context, folderRef: req.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, sandbox: req.Copy && req.Sandbox, cache: req.Cache, temp: req.Temp, session: id, id: req.Turn,
 		model: model, prompt: req.Prompt, key: req.IdempotencyKey,
-		agentID: req.AgentID, access: req.Access, keyEnv: req.KeyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
+		agentID: req.AgentID, agentName: req.AgentName, agentDescription: req.AgentDescription, access: req.Access, keyEnv: req.KeyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
 		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, ownLogin: req.OwnLogin, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
 		settings: req.Settings, rulesErr: req.RulesError})
 }
@@ -752,7 +757,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 	t := turn{next: true, harness: agent, folder: c.Folder, folderRef: c.FolderRef, workspace: req.Workspace, copy: req.Copy, wallNoSockets: req.WallNoSockets, sandbox: req.Copy && req.Sandbox, cache: req.Cache, temp: req.Temp, session: session, id: req.Turn, resumeID: c.ResumeID, replayFrom: from,
 		recoveredFrom: recovered, recoveredWhy: recoveredWhy, continuity: continuity, model: model,
 		prompt: req.Prompt, context: context, key: req.IdempotencyKey,
-		agentID: agentID, access: access, keyEnv: keyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
+		agentID: agentID, agentName: req.AgentName, agentDescription: req.AgentDescription, access: access, keyEnv: keyEnv, origin: req.Origin, root: req.Root, depth: req.Depth,
 		token: req.Token, apiURL: req.APIURL, standIn: req.StandIn, ownLogin: req.OwnLogin, signin: req.Signin, allowOnce: req.AllowOnce, recorded: req.Recorded,
 		settings: req.Settings, rulesErr: req.RulesError}
 	if continuity != ByResume {
@@ -861,6 +866,8 @@ type turn struct {
 	context                  string      // put before prompt: the earlier turns as text (ByTranscript)
 	key                      string      // the caller's idempotency key, or ""
 	agentID                  ids.AgentID // the saved agent
+	agentName                string      // its name (Request.AgentName)
+	agentDescription         string      // its description (Request.AgentDescription)
 	access                   string      // how it reaches its model
 	keyEnv                   string      // for openrouter: the name of the key's variable
 	origin                   *event.Origin
@@ -934,7 +941,9 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		snap.Policy, snap.PolicyVersion = settings.NoRules(snap.Policy)
 	}
 	perm := snap.Policy
-	hint := e.fillInstructions(snap.Instructions, t.session)
+	// Its saved agent's name and description head the instructions, so
+	// they reach the agent wherever the instructions do.
+	hint := joinText(agentText(t.agentName, t.agentDescription), e.fillInstructions(snap.Instructions, t.session))
 	baseURL := e.cfg.BaseURL + "/s/" + t.session + "/t/" + t.id
 	if e.cfg.Wire == nil {
 		return nil, refuse(http.StatusNotFound, "this service starts no turns")
