@@ -30,6 +30,8 @@ OpenRouter model. It sits between them and the model vendors, and it records eve
   are kept in AgentBus's data folder on your machine. Each tool's login stays where the tool keeps
   it.
 
+Want AgentBus hosted for your team? [Ask for early access](https://staysup.io/teams).
+
 ## Install
 
 You need macOS or Linux, and `claude`, `codex`, `agy` or `opencode` installed. Use **one** of these.
