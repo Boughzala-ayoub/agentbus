@@ -104,6 +104,7 @@ import (
 	"github.com/staysup/agentbus/blobs"
 	"github.com/staysup/agentbus/credentials"
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/gateway"
 	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/redact"
@@ -788,8 +789,9 @@ type Enrolled struct {
 	ControlVersion string `json:"control_version,omitempty"`
 }
 
-// runnerTokenPrefix marks a runner token.
-const runnerTokenPrefix = "abr_"
+// runnerTokenPrefix marks a runner token. It is the gateway's, which never
+// sends a token with it to a vendor (gateway/own.go).
+const runnerTokenPrefix = gateway.TokenPrefix
 
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	tok, ok := bearer(r)

@@ -78,6 +78,21 @@ each of its turns says so.
   - **Prompts.** A prompt or command keeps a key you typed into it, in the job queue too.
   - **Calls between a runner and control** carry the request as the agent sent it.
   - **A runner's pending results**, kept on its disk while control is away, are not redacted.
+- **A token of AgentBus never goes to a vendor as a credential**, and nothing more. A credential
+  is the value of a header or query parameter named as in [How keys are hidden in the
+  record](#how-keys-are-hidden-in-the-record), in any scheme or list, read as written,
+  percent-decoded up to 8 times (a header too), and with each run of standard base64 in it decoded
+  (a token there counts as a whole `user:password` field). A query escaped more deeply is refused.
+  A query in the vendor address you set (`ANTHROPIC_BASE_URL` and the like) is read too, but a
+  token in it escaped more deeply is not hidden in the record. A token is one AgentBus makes with
+  a prefix (`abe_` `abq_` `abr_` `abs_` `abt_`); the main token has none, so it is not seen if it
+  is set as a vendor key. A call that carries a token there is refused before it leaves, and so is
+  a call on your tool's own login or through control's relay that needs a credential and carries
+  none. A call to a vendor carries no trailers. The check is of the call AgentBus sends: a proxy
+  credential your environment sets (`HTTPS_PROXY` with a password) is added after it, and is not
+  read. AgentBus does not read other headers, header names, the path or the body for tokens: a
+  token the agent writes into its conversation goes to the vendor, and is hidden in the record
+  only when it is written as in a credential AgentBus read.
 - **A key only a runner's environment holds** is hidden in what that runner records and sends.
   Control never learns it, so a relayed call or the turn's own calls to the API can bring it into
   control's record.

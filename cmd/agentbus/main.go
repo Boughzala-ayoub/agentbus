@@ -2439,11 +2439,11 @@ func dataFolder(getenv func(string) string) (string, error) {
 
 // turnsTokenPrefix marks the turns token, so a person who finds one can tell
 // it from the main token and from a turn's own abt_ token.
-const turnsTokenPrefix = "abq_"
+const turnsTokenPrefix = gateway.TurnsTokenPrefix
 
 // enrollTokenPrefix marks the enrollment token, which adds the built-in
 // runner.
-const enrollTokenPrefix = "abe_"
+const enrollTokenPrefix = gateway.EnrollTokenPrefix
 
 // newToken is a new token, prefix and 64 hex characters, kept nowhere.
 func newToken(prefix string) (string, error) {
