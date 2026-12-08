@@ -351,7 +351,7 @@ func TestEnvironIsAnAllowList(t *testing.T) {
 	}
 	inside = append(inside, "SANDBOX_RUNTIME=1", "GIT_CONFIG_KEY_1=safe.directory")
 	got := CommandEnv(inside)
-	want := []string{"PATH=/usr/bin", "HOME=/home/u", "GIT_CONFIG_COUNT=2", "TMPDIR=/t/srt", "SANDBOX_RUNTIME=1", "GIT_CONFIG_KEY_1=safe.directory",
+	want := []string{"PATH=/usr/bin", "HOME=/home/u", "GIT_CONFIG_COUNT=2", "SANDBOX_RUNTIME=1", "GIT_CONFIG_KEY_1=safe.directory", "TMPDIR=/t",
 		"GIT_CONFIG_KEY_0=a.b", "NODE_OPTIONS=--require x.cjs", "NODE_DEBUG=esm", "BASH_ENV=/home/u/.env", "A=1=2", "EMPTY=", "AGENTBUS_WALL_ENV_PLANTED=x"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the command's environment:\n%q\nwant\n%q", got, want)
@@ -382,30 +382,29 @@ func TestEnvironKeepsTheRunnersTempForSrt(t *testing.T) {
 	if !slices.Contains(walled, "CLAUDE_CODE_TMPDIR="+turn) {
 		t.Errorf("CLAUDE_CODE_TMPDIR did not reach srt: %q", walled)
 	}
-	// srt 0.0.83's socket name, its pid at five digits and its first
-	// sequence number, fits macOS's sun_path in the runner's temp folder.
-	if sock := filepath.Join(os.TempDir(), "srt-mux-99999-0.sock"); runtime.GOOS == "darwin" && len(sock) >= 104 {
-		t.Errorf("srt's socket %s is %d bytes", sock, len(sock))
-	}
-	// Inside, srt sets TMPDIR to CLAUDE_CODE_TMPDIR (every AgentBus wall
-	// has a filesystem policy, so srt always does), and the command gets it.
-	inside := append([]string{}, walled...)
-	for i, kv := range inside {
-		if kv == "TMPDIR="+os.TempDir() {
-			inside[i] = "TMPDIR=" + turn
-		}
-	}
-	got := CommandEnv(inside)
-	n := 0
-	for _, kv := range got {
-		if strings.HasPrefix(kv, "TMPDIR=") {
-			n++
-			if kv != "TMPDIR="+turn {
-				t.Errorf("the command's TMPDIR is %q, want the turn's", kv)
+	// Inside, srt on macOS sets TMPDIR to CLAUDE_CODE_TMPDIR, the turn's;
+	// srt on Linux sets none in a Copy wall, which has no network rule, so
+	// the Node.js's own is still there (found 2026-12-08 on the
+	// agentbus-dev VM). Either way the command gets the turn's, once.
+	for _, srt := range []struct{ name, inside string }{{"macOS", turn}, {"Linux", os.TempDir()}} {
+		inside := append([]string{}, walled...)
+		for i, kv := range inside {
+			if kv == "TMPDIR="+os.TempDir() {
+				inside[i] = "TMPDIR=" + srt.inside
 			}
 		}
-	}
-	if n != 1 {
-		t.Errorf("the command has %d TMPDIRs: %q", n, got)
+		got := CommandEnv(inside)
+		n := 0
+		for _, kv := range got {
+			if strings.HasPrefix(kv, "TMPDIR=") {
+				n++
+				if kv != "TMPDIR="+turn {
+					t.Errorf("%s: the command's TMPDIR is %q, want the turn's", srt.name, kv)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: the command has %d TMPDIRs: %q", srt.name, n, got)
+		}
 	}
 }

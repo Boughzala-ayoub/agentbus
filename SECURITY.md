@@ -217,7 +217,8 @@ vulnerability. Sandbox's wall is the same as Copy's throughout.
   points `XDG_DATA_HOME` and `XDG_STATE_HOME` there, so its sessions, permission rules and locks
   never touch your `~/.local/share/opencode`. Every command the agent runs inherits the two
   variables, so other tools that read them keep their data in that folder too. Closing the
-  workspace removes it. Not yet checked live.
+  workspace removes it. Checked live on 2026-12-08 (0.6.14): OpenCode works in Direct, Copy and
+  Sandbox, and no AgentBus variable reached it.
 - **A relative path in your global Cargo config does not resolve in Copy or Sandbox.** Cargo reads
   that config through a link in the session's cache, so a path such as `directory = "vendor"`
   resolves there. Use an absolute path.

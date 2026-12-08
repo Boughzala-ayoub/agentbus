@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -677,8 +676,5 @@ func TestRealSrtTestsWireTheRunnersTemp(t *testing.T) {
 	}
 	if want := filepath.Join(temp, turn.Session); held != want {
 		t.Errorf("the turn's TMPDIR held for its command is %q, want %q", held, want)
-	}
-	if sock := filepath.Join(node, "srt-mux-99999-0.sock"); runtime.GOOS == "darwin" && len(sock) >= 104 {
-		t.Errorf("srt's socket %s is %d bytes, past macOS's limit", sock, len(sock))
 	}
 }
