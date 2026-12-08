@@ -385,7 +385,6 @@ var agentRefusals = map[string]string{
 	`API.writeEvent: turnSessionRefused`:        limWhere,
 	// Sessions and workspaces.
 	`API.createSession: turnWorkspaceRefused`:                                  limWhere,
-	`API.setSessionStatus: turnStatusRefused`:                                  limWhere,
 	`agentLimits.home: "a turn token has no workspace to create a session in"`: limWhere,
 	`API.workspaceAuthority: msg`:                                              limPass,
 	`API.workspaceAuthority: agentDirectRefused`:                               limWhere,

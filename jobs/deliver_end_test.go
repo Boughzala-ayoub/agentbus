@@ -10,25 +10,26 @@ import (
 	"github.com/staysup/agentbus/queue"
 )
 
-// Control's wiring end to end: the queue settles the status as the job ends,
-// reads the held call from the record (ApprovalsTo), records each change
-// in the real record, and the asker is told once, with the turn it is tied
-// to.
-func TestDoneReportsRecordedEndStatus(t *testing.T) {
+// The delivery path end to end, with the real record: a turn that ends while
+// a call of it waits for a person (failed: its runner was lost), or one
+// stopped before it started, reaches its asker once, at its end, carrying
+// the turn's state and its reply. A held call is never a notice of its own,
+// and a tick read again tells nothing twice (0.6.14 replaced a session status
+// whose approval P2, Codex review t_078486265064c3c3, lost held calls; the
+// held call is now only the turn's waiting-for-approval, read by its view).
+func TestDoneDeliversTheEndAfterAHeldCall(t *testing.T) {
 	for _, outcome := range []string{"stopped-before-start", "failed-during-approval"} {
 		t.Run(outcome, func(t *testing.T) {
 			q, st := openQS(t)
-			q.UseStatusRecord(StatusRecordOf(st))
-			st.OnStored(ApprovalsTo(q))
 			appendEvent := func(e event.Event) {
 				t.Helper()
 				if _, _, err := st.Append(e); err != nil {
 					t.Fatal(err)
 				}
 			}
-			want, count := "stopped", 1
+			want, count := queue.TurnCanceled, 1
 			if outcome == "failed-during-approval" {
-				want = "failed" // done tells no held call: only the recorded failure
+				want = queue.TurnFailed
 			}
 			// The on is made before the turn ends: a turn that had ended
 			// when an on was made is not its to tell (queue.markBefore).
@@ -44,7 +45,7 @@ func TestDoneReportsRecordedEndStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 			appendEvent(event.Event{ID: "created", Kind: event.SessionCreated, Session: session})
-			if want == "failed" {
+			if want == queue.TurnFailed {
 				r := newRunner(t, q)
 				jb, a, ok, _, err := q.Take(r.ID, testLease, queue.LaneInteractive)
 				if err != nil || !ok || jb.ID != j.ID {
@@ -83,10 +84,6 @@ func TestDoneReportsRecordedEndStatus(t *testing.T) {
 			}
 			fire()
 			fire() // replay must not add another report
-			status, statusTurn, _, err := st.SessionStatus(session)
-			if err != nil || string(status) != want || statusTurn != turn {
-				t.Fatalf("recorded status %s turn %s: %v", status, statusTurn, err)
-			}
 			list, err := q.List(queue.DefaultTeam, queue.Filter{Session: "s_target"}, 10)
 			if err != nil {
 				t.Fatal(err)
@@ -98,13 +95,10 @@ func TestDoneReportsRecordedEndStatus(t *testing.T) {
 					continue
 				}
 				delivered++
-				if strings.Contains(j.Spec.Prompt, "unanswered") {
-					t.Errorf("recorded %s reported as unanswered: %s", want, j.Spec.Prompt)
-				}
-				found = found || strings.Contains(j.Spec.Prompt, "Status: "+want) && strings.Contains(j.Spec.Prompt, "reply of "+turn)
+				found = found || strings.Contains(j.Spec.Prompt, "Turn: "+turn+", "+want) && strings.Contains(j.Spec.Prompt, "reply of "+turn)
 			}
 			if delivered != count || !found {
-				t.Fatalf("got %d notices with final status present %v, want %d and %s", delivered, found, count, want)
+				t.Fatalf("got %d deliveries, one with the turn's state and reply %v; want %d, with %s", delivered, found, count, want)
 			}
 		})
 	}

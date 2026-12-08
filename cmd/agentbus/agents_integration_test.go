@@ -339,15 +339,13 @@ func TestOpenRouterAgentWithoutKeyRefused(t *testing.T) {
 	// flow), and the typed folder was registered then too (folder.registered);
 	// the turn job's end is recorded (turn.ended), as for every ended turn job;
 	// the session's first turn gave it the agent it asked for (session.agent);
-	// control's queue records how the refused request ended as the session's
-	// status (session.status_changed, 0.6.14); nothing else runs or is stored
-	// (C0).
+	// nothing else runs or is stored (C0).
 	if evs, err := svc.store.After(before, store.Filter{}, 10); err != nil {
 		t.Fatal(err)
 	} else {
 		for _, e := range evs {
 			switch e.Kind {
-			case "turn.ended", "workspace.created", "session.created", "folder.registered", "session.agent", "session.status_changed":
+			case "turn.ended", "workspace.created", "session.created", "folder.registered", "session.agent":
 			default:
 				t.Fatalf("a refused turn stored %s", e.Kind)
 			}

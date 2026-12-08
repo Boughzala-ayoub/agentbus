@@ -40,14 +40,9 @@ tagged but shipped as 0.3.0.
   from that agent.
 - **The policy and instructions answers carry `Settings-Version`,** so a client
   can order two answers.
-- **Sessions have a status:** working, waiting-for-approval, answered,
-  input-required, failed, rejected or stopped. Set one with
-  `POST /api/v0/sessions/{id}/status`; an asker hears each final one once.
-- **Session views show the status:** `GET /api/v0/sessions` (each row) and
-  `GET /api/v0/sessions/{id}` carry `status` and `status_seq`, the status
-  control's queue holds now, read in one go for the whole page.
-  `session.status_changed` carries the same `status_seq`, so a client
-  keeps the newer of the two.
+- **A session shows its latest turn's state** as `state` on
+  `GET /api/v0/sessions` and `GET /api/v0/sessions/{id}`, read when the
+  session is read. A session stores no state of its own.
 - **A turn's token names the agent it runs as,** and the agent's apply,
   discard, update or close records it in `by.agent`.
 - **Each turn records the history budget it ran under,** and
@@ -58,11 +53,24 @@ tagged but shipped as 0.3.0.
 
 ### Changed
 
+- **Turn states use A2A's names.** `queued` is now `submitted`, `running` is
+  `working`, `finished` is `completed` and `stopped` is `canceled`; `failed`
+  stays. One is new: `waiting-for-approval` while a call is held for a
+  person. AgentBus sets every state; an agent with a question asks it in
+  its reply. This is the `state` of `GET /api/v0/turns`,
+  `GET /api/v0/turns/{id}`, `POST /api/v0/turns`, a delivered result and
+  `turn.ended`. `run.ended` keeps its own words.
+- **An asked session reports at its turn's end,** once its work is done,
+  and the result names the turn's state.
 - **Folders tidy themselves.** A missing folder says "folder missing" and drops
   off after 7 days; one unused for 30 days leaves Machines and New session.
 
 ### Fixed
 
+- **Control no longer runs near 100% CPU with many asks.** A result held for
+  a session that asked over a thousand others cost 0.8 s every second; it
+  now costs about 15 ms. Lists no longer wait behind a long read of the
+  record.
 - **Codex's models are listed before its first turn**: the runner reads its
   own models cache when it starts. Until a list exists, the reply says an
   empty model uses the tool's own default.

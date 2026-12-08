@@ -1369,7 +1369,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	// or the session would read open until the next restart.
 	closeHoldWhy := func(why string) {
 		if _, _, err := e.cfg.Store.Append(event.Event{ID: newEventID(), Kind: event.RunEnded,
-			Time: e.cfg.Now().UTC(), Session: t.session, Turn: t.id, Hold: holdID, Error: why, State: store.TurnFailed}); err != nil {
+			Time: e.cfg.Now().UTC(), Session: t.session, Turn: t.id, Hold: holdID, Error: why, State: store.RunFailed}); err != nil {
 			e.cfg.Logf("run.unclosed session=%s turn=%s hold=%s reason=store", t.session, t.id, holdID)
 		}
 	}
@@ -1485,12 +1485,12 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		// The turn's end, with how it ended and, when it failed, why: the
 		// record says it, not only the runner's log.
 		var tail, why string
-		state := store.TurnFailed
+		state := store.RunFailed
 		switch {
 		case stopped:
-			state = store.TurnStopped
+			state = store.RunStopped
 		case code == 0:
-			state = store.TurnFinished
+			state = store.RunFinished
 		default:
 			b, cut := errs.Lines()
 			hide := append(secretValues(cmd.Env), tok, childTok)

@@ -151,7 +151,6 @@ var turnTokenDoc = map[string]string{
 	"createWorkspace":  docNewWorkspace,
 	"mcp":              docTools,
 	"getSession":       docSession,
-	"getSessionStatus": docSession,
 	"sessionEvents":    docSession,
 	"searchSession":    docSession,
 	"sessionContext":   docSession,
@@ -622,10 +621,6 @@ func describe(runner bool) (*openapi3.T, error) {
 				WithDescription("The ETag of your GET, as it came, or * to replace whatever is there.").
 				WithSchema(&openapi3.Schema{Type: &openapi3.Types{"string"}})})
 		}
-		if rt.ifMatch != "" {
-			op.Parameters = append(op.Parameters, &openapi3.ParameterRef{Value: openapi3.NewHeaderParameter("If-Match").
-				WithDescription(rt.ifMatch).WithSchema(&openapi3.Schema{Type: &openapi3.Types{"string"}})})
-		}
 		if rt.body != nil {
 			ref, err := c.ref(rt.body)
 			if err != nil {
@@ -660,11 +655,6 @@ func describe(runner bool) (*openapi3.T, error) {
 			if rt.versioned && (r.status == http.StatusOK || r.status == http.StatusServiceUnavailable) {
 				resp.Value.Headers = openapi3.Headers{"ETag": &openapi3.HeaderRef{Value: &openapi3.Header{Parameter: openapi3.Parameter{
 					Description: "The setting's version, quoted. Send it in If-Match to change the setting.",
-					Schema:      &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"string"}}}}}}}
-			}
-			if rt.etag != "" && r.status == http.StatusOK {
-				resp.Value.Headers = openapi3.Headers{"ETag": &openapi3.HeaderRef{Value: &openapi3.Header{Parameter: openapi3.Parameter{
-					Description: rt.etag,
 					Schema:      &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"string"}}}}}}}
 			}
 			if rt.versioned && r.status == http.StatusOK {

@@ -2433,9 +2433,9 @@ wait:
 		go r.beat(ctx, false)
 	}
 	end := turn.Ended()
-	res := queue.Result{Session: turn.Session, ExitCode: &end.ExitCode, Stopped: end.Stopped, Unsettled: end.Unsettled, State: "failed"}
+	res := queue.Result{Session: turn.Session, ExitCode: &end.ExitCode, Stopped: end.Stopped, Unsettled: end.Unsettled, State: store.TurnFailed}
 	if end.ExitCode == 0 {
-		res.State = "finished"
+		res.State = store.TurnCompleted
 	}
 	if list, err := r.cfg.Store.Turns(store.TurnQuery{Session: turn.Session, Turn: turn.ID, Limit: 1}); err == nil && len(list.Turns) > 0 {
 		t := list.Turns[0]
@@ -2464,7 +2464,10 @@ wait:
 		f.Status, f.Reason = queue.Failed, queue.ReasonTimeout
 	case cancelled:
 		f.Status = queue.Cancelled
-	case res.State == "finished":
+	case res.State == store.TurnCompleted:
+		// The record's word for a turn that ended well (A2A's): the store
+		// read above sets it. Checked against "finished" until 2026-12-08,
+		// which the store no longer says, so every turn ended failed.
 		f.Status = queue.Finished
 	case noModel:
 		// A command line that exited non-zero, as a command's end said.

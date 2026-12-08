@@ -102,14 +102,11 @@ const (
 	// queued).
 	SessionArchived Kind = "session.archived"
 
-	// SessionStatusChanged: a session's status changed: the state of its
-	// latest request, as SessionStatus says. Only control writes it, never a
-	// runner (jobs.RunnerKinds): control's queue owns the status and records
-	// each change after the queue transaction that made it
-	// (queue/watchstatus.go), whether AgentBus set it from the queue's jobs or
-	// POST /api/v0/sessions/{id}/status did. Turn ties it to a turn, so a
-	// session that takes another request can repeat a status. The latest one
-	// is the session's status.
+	// SessionStatusChanged: retired before it was published, with the session
+	// status of 0.6.14's development builds. A session stores no state: it
+	// shows its latest turn's (his rule, 0.6.14). Records those builds made
+	// keep these events; every read ignores them (no activity, no turn's
+	// event, no state), and a runner may not send one (jobs.RunnerKinds).
 	SessionStatusChanged Kind = "session.status_changed"
 
 	// ToolsListed: control served a turn's tool list (the tool server's
@@ -355,7 +352,7 @@ var Kinds = []KindInfo{
 	{FolderRegistered, "A folder a person typed was checked and registered on its machine's runner (POST /api/v0/workspaces with folder): folder_ref is the reference its machine issued, and machine the connector that holds it. The path is not carried; it is kept off control's disk. No session. Stored once per folder reference and machine, as the folder is first registered, so a folder becoming known is in the record and not only in the folder listing (GET /api/v0/folders).", []string{"folder_ref", "machine"}},
 	{WorkspaceUpdated, "The person's folder as it is now was merged into a sandbox workspace's copy (POST /api/v0/workspaces/{id}/update), so the session's work sits on top of it and the next Apply writes only that work: workspace and session name it, and updated holds the result (updated, merged or conflict), on a clean update or a merge the new baseline changeset (from, the folder now) and the merged changeset (to) with the folded turns, on a merge the files left with conflict markers (unresolved), on a conflict the files that conflicted, and who asked. Nothing is written to the folder; the copy's private git does the three-way merge. Stored once per update. A running turn's own update (POST /api/v0/updates, the update_files tool) is stored the same way, once per merge, when its turn ends, before the turn's turn.changed: it names the turn, and by says kind turn.", []string{"workspace", "updated"}},
 	{WorkspaceSnapshot, "The applied state of a workspace whose record was written before 0.6.6, when its outcome events did not yet carry all of it: workspace names it, and snapshot holds its appliable turns with their changesets and checkpoints, how far a successful apply went and what it wrote, the update in force and whether a merge left conflict markers. Written once, when control starts, from what control held then. It stands for every turn.changed, apply, discard and update of the workspace before it; later ones add to it.", []string{"workspace", "snapshot"}},
-	{TurnEnded, "A turn job ended, whatever its outcome: control writes it once per turn job for every ended turn (finished, failed, stopped, cancelled or its runner lost), so a reactor (a delivery) learns a turn ended from the record, not from the scheduler's job table. It is keyed on the turn and carries no session -- a reactor trigger, not part of a session's event stream. job_session names the session control gave the turn's job when it made it, which may not be in the record (a turn refused before its session existed). state is how it ended and error says why. The changes and the reply are not here: those are turn.changed and the job's result.", []string{"turn", "state"}},
+	{TurnEnded, "A turn job ended, whatever its outcome: control writes it once per turn job for every ended turn (completed, failed, canceled, or its runner lost), so a reactor (a delivery) learns a turn ended from the record, not from the scheduler's job table. It is keyed on the turn and carries no session -- a reactor trigger, not part of a session's event stream. job_session names the session control gave the turn's job when it made it, which may not be in the record (a turn refused before its session existed). state is how it ended, as the turn's state: completed, failed or canceled (records from before 0.6.14 say finished and stopped); error says why. end_seq orders ends. The changes and the reply are not here: those are turn.changed and the job's result.", []string{"turn", "state"}},
 	{DeliveryRefused, "An on did not deliver a result to session, and never will: error says why, such as a cap on asked work reached (a delivered turn counts as work the on's maker asked for, in its request tree). origin (kind result) names the work whose result it was: its session and turn. Control writes it once per on and result. Show it as a warning.", []string{"session", "error"}},
 	{CommandEnded, "A command an agent handed to AgentBus through POST /api/v0/commands ended (the route is removed; run_command now runs a turn of the agent shell, whose end is a turn.completed), whatever its outcome: finished, failed (a non-zero exit, its time limit, or its runner lost) or stopped. Control writes it once per command, after the command's job has ended. turn is the command's id (c_...), the key its delivery on watches, and origin the turn that asked for it. command holds the line, exit_code, output (the end of stdout and stderr together, at most 16 KiB), output_bytes (all it wrote), timed_out and duration_ms; state is how it ended and error says why. No session: the asking session gets the result as a later turn.", []string{"turn", "state", "command"}},
 	{ChangesPreviewed, "What applying a workspace's changes to the person's folder would do now, the dry run of POST /api/v0/workspaces/{id}/apply computed on the folder's machine, nothing written: previewed holds the files it would write or remove (with diffs), the conflicts it would refuse, the turn it would apply up to and the turns it would carry. workspace names the workspace it is of (its session field is empty, so it never enters the session namespace). Stored so GET /api/v0/workspaces/{id}/changes serves and pages it from the record, as of this event's time; a new one is stored when a preview runs again (the workspace changed, or a fresh one was asked for). The file list can be cut (truncated) when too many to send; count still counts them all.", []string{"workspace", "previewed"}},
@@ -364,14 +361,7 @@ var Kinds = []KindInfo{
 		"The latest per subscription, connect, account (else runner) and window is kept, so one account on two machines is one reading; GET /api/v0/subscriptions shows those of the tools' own logins, never one with a connection. A reading of control's own relay has no session; one of a call on the tool's own login has the call's session and turn, since it comes with the turn's record from the runner, which control takes only for a turn on its tool's own login. Read only from the reply headers and the reply body the harness's registry entry lists; no other header.", []string{"plan"}},
 	{SessionCreated, "A session was created in a workspace with POST /api/v0/sessions, before any turn of it: session is its id, workspace the workspace its turns run in, and title its name when one was given. A session groups turns and owns only its title and archived view; its folder and mode are its workspace's. Stored once per session, keyed on the event id sc_<session>. A session may be created and left with no turn, which is harmless.", []string{"session", "workspace"}},
 	{SessionRenamed, "The session was given a name with PATCH /api/v0/sessions/{id}: title is the new name, old_title the one it had before (absent when it had none). The latest names the session in GET /api/v0/sessions; earlier names stay in the record.", []string{"session", "title"}},
-	{SessionStatusChanged, "The session's status changed: session_status is the state of its request, and turn the turn it is tied to (absent when the person set it before any turn started). Control's queue decides it from its own jobs, never from the order events reach the record, and records each change after it commits, so these come in their own order beside a turn's events. " +
-		"working: a runner took a turn of the session (a turn that delivers a result or retries keeps answered, input-required, failed or rejected that an agent or the person set). " +
-		"waiting-for-approval: a call of that turn is held for a person (approval.requested); working again once every held call of it is answered (approval.decided). " +
-		"failed: also set by AgentBus when the turn that ended last, with no turn running after it, failed while waiting for approval or failed with no status of its own (a request that failed before it started included). " +
-		"stopped: that turn was stopped, or it was a request stopped before it started. " +
-		"input-required with unanswered: set by AgentBus when the session goes quiet after a finished turn with no status of its own, once nothing it asked for is still out. " +
-		"answered, input-required, failed and rejected: the session's agent, or the person, said so with POST /api/v0/sessions/{id}/status, as can working. " +
-		"by says who set it (person or agent) and is absent on one AgentBus set itself. Only control writes it: a runner may not send it. A status equal to the latest, for the same turn, is not stored again. status_seq is the change's number in control's queue: GET /api/v0/sessions, GET /api/v0/sessions/{id} and GET /api/v0/sessions/{id}/status read the queue's own status at once, with that number, so a view and these events are ordered by it.", []string{"session", "session_status"}},
+	{SessionStatusChanged, "Retired in 0.6.14, before it was published; only in records of its development builds. It held a session status, which is gone: a session shows its latest turn's state (GET /api/v0/sessions, state). Every read ignores it. Nothing writes it now.", []string{"session"}},
 	{SessionAgent, "The session got its agent: agent_id is the saved agent that answers every turn in it. Each turn runs on that agent as it is when the turn is asked for (its harness, access and model), so editing the agent changes the session's next turn. Stored once per session, keyed on the event id sa_<session>: by the first turn asked for in the session on an agent (a shell command line binds none), or, for a session from before 0.6.14, once by the upgrade, from its latest turn on an agent. A turn that names another agent is refused. Not activity: it does not move the session in GET /api/v0/sessions.", []string{"session", "agent_id"}},
 	{SessionArchived, "The session was archived or un-archived with PATCH /api/v0/sessions/{id}: archived true hid it from the default list, false (absent) un-hid it. The latest decides. Only a view: nothing is removed and the session still takes turns.", []string{"session", "archived"}},
 }
@@ -569,7 +559,7 @@ type Event struct {
 	Archived bool `json:"archived,omitempty" doc:"On session.archived: true hid the session from the default list, false un-hid it. The latest one decides."`
 	// JobSession, only on turn.ended: the session control gave the turn's job
 	// when it made the job (queue.Job.Session), so a turn stopped while still
-	// queued, which has no turn.started, can still stop its session's status.
+	// queued, which has no turn.started, still names its session.
 	// It is not Session on purpose: turn.ended joins no session's stream and
 	// never makes a session appear (jobs/ended.go). Only control writes
 	// turn.ended (jobs.RunnerKinds), so a runner never names it.
@@ -577,14 +567,6 @@ type Event struct {
 	// EndSeq, only on turn.ended: the job's end number (queue.Job.EndSeq),
 	// control's queue's order of ends.
 	EndSeq int64 `json:"end_seq,omitempty" doc:"On turn.ended: the job's end number, counting up across control's queue in the order jobs ended. Of a session's turns, the one with the highest ended last. Absent on ends recorded before 0.6.14."`
-	// SessionStatus and By, only on session.status_changed: the session's
-	// new status, and who set it (absent when AgentBus set it itself).
-	SessionStatus SessionStatus `json:"session_status,omitempty" doc:"On session.status_changed: the session's new status: working, waiting-for-approval, answered, input-required, failed, rejected or stopped."`
-	Unanswered    bool          `json:"unanswered,omitempty" doc:"On session.status_changed: AgentBus recorded input-required because the session settled without an answer."`
-	// StatusSeq, only on session.status_changed: the change's number in
-	// control's queue, the status_seq a session view shows.
-	StatusSeq int64 `json:"status_seq,omitempty" doc:"On session.status_changed: the change's number, counting up across control's queue in the order statuses changed. The same number is status_seq on GET /api/v0/sessions and seq on GET /api/v0/sessions/{id}/status: a higher one is newer."`
-	By        *By   `json:"by,omitempty" doc:"On session.status_changed: who set the status, person or agent (with the agent's session and turn). Absent when AgentBus set it from another event."`
 
 	Dropped  int      `json:"dropped,omitempty" doc:"On events.dropped: how many events were lost. Never 0."`
 	Sessions []string `json:"sessions,omitempty" doc:"On events.dropped: every session that lost events."`
@@ -1034,44 +1016,6 @@ type Origin struct {
 	Agent    string `json:"agent,omitempty" doc:"result: the saved agent, or harness, that did the work."`
 	// ReplyTo, for result: the message the delivered work answers.
 	ReplyTo ids.MessageID `json:"reply_to,omitempty" doc:"result: the id of the message the delivered work answers: the latest message its session was given before the work ended, not counting results delivered into it. For an ask_agent session it is the ask (ask_agent's message). Absent for a command's result and for work asked for before 0.6.14."`
-}
-
-// SessionStatus is a session's status: the state of its latest request.
-type SessionStatus string
-
-// The session statuses. An agent (or the person) sets working, answered,
-// input-required, failed and rejected (Settable); only AgentBus sets
-// waiting-for-approval and stopped.
-const (
-	StatusWorking            SessionStatus = "working"
-	StatusWaitingForApproval SessionStatus = "waiting-for-approval"
-	StatusAnswered           SessionStatus = "answered"
-	StatusInputRequired      SessionStatus = "input-required"
-	StatusFailed             SessionStatus = "failed"
-	StatusRejected           SessionStatus = "rejected"
-	StatusStopped            SessionStatus = "stopped"
-)
-
-// Valid says s is one of the seven statuses.
-func (s SessionStatus) Valid() bool {
-	switch s {
-	case StatusWorking, StatusWaitingForApproval, StatusAnswered, StatusInputRequired,
-		StatusFailed, StatusRejected, StatusStopped:
-		return true
-	}
-	return false
-}
-
-// Settable says an agent or the person may set s through the API. The other
-// statuses are AgentBus's own.
-func (s SessionStatus) Settable() bool {
-	return s.Valid() && s != StatusWaitingForApproval && s != StatusStopped
-}
-
-// Final says s ends the request: anything but working and
-// waiting-for-approval. A turn that delivers a result or retries keeps it.
-func (s SessionStatus) Final() bool {
-	return s.Valid() && s != StatusWorking && s != StatusWaitingForApproval
 }
 
 // Origin kinds.

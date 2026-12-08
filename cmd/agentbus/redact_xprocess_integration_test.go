@@ -57,7 +57,7 @@ func TestXProcRefusalQuotingAKeyReachesNoRecord(t *testing.T) {
 	}
 	waitFor(t, "the turn to end", func() bool {
 		_, b := x.get("/api/v0/turns/" + st.Turn)
-		return strings.Contains(string(b), `"state":"finished"`) || strings.Contains(string(b), `"state":"failed"`)
+		return strings.Contains(string(b), `"state":"completed"`) || strings.Contains(string(b), `"state":"failed"`)
 	})
 	var record string
 	waitFor(t, "the refused call in control's record", func() bool {

@@ -245,7 +245,7 @@ func TestStopRouteEndsTheTurnsTree(t *testing.T) {
 			if !alive(other) {
 				t.Fatal("a process outside the turn's tree was stopped")
 			}
-			if tr := turnOf(t, svc, tok, id); !tr.Stopped || tr.State != store.TurnStopped {
+			if tr := turnOf(t, svc, tok, id); !tr.Stopped || tr.State != store.TurnCanceled {
 				t.Errorf("listed turn %+v, want stopped", tr)
 			}
 			if code, _, raw := postAPI(t, svc, tok, "/api/v0/turns/"+turn+"/stop", nil); code != http.StatusConflict {
