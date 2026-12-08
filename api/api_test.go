@@ -876,21 +876,15 @@ func TestCustomEventStoredAndStreamed(t *testing.T) {
 	if seq != e.store.Last() || !strings.HasPrefix(evID, "evt_") {
 		t.Fatalf("reply %s, store last %d", raw, e.store.Last())
 	}
-	var got []string
-	for len(got) < 3 {
-		l, ok := <-s.lines
-		if !ok {
-			t.Fatalf("stream gave %q and ended", got)
-		}
-		if l != "" {
-			got = append(got, l)
-		}
-	}
-	if got[0] != fmt.Sprintf("id: %s/%d", e.store.ID(), seq) || got[1] != "event: x.review.finding" {
-		t.Fatalf("stream frame %q", got)
+	// next skips comments: the stream opened before the event was posted, so
+	// a ping (every 50ms here) can come first on a slow machine (macOS CI,
+	// 2026-12-08, run 48148878144).
+	gotID, gotKind, data := s.next(t)
+	if gotID != fmt.Sprintf("%s/%d", e.store.ID(), seq) || gotKind != "x.review.finding" {
+		t.Fatalf("stream frame id %q event %q", gotID, gotKind)
 	}
 	var ev event.Event
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(got[2], "data: ")), &ev); err != nil {
+	if err := json.Unmarshal([]byte(data), &ev); err != nil {
 		t.Fatal(err)
 	}
 	if ev.Seq != seq || ev.ID != evID || ev.Kind != "x.review.finding" || ev.Session != id || ev.Turn != "t1" ||
