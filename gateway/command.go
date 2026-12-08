@@ -399,7 +399,7 @@ func (w *walker) scan(words, env []word, depth int, covered []word) (opaque, ok 
 			return opaque, false
 		}
 		for _, v := range optionValues(x.text) {
-			if !w.probeText(v, depth) {
+			if !w.probeText(v, depth, false) {
 				return opaque, false
 			}
 			// The value runs as a word of its own would: tar -Igzip as
