@@ -1570,8 +1570,11 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 		req.Sandbox = wallLevel(at) == queue.WallSandbox
 		// Its commands keep their caches in the workspace's own state, which
 		// Close removes, never in the person's cache folders.
+		// And its temp files in a folder of its own there, which Close
+		// removes too: the shared /tmp is not writable in the wall.
 		if at.space != nil {
 			req.Cache = isolation.CacheDir(at.space)
+			req.Temp = isolation.TempDir(at.space)
 		}
 	}
 	// The agent's token for the API is control's: a runner of a server's

@@ -461,6 +461,11 @@ func runLaunchCase(t *testing.T, self string, c launchCase) string {
 	homes := filepath.Join(realTemp(t), "homes")
 	if c.homes {
 		cfg.Homes = homes
+	} else {
+		// agentbus up: the personal runner, whose ordinary turns run in the
+		// person's home, with homes for the sessions that need one (agy in
+		// a wall).
+		cfg.Personal, cfg.Homes = true, homes
 	}
 	if c.replay {
 		cfg.ReplayBase = func(agent, session string) (engine.ReplayPlan, error) {
@@ -492,9 +497,11 @@ func runLaunchCase(t *testing.T, self string, c launchCase) string {
 		if req.Session == "" {
 			req.Folder = folder
 		}
-		// A Copy turn's own cache, in its workspace's state on the runner.
+		// A Copy turn's own cache and temp folders, beside the copies on
+		// the runner.
 		if req.Copy {
 			req.Cache = filepath.Join(data, ".isolation", "ws_1", "cache")
+			req.Temp = filepath.Join(data, ".isolation", "ws_1", "temps")
 		}
 		fmt.Fprintf(&b, "--- turn %s harness=%q access=%q model=%q\n", req.Turn, req.Harness, req.Access, req.Model)
 		// Every turn names its agent: a next turn that names none here runs

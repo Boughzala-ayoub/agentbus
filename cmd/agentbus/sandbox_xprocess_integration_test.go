@@ -105,10 +105,11 @@ func TestXProcSandboxKeepsTheRules(t *testing.T) {
 			t.Errorf("%s: the refusal %q does not name the rule", c.mode, refused)
 		}
 		code, raw := x.get("/api/v0/sessions/" + st.Session + "/events")
-		walled := strings.Contains(string(raw), `"wall":{"level":"`)
+		// A Direct turn records its level, direct, and no engine: no wall
+		// was built.
 		if c.mode == "direct" {
-			if code != 200 || walled {
-				t.Errorf("direct: the turn's start records a wall: %d %s", code, raw)
+			if code != 200 || !strings.Contains(string(raw), `"wall":{"level":"direct"}`) || strings.Contains(string(raw), `"engine":`) {
+				t.Errorf("direct: the turn's start does not record level direct alone: %d %s", code, raw)
 			}
 			continue
 		}

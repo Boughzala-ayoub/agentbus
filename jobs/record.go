@@ -133,6 +133,11 @@ var RunnerKinds = map[event.Kind]bool{
 	// approval lists and then stops listing. A person's answer is control's own
 	// approval.decided (api/approvals.go), written directly.
 	event.ApprovalRequested: true, event.ApprovalDecided: true,
+	// A runner reads the writes a turn's wall refused once its command ends
+	// and records each before run.ended (run/run.go); a kind left off here
+	// refused the whole batch, run.ended with it (found in review
+	// 2026-12-07, t_be441d7bc08a9c3d).
+	event.WallRefused: true,
 }
 
 // RecordAck answers a RecordBatch: how many events were new, and where each

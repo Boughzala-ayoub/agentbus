@@ -60,6 +60,8 @@ const (
 	// its command matched a forbid entry of permissions.toml. The agent did
 	// not run it. Rule names the entry.
 	ToolRefused Kind = "tool.refused"
+	// WallRefused: a turn's wall refused a write (macOS only for now).
+	WallRefused Kind = "wall.refused"
 
 	// ApprovalRequested: a call of a run's turn is held for a person (or, where
 	// it cannot be held, refused) because an ask entry or no rule matched it.
@@ -346,7 +348,8 @@ var Kinds = []KindInfo{
 	{SignInCodeMade, "A new one-time sign-in link for the cockpit was made through the API (POST /api/v0/signin/codes, what agentbus open calls), with the main token. The code is never in the record. No session.", nil},
 	{TurnChanged, "What the turn changed in its session's copy, from its start to its end. Stored by control once it accepts the turn's end, at most once per turn: changes holds the changed files (path, change, size, sha256 at the end, sha256_before at the start) and, for small text files, each one's unified diff (at most 1 MiB for the whole turn; diffs_cut says some were left out) and content. A binary file has its path, size and hashes only. The file list can be cut: truncated says it is not complete, because files were left out (past 1,000, or when the whole was too large to send; count still counts them) or because the copy held more files than a checkpoint keeps (then count misses some too). GET /api/v0/turns/{id}/changes lists it, and /diff summarises it. Absent for a turn that ran in no folder; for a turn in a direct workspace (sandbox false), whose changes went straight into the person's folder and AgentBus keeps no record of them; and for turns from before 0.5, whose changes are in their job. A direct turn from before 0.6.5 may still have one. From 0.6.6 changeset and checkpoint name what an apply up to the turn writes; changes is absent when the turn's end sent no file list.", []string{"session", "turn"}},
 	{TurnApplied, "An apply of the session's turns to the person's folder ended (POST /api/v0/turns/{id}/apply): turn is the turn asked for, and applied holds every turn whose changes it carried, who asked (by: the person or an agent, never a token), the result (applied, refused or failed), the files written or removed, and on a refusal the files that refused it, each with why. Stored once per apply. Pre-workspace records only; the workspace reader reads it as an apply of the turn's workspace. Show a refusal as a warning.", []string{"session", "turn", "applied"}},
-	{WorkspaceCreated, "A workspace was created, before any turn of it ran: workspace is its id, folder_ref (and folder on a local agentbus up) the folder it runs in, machine the connector that owns the folder, and sandbox whether it works in a copy behind a wall (true) or in the person's real folder (false; always present); mode sandbox marks a Sandbox workspace, a copy whose turns run under the permission rules. It is the single source of the workspace's folder, machine and mode. Stored once per workspace, keyed on the event id wc_<workspace>.", []string{"workspace", "sandbox"}},
+	{WallRefused, "A Copy or Sandbox turn's wall refused a write of one of its processes, read from srt's log of the kernel's denies once the turn's command ended, before its run.ended: refused holds the path, the operation (file-write-create, file-write-data, file-write-unlink and the like) and the process's name, and text says why in fixed words (a write under the shared /tmp names $TMPDIR, the turn's own temp folder). Best effort: srt can miss a refusal that arrives with another. Each distinct refusal once, at most 20 per turn; the last one's more says how many others there were. Recorded on macOS only: Linux records none yet. Show it as a warning.", []string{"refused"}},
+	{WorkspaceCreated, "A workspace was created, before any turn of it ran: workspace is its id, folder_ref (and folder on a local agentbus up) the folder it runs in, machine the connector that owns the folder, and sandbox whether it works in a copy behind a wall (true) or in the person's real folder (false; always present); mode names its mode: direct, copy, or sandbox (a copy whose turns run under the permission rules); one stored before 0.6.14 names sandbox only. It is the single source of the workspace's folder, machine and mode. Stored once per workspace, keyed on the event id wc_<workspace>.", []string{"workspace", "sandbox"}},
 	{WorkspaceApplied, "An apply of a workspace's changes to the person's folder ended (POST /api/v0/workspaces/{id}/apply): workspace and session name it, turn is the turn applied up to, and applied holds every turn whose changes it carried, the from and to changesets, who asked (by: the person or an agent, never a token), the result (applied, refused or failed), the files written or removed, and on a refusal the files that refused it, each with why. Stored once per apply. Show a refusal as a warning.", []string{"workspace", "applied"}},
 	{WorkspaceDiscarded, "The unapplied changes of a sandbox workspace were dropped (POST /api/v0/workspaces/{id}/discard): workspace and session name it, and discarded holds the changeset it was reset to (the last applied one, or base when never applied), the turns whose file changes were dropped, and who asked. The conversation stays in the record. Stored once per discard.", []string{"workspace", "discarded"}},
 	{FolderRegistered, "A folder a person typed was checked and registered on its machine's runner (POST /api/v0/workspaces with folder): folder_ref is the reference its machine issued, and machine the connector that holds it. The path is not carried; it is kept off control's disk. No session. Stored once per folder reference and machine, as the folder is first registered, so a folder becoming known is in the record and not only in the folder listing (GET /api/v0/folders).", []string{"folder_ref", "machine"}},
@@ -615,7 +618,7 @@ type Event struct {
 	// person's permission rules. Absent for Copy and Direct, which Sandbox
 	// (true, false) tells apart, so every workspace.created written before
 	// Sandbox mode reads as it always did.
-	Mode string `json:"mode,omitempty" doc:"On workspace.created: sandbox for a Sandbox workspace, a copy behind a wall whose turns run under the permission rules. Absent for a Copy workspace (sandbox true, no rules) and a Direct one (sandbox false)."`
+	Mode string `json:"mode,omitempty" doc:"On workspace.created: direct (the person's folder as it is, sandbox false), copy (a copy behind a wall, no rules) or sandbox (a copy behind a wall whose turns run under the permission rules). Absent on a workspace.created stored before 0.6.14, where sandbox false is direct, sandbox alone is copy, and mode sandbox is sandbox."`
 	// Folders, only on workspace.created of a workspace with several folders:
 	// each folder, in order, with its name. Folder and FolderRef are then
 	// empty, so no reader takes one folder for the whole workspace. A
@@ -634,8 +637,12 @@ type Event struct {
 	// OwnLogin, on run.started: the run ran on its tool's own login, in the
 	// real home of the runner's user. A next turn reads it to know which home
 	// holds the vendor's resume (store.Continuation's ResumeOwnLogin).
-	OwnLogin bool   `json:"own_login,omitempty" doc:"On run.started: the run ran on its tool's own login, in the real home of the runner's user. Absent for a run on a key, and for a run from before 0.6.11."`
-	Hold     string `json:"hold,omitempty" doc:"On run.started and run.ended: names one run's child."`
+	OwnLogin bool `json:"own_login,omitempty" doc:"On run.started: the run ran on its tool's own login, in the real home of the runner's user. Absent for a run on a key, and for a run from before 0.6.11."`
+	// SessionHome, on run.started: the run ran with HOME at the session's
+	// own home in a wall (harness.Info.WallHome), so its vendor's resume is
+	// there whatever its login (store.Continuation's ResumeSessionHome).
+	SessionHome bool   `json:"session_home,omitempty" doc:"On run.started: the run ran in a Copy or Sandbox wall with HOME at the session's own home, which its harness needs there. Its vendor's resume is in that home, whatever its login. Absent for every other run."`
+	Hold        string `json:"hold,omitempty" doc:"On run.started and run.ended: names one run's child."`
 	// ExitCode, only on run.ended from a run: the child's exit code, or
 	// 128 plus the signal that ended it. Nil for a child closed by a service
 	// restart.
@@ -723,7 +730,9 @@ type Event struct {
 	CommandLimit string `json:"command_limit,omitempty" doc:"On a run's turn.started without commands_run: why a command this turn hands to AgentBus would get more than the turn itself may do, such as edits forbidden or the harness's own sandbox."`
 	// Wall, only on a run's turn.started: the wall the turn's processes ran
 	// in, as the runner built it. Nil for a turn with no wall (Direct).
-	Wall *Wall `json:"wall,omitempty" doc:"On a run's turn.started: the wall every process of this turn ran in (a Copy or Sandbox turn's), as its runner built it. Absent for a turn with no wall, such as one in a Direct folder."`
+	// Refused, only on wall.refused: the write the turn's wall refused.
+	Refused *WallRefusal `json:"refused,omitempty" doc:"On wall.refused: the write the wall refused, its operation and the process."`
+	Wall    *Wall        `json:"wall,omitempty" doc:"On a run's turn.started: the wall every process of this turn ran in, as its runner built it: level copy or sandbox, or level direct (no engine, no settings) for a turn in a Direct folder, which has no wall. Absent on a turn.started stored before 0.6.14 by a Direct turn, and on one no run wrote."`
 	// IdempotencyKey and RequestHash, only on the turn.started of a turn
 	// started by POST /api/v0/turns with idempotency_key: the client's key,
 	// and the SHA-256 of the request's fields, so a retry with the same key
@@ -1122,14 +1131,24 @@ func (m *Memory) Events() []Event {
 	return append([]Event(nil), m.events...)
 }
 
+// WallRefusal is one write a turn's wall refused (wall.refused). The path
+// is where the write went, outside the turn's own folders: the person's own
+// path, kept on the record as a run's folder is.
+type WallRefusal struct {
+	Path      string `json:"path" doc:"Where the refused write went, as the kernel saw it (a real path: /private/tmp for /tmp on macOS)."`
+	Operation string `json:"operation" doc:"The kernel's name of the operation, such as file-write-create or file-write-data."`
+	Process   string `json:"process" doc:"The name of the process that tried it, such as bash or node."`
+	More      int    `json:"more,omitempty" doc:"On the last wall.refused of a turn: how many other distinct refused writes the turn had that were not recorded."`
+}
+
 // Wall is the wall a turn's processes ran in (package wall on the runner).
 // It names no path: the record reaches control, which knows a person's
 // folder by its reference only. The paths are in the settings the runner
 // wrote, which Settings hashes.
 type Wall struct {
-	Level    string `json:"level" doc:"The wall's level: copy, which refuses writes to the person's own folders and AgentBus's data folder (the turn's own copy, cache and home excepted), with the network open."`
-	Engine   string `json:"engine" doc:"What built it: srt (sandbox-runtime)."`
-	Settings string `json:"settings" doc:"The SHA-256, in hex, of the settings the engine was given."`
+	Level    string `json:"level" doc:"The wall's level: copy or sandbox, where the turn's processes write only its own copy, its private temp folder, the session's folders, the redirected caches and each agent CLI's state, with the network open (sandbox adds the person's permission rules); or direct, a turn with no wall."`
+	Engine   string `json:"engine,omitempty" doc:"What built it: srt (sandbox-runtime). Absent for direct."`
+	Settings string `json:"settings,omitempty" doc:"The SHA-256, in hex, of the settings the engine was given. Absent for direct."`
 }
 
 // KnownCost is a cost as the record and the API state it: nil, unknown, when

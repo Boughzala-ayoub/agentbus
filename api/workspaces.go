@@ -297,13 +297,11 @@ func (b WorkspaceRequest) mode() string {
 	return store.ModeCopy
 }
 
-// eventMode is the body's mode as workspace.created holds it: sandbox, or
-// nothing for copy and direct, which the event's sandbox tells apart.
+// eventMode is the body's mode as workspace.created holds it: direct, copy
+// or sandbox, always named, so the record says which wall a workspace's turns
+// run under without reading anything else.
 func (b WorkspaceRequest) eventMode() string {
-	if b.mode() == store.ModeSandbox {
-		return store.ModeSandbox
-	}
-	return ""
+	return b.mode()
 }
 
 // withMode adds a Sandbox body's mode to its request hash's parts. Copy and

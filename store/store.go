@@ -827,6 +827,10 @@ type Continuation struct {
 	// (its run.started's own_login), so the resume is in the real home of
 	// the runner's user, not in a clean home of the session's.
 	ResumeOwnLogin bool
+	// ResumeSessionHome: the run that gave ResumeID ran with HOME at the
+	// session's own home in a wall (its run.started's session_home), so the
+	// resume is there, whatever its login.
+	ResumeSessionHome bool
 	// RanSinceResume: a turn that ran no model (continuity none) started
 	// after the run.ended that gave ResumeID. The vendor's conversation
 	// does not hold it, so a turn that would resume gets the earlier turns
@@ -878,8 +882,12 @@ func (s *Store) Continuation(id string) (Continuation, error) {
 			COALESCE((SELECT json_extract(r.data, '$.own_login') FROM events r WHERE r.session = ?1 AND r.kind = 'run.started'
 				AND json_extract(r.data, '$.hold') = (SELECT json_extract(data, '$.hold') FROM events WHERE session = ?1 AND kind = 'run.ended'
 					AND json_extract(data, '$.resume_id') IS NOT NULL ORDER BY seq DESC LIMIT 1)
+				ORDER BY r.seq LIMIT 1), 0),
+			COALESCE((SELECT json_extract(r.data, '$.session_home') FROM events r WHERE r.session = ?1 AND r.kind = 'run.started'
+				AND json_extract(r.data, '$.hold') = (SELECT json_extract(data, '$.hold') FROM events WHERE session = ?1 AND kind = 'run.ended'
+					AND json_extract(data, '$.resume_id') IS NOT NULL ORDER BY seq DESC LIMIT 1)
 				ORDER BY r.seq LIMIT 1), 0)`,
-		id).Scan(&c.Known, &c.Ran, &agent, &folder, &folderRef, &agentID, &access, &keyEnv, &model, &resume, &c.ResumeStale, &c.RanSinceResume, &c.ResumeOwnLogin)
+		id).Scan(&c.Known, &c.Ran, &agent, &folder, &folderRef, &agentID, &access, &keyEnv, &model, &resume, &c.ResumeStale, &c.RanSinceResume, &c.ResumeOwnLogin, &c.ResumeSessionHome)
 	if err != nil {
 		return c, fmt.Errorf("store: read session: %w", err)
 	}
