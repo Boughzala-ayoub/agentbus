@@ -352,6 +352,14 @@ func TestAskAgentAppDelivers(t *testing.T) {
 // Status notices must remain AgentBus messages. The receiving agent reads
 // and ends each result turn before the shared workspace can run the next.
 // The asker itself has no done subscription.
+//
+// Each asked turn ends with no status of its own, so the queue settles the
+// quiet input-required, and the asker is told it. With explicit, the person
+// then marks each asked session answered: a second final outcome, told once
+// more. So the asker hears every final outcome of each ask once: one notice
+// per ask, or two with explicit. (main CI, 2026-12-07: the test waited for
+// two notices of four and then counted the files, which counted whatever
+// the lane had run by then: 2 locally, 3 on CI.)
 func TestStatusOutboxRepliesReleaseWorkspaceLane(t *testing.T) {
 	for _, explicit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("explicit=%t", explicit), func(t *testing.T) {
@@ -387,19 +395,50 @@ func TestStatusOutboxRepliesReleaseWorkspaceLane(t *testing.T) {
 					}
 				}
 			}
-			got := deliverUntil(t, e, root.Session, 2)
+			perAsk := 1
+			if explicit {
+				perAsk = 2
+			}
+			want := perAsk * len(turns)
+			got := deliverUntil(t, e, root.Session, want)
 			for _, turn := range got {
 				waitEnded(t, e, turn.ID)
 			}
-			files, err := filepath.Glob(filepath.Join(dir, "delivered-*"))
-			if err != nil || len(files) != 2 {
-				t.Fatalf("received result files: %d, %v", len(files), err)
+			// Every notice owed has gone out: one more pass over the
+			// ended result turns must add none.
+			if again := deliverUntil(t, e, root.Session, want); len(again) != want {
+				t.Fatalf("result turns: %d, want %d", len(again), want)
 			}
+			per := map[string]int{}
+			for _, tn := range got {
+				per[tn.Origin.Turn]++
+			}
+			for _, turn := range turns {
+				if per[turn] != perAsk {
+					t.Fatalf("notices of %s: %d, want %d (all: %v)", turn, per[turn], perAsk, per)
+				}
+			}
+			files, err := filepath.Glob(filepath.Join(dir, "delivered-*"))
+			if err != nil || len(files) != want {
+				t.Fatalf("received result files: %d, %v; want %d", len(files), err, want)
+			}
+			quiet, answered := 0, 0
 			for _, file := range files {
 				body, err := os.ReadFile(file)
 				if err != nil || !strings.HasPrefix(string(body), "[AgentBus]") || !strings.Contains(string(body), "Status: ") {
 					t.Fatalf("received notice: %q, %v", body, err)
 				}
+				switch {
+				case strings.Contains(string(body), "Status: input-required") && strings.Contains(string(body), "went quiet unanswered"):
+					quiet++
+				case strings.Contains(string(body), "Status: answered"):
+					answered++
+				default:
+					t.Fatalf("a notice of neither outcome: %q", body)
+				}
+			}
+			if quiet != len(turns) || answered != want-len(turns) {
+				t.Fatalf("quiet notices %d, answered %d; want %d and %d", quiet, answered, len(turns), want-len(turns))
 			}
 		})
 	}
