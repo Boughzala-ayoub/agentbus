@@ -239,6 +239,9 @@ the switch.
   command can run what a rule names.
 - **OpenCode runs on an OpenRouter or xAI key, for now.** Its own login does not work through
   AgentBus yet.
+- **After an upgrade, new turns wait for the running ones.** The runner on the old build finishes
+  the turns it is running, takes no new ones, then hands over to the new build. Upgrade when no
+  long turn is running.
 
 Every deeper case of the wall is in [SECURITY.md](SECURITY.md#limits-of-the-wall).
 
