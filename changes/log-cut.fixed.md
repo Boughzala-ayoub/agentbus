@@ -1,0 +1,1 @@
+- **A log cut at a line start keeps that line** (#295, thanks @nabeelbaghoor).

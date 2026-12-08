@@ -8,11 +8,6 @@ at release.
 Versions 0.2.0, 0.5.3, 0.6.8, 0.6.9 and 0.6.13 were never released. 0.2.0 was
 tagged but shipped as 0.3.0.
 
-### Fixed
-- **Session creation has its own OpenAPI schema** (#238). The `201` response from
-  `POST /api/v0/sessions` now uses `CreateSessionResponse` in `/api/v0/openapi.json`.
-  Regenerated clients may use the new response type name.
-
 ## 0.6.12 (2026-12-07)
 
 [Release notes](https://github.com/StaysUp/agentbus/releases/tag/v0.6.12)
