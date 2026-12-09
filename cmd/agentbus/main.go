@@ -721,6 +721,15 @@ func start(c config) (*service, error) {
 			st.Close()
 			return nil, err
 		}
+		// Then, once, a command session from before 0.6.15 (one an agent's
+		// turn asked for, whose first turn ran a command) gets shell; no other
+		// session is given one (store.MigrateCommandSessions, done mark
+		// command_sessions).
+		if _, err := st.MigrateCommandSessions(time.Now()); err != nil {
+			closeQ()
+			st.Close()
+			return nil, err
+		}
 		// Every agent from before 0.6.15 takes the mode of its latest session,
 		// and one with no session the default (agents.Store.GiveModes), once:
 		// after the sessions have their agents, so each agent's sessions are
@@ -1610,7 +1619,7 @@ func sessionAgentOf(st *store.Store, saved *agents.Store) queue.AgentOf {
 		// A command line is no agent's and gives the session none; deliver
 		// refuses it (noAgentToHear).
 		if h, ok := harness.Get(ag.Harness); !found && ok && !h.Info().NoModel {
-			if bound, err = st.SetSessionAgent(session, id, time.Now()); err != nil {
+			if bound, err = st.SetSessionAgent(session, id, ag.Harness, time.Now()); err != nil {
 				return queue.Spec{}, "", err
 			}
 			if bound != id {
