@@ -597,7 +597,7 @@ func TestOpenAPICreateSessionResponse(t *testing.T) {
 
 	reply := doc.Paths.Find(path).Post.Responses.Status(http.StatusCreated).Value
 	schema := reply.Content.Get("application/json").Schema.Value
-	if got, want := slices.Sorted(maps.Keys(schema.Properties)), []string{"session", "title", "workspace"}; !slices.Equal(got, want) {
+	if got, want := slices.Sorted(maps.Keys(schema.Properties)), []string{"reviews_workspace", "session", "title", "workspace"}; !slices.Equal(got, want) {
 		t.Errorf("session response fields = %v, want %v", got, want)
 	}
 	if got, want := slices.Sorted(slices.Values(schema.Required)), []string{"session", "workspace"}; !slices.Equal(got, want) {

@@ -80,11 +80,13 @@ func TestLaunchGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every turn carries the token control made for its job (jobs/tokens.go);
+	// the engine makes none, and a turn with no token gets no AgentBus tools.
 	first := func(h string) engine.Request {
-		return engine.Request{Harness: h, NewSession: "s1", Turn: "t_1", Prompt: "one"}
+		return engine.Request{Harness: h, NewSession: "s1", Turn: "t_1", Prompt: "one", Token: "abr_test-token", APIURL: "http://127.0.0.1:8787"}
 	}
 	next := func(turn string) engine.Request {
-		return engine.Request{Session: "s1", Turn: turn, Prompt: "next " + turn}
+		return engine.Request{Session: "s1", Turn: turn, Prompt: "next " + turn, Token: "abr_test-token", APIURL: "http://127.0.0.1:8787"}
 	}
 	with := func(r engine.Request, f func(*engine.Request)) engine.Request { f(&r); return r }
 	asked := &event.Origin{Kind: event.OriginAsked, Session: "s0", Turn: "t_0"}

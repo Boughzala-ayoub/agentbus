@@ -1579,9 +1579,10 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 			req.Temp = isolation.TempDir(at.space)
 		}
 	}
-	// The agent's token for the API is control's: a runner of a server's
-	// always, and in up too. Its model calls carry the stand-in, not the token.
-	if (r.cfg.Forward || r.cfg.NoSecrets) && at.token != "" {
+	// The agent's token for the API is control's, always: the engine makes
+	// none of its own (0.6.15). Its model calls carry the stand-in, not the
+	// token.
+	if at.token != "" {
 		req.Token, req.APIURL = at.token, r.cfg.Queue
 		// The rules control took for the turn with its token: the turn's
 		// commands and tools here are decided by the same rules as its calls
@@ -1668,6 +1669,7 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent, ReplyTo: l.ResultOf.ReplyTo}
 	case l.Chain != nil && l.Chain.By != "":
 		req.Origin = &event.Origin{Kind: event.OriginAsked, Session: l.Chain.BySession, Turn: l.Chain.By}
+		req.AskedApart = sp.Asked
 	}
 	return req
 }
@@ -1765,6 +1767,21 @@ func (r *Runner) prepare(ctx context.Context, at *attempt) *queue.Result {
 		case !w.CopyClosed:
 			r.logGone(w.Space, at.job.ID)
 			return &queue.Result{Refused: copyGone, Status: http.StatusGone}
+		}
+	}
+	// A fork once made never needs its source again (2026-12-09). When its own
+	// copy was made and later removed (a put-away or a close, CopyClosed), its
+	// next turn makes it again from the source's checkpoint while the source's
+	// copy on this runner still holds it. When that copy is gone, or holds the
+	// checkpoint no more (a discard pruned it, or the copy was made again
+	// under its id), it makes a fresh copy of its folders, as any copy
+	// workspace's next turn does after a close: the source went only once its
+	// work was applied or discarded, or by the person. A source whose record
+	// or checkpoints cannot be read is not taken as gone, and its fork's turn
+	// is refused below as before. A fork never made still needs its source.
+	if sp.Fork != nil {
+		if w := at.job.Workspace; w != nil && w.CopyClosed && !r.sourceHolds(*sp.Fork) {
+			sp.Fork = nil
 		}
 	}
 	switch {
@@ -1888,6 +1905,34 @@ func (r *Runner) prepare(ctx context.Context, at *attempt) *queue.Result {
 // worktreeRetired: a first job asked for a worktree of a repo at a commit, a
 // method retired in 0.6.12.
 const worktreeRetired = "AgentBus no longer makes a git worktree of a repo at a commit; start the session on a folder"
+
+// sourceHolds says whether the copy a fork is made from is on this runner
+// and holds the fork's checkpoint. Only a copy known gone, or known to hold
+// no such checkpoint, answers false: one that cannot be read answers true,
+// so the fork's turn is refused as it was rather than made from the folder.
+func (r *Runner) sourceHolds(f queue.Fork) bool {
+	src, err := r.loadSpace(queue.Workspace{Space: string(f.Workspace)})
+	if errors.Is(err, isolation.ErrNoSpace) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	b, ok := isolation.Get(src.Backend)
+	if !ok {
+		return true
+	}
+	list, err := b.Checkpoints(src)
+	if err != nil {
+		return true
+	}
+	for _, c := range list {
+		if c.Name == f.Checkpoint {
+			return true
+		}
+	}
+	return false
+}
 
 // forkNoSource: a workspace made from another's copy found no copy of the
 // source on this runner: it was closed or put away before the first turn ran.

@@ -256,10 +256,10 @@ func TestTokenRequiredAndNeverEchoed(t *testing.T) {
 		}
 		noToken(t, resp, body)
 	}
-	// A token of a turn's shape that is not live ended with its turn, and
-	// the 401 says so; any other wrong token gets the plain 401.
+	// A wrong token gets the plain 401: an engine's own turn token (abt_)
+	// retired in 0.6.15, so one of its shape is no turn's that ended.
 	for auth, ended := range map[string]bool{
-		"Bearer abt_" + strings.Repeat("0a", 32): true,
+		"Bearer abt_" + strings.Repeat("0a", 32): false,
 		"Bearer abt_" + strings.Repeat("0a", 31): false,
 		"Bearer abt_" + strings.Repeat("zz", 32): false,
 		"Bearer abr_r.a.1.wrong":                 false,
