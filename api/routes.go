@@ -188,7 +188,7 @@ var routes = slices.Concat([]route{
 		summary: "Start a turn",
 		doc: "Start the next turn of a session. The reply names the turn at once; every event of the turn carries its id.\n\n" +
 			"session, agent and prompt are required: the turn continues that session, in its workspace (the folder and the mode), on the agent named. " +
-			"A first turn takes three calls: POST /api/v0/workspaces, POST /api/v0/sessions, then this one. A turn token may continue any session it may read. " +
+			"A first turn takes two calls: POST /api/v0/sessions with the agent and the folder, where the agent's mode picks the workspace, then this one. Or three, naming a workspace made with POST /api/v0/workspaces. A turn token may continue any session it may read. " +
 			"The turn is queued before the reply; its turn.started, with the prompt, is stored once a runner starts it.\n\n" +
 			"A session runs on its workspace's machine for its whole life, and only that machine's runner takes its work: " +
 			"the machine is picked, and the folder typed or named, when the workspace is made.\n\n" +
@@ -554,13 +554,16 @@ var routes = slices.Concat([]route{
 	{method: "POST", path: "/api/v0/sessions", op: "createSession", action: run.ActSessionCreate,
 		tag:     "Sessions",
 		summary: "Create a session",
-		doc: "Create a session in a workspace: a conversation whose turns run there. Send workspace (from POST /api/v0/workspaces) and optionally title. The reply names the session; run its turns with POST /api/v0/turns.\n\n" +
+		doc: "Create a session: a conversation whose turns run in one workspace. Send agent and the folder (folder_ref, or folder with idempotency_key), and optionally title. AgentBus picks the workspace from the agent's mode: a copy agent gets a new copy of the folder, a sandbox agent a new Sandbox copy, and a direct agent the folder itself, in the folder's direct workspace (the oldest, or one made the first time). The reply names the session and its workspace; run its turns with POST /api/v0/turns. " +
+			"A typed folder is checked by its machine's runner first: the answer is 202 with the folder check until it is registered, and the same request sent again then makes the session.\n\n" +
+			"Or name the workspace yourself (workspace, from POST /api/v0/workspaces). With agent too, a workspace that gives the agent more room than its mode (a direct one for a copy or sandbox agent, a copy one for a sandbox agent) is refused with 409, and nothing is recorded.\n\n" +
 			"A session owns only its title and its archived view; its folder and mode are its workspace's. With idempotency_key a retry returns the same session and makes nothing new.\n\n" +
 			"A session a turn token opens reports to that turn, whoever starts its turns (an ask, a follow-up POST /api/v0/turns, a result AgentBus delivers into it): a reply is delivered to the opening turn's session as its next turn. report chooses when. done, the default: once the session's work is done, the reply of its latest turn; a turn that ends while the session still has something of its own in flight (a turn queued or running, a result delivered into it and not yet read, an ask, review or command it started that has not come back) sends nothing, and a turn that fails or is stopped with nothing in flight is delivered too. every: each turn's reply as it ends. none: nothing; read the record or register an on yourself. An agent that wants to say something midway sends it itself. " +
 			"It is an on over the session (GET /api/v0/ons lists it, by the opening turn), held to that turn's caps as POST /api/v0/ons is, and that turn may remove it with DELETE /api/v0/ons/{id}. A retry with idempotency_key makes no second one. A session the main token opens reports to no session.",
 		body: SessionRequest{},
-		replies: createReplies(ok(201, CreateSessionResponse{}, "The session."), fail(404, "No such workspace."),
-			fail(403, "A turn token with no workspace to create a session in.")),
+		replies: createReplies(ok(201, CreateSessionResponse{}, "The session."), ok(202, FolderCheck{}, "A session made from a typed folder: its machine's runner has not registered the folder yet. Send the same request again."), fail(404, "No such workspace, or this service keeps no queue."),
+			fail(403, "A turn token with no workspace to create a session in, or a workspace or folder outside its reach."), tooMany,
+			fail(503, "A typed folder's machine (the one named, or every machine) is offline: error says which. Send it again once the machine's runner runs.")),
 		// The handler checks the named workspace exists (404).
 		at:    atBody,
 		serve: plain((*API).createSession)},
