@@ -61,15 +61,19 @@ type TurnRequest struct {
 // Started is the answer to a turn's start, and to a review's.
 type Started struct {
 	Session string `json:"session" doc:"The turn's session: a new one, or the session sent. A review's is a session of its own."`
-	Turn    string `json:"turn" doc:"The turn's id. Every event of the turn carries it in turn; GET /api/v0/turns/{id} follows it from now on."`
-	State   string `json:"state" doc:"working: a runner started it. submitted: it waits behind the session's earlier turns (ahead says how many), or for a runner. It runs next, in order. A retry of a turn that has ended says how it ended: completed, failed or canceled."`
+	Turn    string `json:"turn" doc:"The turn's id. Every event of the turn carries it in turn; GET /api/v0/turns/{id} follows it from now on. For a message offered as a note: the id its turn takes if it has to run. Until it runs, and for good once it is delivered, no turn of that id shows: GET /api/v0/turns/{id} answers 404, and the turn list leaves it out."`
+	State   string `json:"state" doc:"working: a runner started it. submitted: it waits behind the session's earlier turns (ahead says how many), or for a runner. It runs next, in order. A retry of a turn that has ended says how it ended: completed, failed or canceled. For a message offered as a note (steer offered), the message's state instead, as GET /api/v0/sessions/{id}/messages/{message} says it: pending, or delivered (delivered_to names the turn given it); once it runs as a turn of its own, that turn's state."`
 	BaseURL string `json:"base_url,omitempty" doc:"The address the agent uses, <service>/s/<session>/t/<turn>. Present only when this service runs the turn itself. Absent while submitted, and since 0.6.7 on agentbus up too: every turn runs on a runner, and that runner serves its gateway (up's built-in runner is a process of its own)."`
 	// Existing marks the answer to a retry: the idempotency key had already
 	// made this turn.
 	Existing bool `json:"existing,omitempty" doc:"True when idempotency_key had already made this turn, so nothing new was made."`
-	Ahead    int  `json:"ahead,omitempty" doc:"With state submitted: how many turns of the session, working or waiting, are before this one. Absent when the turn waits only for a runner."`
+	Ahead    int  `json:"ahead,omitempty" doc:"With state submitted or pending: how many turns of the session, working or waiting, are before this one (for pending, before the turn it runs as if the note is not taken). Absent when the turn waits only for a runner."`
 	// Message is the id control gave the turn's message.
 	Message ids.MessageID `json:"message,omitempty" doc:"The id of the turn's message (m_ and 16 hex digits), made by control when the turn was asked for. Every event of the turn carries it in message, and the answer AgentBus delivers to the asker names it in origin.reply_to. A retry with the same idempotency_key answers the same id."`
+	// Steer is what became of the message's note (queue.Links.Steer).
+	Steer string `json:"steer,omitempty" doc:"Set when the session had a turn not yet ended as the message came: what became of the note AgentBus makes of it. offered: the session's working turn, when it runs on the same agent as the message, is given the message at its next main-thread model call, as a note that says who sent it. The agent decides what to do with it. The message then stays a message: no turn of its own runs or shows, and GET /api/v0/sessions/{id}/messages/{message} says delivered, with delivered_to. If that turn ends first, the message runs as the session's next turn, as without a note. too_long: no note, the message is over 2,048 bytes. not_supported: no note, the agent's harness takes none: agy (not covered yet), or shell. notes_full: no note, 20 notes wait in the session. With any of the last three the message is a queued turn, as without a note. Absent when the session was idle."`
+	// DeliveredTo, for a retry of a message given as a note.
+	DeliveredTo string `json:"delivered_to,omitempty" doc:"With state delivered: the turn that was given the message as a note."`
 }
 
 // idempotencyKey is the shape of any idempotency_key a request sends. It
@@ -273,7 +277,10 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 // answer would say running for a turn the call had only queued. A turn queued
 // behind its session's earlier turns says how many are ahead.
 func (a *API) answerCreated(w http.ResponseWriter, j queue.Job) {
-	st := Started{Session: j.Session, Turn: j.Turn, State: queue.TurnSubmitted, Message: j.Links.Message}
+	st := Started{Session: j.Session, Turn: j.Turn, State: queue.TurnSubmitted, Message: j.Links.Message, Steer: j.Links.Steer}
+	if j.Hidden() {
+		st.State = queue.MessagePending
+	}
 	if j.Session != "" {
 		var err error
 		if st.Ahead, err = a.turnsAhead(j.ID); err != nil {
@@ -425,11 +432,25 @@ func (a *API) answerStarted(w http.ResponseWriter, id string, existing bool) {
 		writeJSON(w, http.StatusAccepted, st)
 		return
 	}
+	if j.Hidden() {
+		// A message offered as a note: its state, never a turn's.
+		state, to := queue.MessageState(j)
+		st := Started{Session: j.Session, Turn: j.Turn, State: state, Existing: existing,
+			Message: j.Links.Message, Steer: j.Links.Steer, DeliveredTo: to}
+		if state == queue.MessagePending {
+			if st.Ahead, err = a.turnsAhead(j.ID); err != nil {
+				a.internal(w)
+				return
+			}
+		}
+		writeJSON(w, http.StatusAccepted, st)
+		return
+	}
 	if j.Ended != nil {
 		a.notStarted(w, j)
 		return
 	}
-	st := Started{Session: j.Session, Turn: j.Turn, State: queue.TurnSubmitted, Existing: existing, Message: j.Links.Message}
+	st := Started{Session: j.Session, Turn: j.Turn, State: queue.TurnSubmitted, Existing: existing, Message: j.Links.Message, Steer: j.Links.Steer}
 	if j.Session != "" {
 		if st.Ahead, err = a.turnsAhead(j.ID); err != nil {
 			a.internal(w)
@@ -530,7 +551,10 @@ func (a *API) stopTurn(w http.ResponseWriter, _ *http.Request, id string) {
 			writeError(w, http.StatusConflict, turnNotRunning)
 			return
 		}
-		if _, err := a.cfg.Queue.Cancel(queue.DefaultTeam, j.ID); err != nil {
+		if _, err := a.cfg.Queue.Cancel(queue.DefaultTeam, j.ID); errors.Is(err, queue.ErrClaimed) {
+			writeError(w, http.StatusConflict, noteHeld)
+			return
+		} else if err != nil {
 			a.internal(w)
 			return
 		}

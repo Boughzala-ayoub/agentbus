@@ -451,6 +451,15 @@ func (l *lazyNotes) ReturnNotes(session, turn string, notes []event.Added) {
 	}
 }
 
+func (l *lazyNotes) GaveNotes(session, turn string, notes []event.Added) {
+	l.mu.RLock()
+	n := l.n
+	l.mu.RUnlock()
+	if n != nil {
+		n.GaveNotes(session, turn, notes)
+	}
+}
+
 type service struct {
 	addr     string // the address listened on
 	shown    string // -listen with its port filled in: Go reports 0.0.0.0 as [::]
