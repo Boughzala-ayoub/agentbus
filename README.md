@@ -106,6 +106,14 @@ A Copy or Sandbox session holds its changes for you. Open the session, read what
 and press **Review** to have another model check it. Then **Apply** writes the changes into your
 folder, or **Discard** drops them.
 
+## Agents can run AgentBus too
+
+Everything the cockpit does goes through one API, and every agent gets it as a tool. An agent can
+start sessions, ask other agents, review their work, stop turns and read the record. A Direct agent
+can do this across your machine; a Copy or Sandbox agent only within its own work. Settings, saved
+agents and approvals stay yours. So a coordinator agent can run a team of agents, and the cockpit is
+where you watch, not where you have to be.
+
 ## Logins and keys
 
 - **Your tools' logins.** A turn on a subscription uses the tool's own login on the machine that
