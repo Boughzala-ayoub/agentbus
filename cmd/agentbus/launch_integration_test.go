@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,7 +48,8 @@ func fakeLaunch(dir string) {
 		}
 	}
 	cwd, _ := os.Getwd()
-	b, _ := json.Marshal(fakeReport{Args: os.Args[1:], Env: os.Environ(), Cwd: cwd})
+	in, _ := io.ReadAll(os.Stdin)
+	b, _ := json.Marshal(fakeReport{Args: os.Args[1:], Env: os.Environ(), Cwd: cwd, Stdin: string(in)})
 	p := filepath.Join(dir, strconv.Itoa(n)+".json")
 	os.WriteFile(p+".tmp", b, 0o600)
 	os.Rename(p+".tmp", p)
@@ -564,6 +566,9 @@ func runLaunchCase(t *testing.T, self string, c launchCase) string {
 			checkNoTurnVars(t, c.name, rep.Env, data)
 			for _, a := range rep.Args {
 				fmt.Fprintf(&b, "arg %s\n", mask(strconv.Quote(a)))
+			}
+			if rep.Stdin != "" {
+				fmt.Fprintf(&b, "stdin %s\n", mask(strconv.Quote(rep.Stdin)))
 			}
 			env := append([]string(nil), rep.Env...)
 			sort.Strings(env)
