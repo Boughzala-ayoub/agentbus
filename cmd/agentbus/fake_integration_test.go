@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/staysup/agentbus/harness"
+	"github.com/staysup/agentbus/proctag"
 	"github.com/staysup/agentbus/racetest"
 	"github.com/staysup/agentbus/testwait"
 )
@@ -35,6 +36,15 @@ import (
 // ABTEST_FAKE_AUTH_EXIT or ABTEST_FAKE_LOGIN_EXIT, 1 when unset; asked
 // `usage --json` (agy) it answers with ABTEST_FAKE_USAGE_*.
 func TestMain(m *testing.M) {
+	// A detached process for the process sweep's tests (sweep_xprocess_
+	// integration_test.go): first, before any other mode, since it carries
+	// the environment of the process that started it.
+	if f := os.Getenv(detachStepEnv); f != "" {
+		detachStep(f)
+	}
+	if os.Getenv(holdEnv) == "1" {
+		hold()
+	}
 	// fakeLaunch records the environment it was given, before Setenv can
 	// change it: TestLaunchGolden checks each fake got the race setting
 	// from the launcher, and a launcher that dropped it must show.
@@ -557,6 +567,19 @@ func fakeAgent() {
 			os.WriteFile(p+".tmp", []byte(fmt.Sprintf("%d %d", os.Getpid(), tool.Process.Pid)), 0o600)
 			os.Rename(p+".tmp", p)
 		}
+	}
+	// With ABTEST_FAKE_DETACH, a process that leaves the turn's tree: a
+	// session of its own, then a double fork (detach), so it has parent 1
+	// and a session whose leader is gone. Its pid goes to <dir>/<turn>.pid,
+	// named by the turn's tag in this agent's environment. The workspace's
+	// tag goes to <dir>/<turn>.ws, so a test can check a real turn carries
+	// both.
+	if d := os.Getenv("ABTEST_FAKE_DETACH"); d != "" {
+		turn := os.Getenv(proctag.Turn)
+		if os.WriteFile(filepath.Join(d, turn+".ws"), []byte(os.Getenv(proctag.Workspace)), 0o600) != nil {
+			os.Exit(1)
+		}
+		detach(filepath.Join(d, turn+".pid"), nil)
 	}
 	// With ABTEST_FAKE_HOME=1 it keeps a transcript in its config folder,
 	// as a vendor does: it reports the lines earlier turns left there, then

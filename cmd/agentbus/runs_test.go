@@ -82,6 +82,20 @@ func testKey(t *testing.T) string {
 	return "test-" + hex.EncodeToString(b)
 }
 
+// turnSuffix makes a test's turn ids its own: the process sweep stops every
+// process of this user that carries an ended turn's id (proctag), so two
+// tests that start real processes under one fixed id, in packages run side
+// by side or in two gates on one machine, would stop each other's. A test
+// adds it to each turn id it starts, and a golden masks it out.
+func turnSuffix(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return "-u" + hex.EncodeToString(b)
+}
+
 // firstTurnBody turns a one-call turn body (a folder, no session) into a turn
 // body naming a fresh session, running the 3-call flow (POST /workspaces, POST
 // /sessions) first. The folder and the sandbox mode (from isolate, default
