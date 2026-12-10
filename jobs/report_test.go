@@ -74,6 +74,24 @@ func TestRunnerReportProtocol(t *testing.T) {
 	}
 }
 
+// A take in another protocol's shape is refused for its protocol, not for
+// its shape. A protocol 5 runner sent folders on its folder takes, a field
+// protocol 6 replaced with lane, and was told its body was wrong while its
+// turn takes were told the protocol (#164).
+func TestOlderRunnerTakeWithARemovedField(t *testing.T) {
+	srv, q := newServerQ(t)
+	e := enroll(t, srv, 1)
+	code, body := raw(t, srv.URL, e.Token, "/api/v0/runner/take", `{"wait_ms":0,"protocol":5,"folders":true}`)
+	if code != 400 || !strings.Contains(body, protocolWhy) {
+		t.Fatalf("take of protocol 5 with folders: %d %s", code, body)
+	}
+	// The removed field changes what the take records no more than what it answers.
+	rn, err := q.GetRunner(queue.DefaultTeam, e.Runner.ID)
+	if err != nil || rn.Protocol != 5 || rn.ProtocolAt.IsZero() {
+		t.Fatalf("the refusal is not on the row: %+v %v", rn, err)
+	}
+}
+
 // A runner of protocol 8 is refused at register and take with a plain
 // sentence; its heartbeat keeps it seen, and the refusal is kept on its row.
 // Its body is not read as protocol 9's: an 8 runner's report has harnesses.
