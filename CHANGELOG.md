@@ -116,6 +116,9 @@ tagged but shipped as 0.3.0.
 
 ### Fixed
 
+- **OpenCode gets the prompt once, as written.** OpenCode 2.1.1 sent it to
+  the model twice, quoted, so a message sent while its turn worked never
+  reached it, and own replay never continued its sessions.
 - **The three models Codex now lists first are priced** (#292, thanks
   @faazkhn).
 - **Compaction is billed in full,** summing each step in `usage.iterations`
