@@ -704,8 +704,9 @@ func turnRecord(t *testing.T, st *store.Store, session, turn string) []string {
 	var out []string
 	for _, r := range recs {
 		var e struct {
-			Turn, Error, ErrorTail string
-			ExitCode               *int `json:"exit_code"`
+			Turn, Error string
+			ErrorTail   string `json:"error_tail"`
+			ExitCode    *int   `json:"exit_code"`
 		}
 		if json.Unmarshal(r.Data, &e) != nil || e.Turn != turn {
 			continue

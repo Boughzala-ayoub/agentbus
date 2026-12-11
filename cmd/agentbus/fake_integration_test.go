@@ -465,7 +465,12 @@ func fakeAgent() {
 			out, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			if p := os.Getenv("ABTEST_FAKE_ASKED"); p != "" {
-				os.WriteFile(p, []byte(fmt.Sprintf("%d %s", resp.StatusCode, out)), 0o600)
+				// Written whole, then renamed: a test waits for the file to
+				// exist and reads it at once, so it must never see it empty.
+				tmp := p + ".part"
+				if os.WriteFile(tmp, []byte(fmt.Sprintf("%d %s", resp.StatusCode, out)), 0o600) == nil {
+					os.Rename(tmp, p)
+				}
 			}
 		}
 	}
