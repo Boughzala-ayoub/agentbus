@@ -536,6 +536,7 @@ func TestOpenAPISchemasMatchTypes(t *testing.T) {
 		"AccessOption":   reflect.TypeFor[AccessOption](),
 		"SavedAgent":     reflect.TypeFor[SavedAgent](),
 		"AgentRequest":   reflect.TypeFor[AgentRequest](),
+		"NewAgent":       reflect.TypeFor[NewAgent](),
 		"Page":           reflect.TypeFor[Page](),
 		"TurnRequest":    reflect.TypeFor[TurnRequest](),
 		"TurnList":       reflect.TypeFor[TurnList](),
