@@ -570,6 +570,23 @@ func TestRevokeAtTheDoorClosesEventStream(t *testing.T) {
 		}
 	})
 
+	t.Run("canceled parent context writes 401 for internal recorder", func(t *testing.T) {
+		e := newEnv(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req := httptest.NewRequest("GET", e.srv.URL+"/api/v0/sessions", nil).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req, note := NoteCaller(req)
+		rec := &toolRecorder{header: http.Header{}}
+		e.api.ServeHTTP(rec, req)
+		if rec.code != http.StatusUnauthorized {
+			t.Fatalf("internal recorder status = %d body=%q, want 401", rec.code, rec.body.String())
+		}
+		if note.Kind != "" || note.KeyName != "" {
+			t.Fatalf("caller note stamped on canceled request: %+v", note)
+		}
+	})
+
 	t.Run("canceled context before stream headers sends no replay", func(t *testing.T) {
 		e := newEnv(t)
 		if _, _, err := e.store.Append(event.Event{ID: "evt_replay_1", Kind: "turn.started"}); err != nil {

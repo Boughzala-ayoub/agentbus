@@ -449,8 +449,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if g.KeyID != "" {
 		// Ended by a revoke of its key (keyRequests).
-		parent := r.Context()
-		ctx, cancel := context.WithCancel(parent)
+		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer a.keyReqs.add(g.KeyID, cancel)()
 		// Read again now that a revoke finds this request: one that landed
@@ -464,11 +463,11 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// A revoke that landed after keyActive (for example while noteKeyUse
 		// wrote last_used) canceled ctx through keyReqs; refuse before routing.
+		// Always write 401: internal call_api, MCP and app requests share the
+		// outer key request's context and treat an unwritten status 0 as OK.
 		if ctx.Err() != nil {
-			if parent.Err() == nil {
-				a.keyUse.forget(g.KeyID)
-				writeError(w, http.StatusUnauthorized, "a valid bearer token is required")
-			}
+			a.keyUse.forget(g.KeyID)
+			writeError(w, http.StatusUnauthorized, "a valid bearer token is required")
 			return
 		}
 		r = r.WithContext(ctx)
