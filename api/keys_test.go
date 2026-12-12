@@ -310,15 +310,18 @@ func TestRevokeEndsTheKeysStreamsAndCodes(t *testing.T) {
 }
 
 // revokedAtTheDoor revokes id right after the door's first KeyByHash read
-// (before ServeHTTP calls keyReqs.add) and runs onRecheck on the second
-// lookup for the same hash so the test verifies keyReqs.add ran first.
+// (before ServeHTTP calls keyReqs.add), runs onRecheck on the second lookup
+// for the same hash so the test verifies keyReqs.add ran first, and runs
+// onKeyUsed when noteKeyUse calls KeyUsed after the second lookup passes.
 type revokedAtTheDoor struct {
 	KeyStore
 	mu        sync.Mutex
 	id        string
 	hash      string
+	lookups   int
 	revoke    func()
 	onRecheck func()
+	onKeyUsed func()
 }
 
 func (s *revokedAtTheDoor) KeyByHash(hash string) (queue.Key, error) {
@@ -336,6 +339,7 @@ func (s *revokedAtTheDoor) KeyByHash(hash string) (queue.Key, error) {
 	k, err := s.KeyStore.KeyByHash(hash)
 	if err == nil && k.ID == s.id {
 		s.mu.Lock()
+		s.lookups++
 		f := s.revoke
 		if f != nil {
 			s.revoke = nil
@@ -347,6 +351,19 @@ func (s *revokedAtTheDoor) KeyByHash(hash string) (queue.Key, error) {
 		}
 	}
 	return k, err
+}
+
+func (s *revokedAtTheDoor) KeyUsed(id string, now time.Time) error {
+	if id == s.id {
+		s.mu.Lock()
+		f := s.onKeyUsed
+		s.onKeyUsed = nil
+		s.mu.Unlock()
+		if f != nil {
+			f()
+		}
+	}
+	return s.KeyStore.KeyUsed(id, now)
 }
 
 // A key revoked between ServeHTTP's first authorization read and keyReqs.add
@@ -454,6 +471,105 @@ func TestRevokeAtTheDoorClosesEventStream(t *testing.T) {
 		}
 	})
 
+	t.Run("revoked after second lookup before routing refuses GET sessions", func(t *testing.T) {
+		e := newEnv(t)
+		gone := makeKeyAs(t, e, token, "gone")
+		var code int
+		hook := &revokedAtTheDoor{
+			KeyStore: e.api.cfg.Keys,
+			id:       gone.ID,
+			onKeyUsed: func() {
+				code, _ = with(t, e, token, "DELETE", "/api/v0/keys/"+gone.ID, "")
+			},
+		}
+		e.api.cfg.Keys = hook
+		req := httptest.NewRequest("GET", e.srv.URL+"/api/v0/sessions", nil)
+		req.Header.Set("Authorization", "Bearer "+gone.Key)
+		req, note := NoteCaller(req)
+		rec := httptest.NewRecorder()
+		e.api.ServeHTTP(rec, req)
+		if code != http.StatusNoContent {
+			t.Fatalf("revoke: %d", code)
+		}
+		hook.mu.Lock()
+		lookups := hook.lookups
+		hook.mu.Unlock()
+		if lookups != 2 {
+			t.Fatalf("KeyByHash lookups = %d, want 2 (revoke must fire after second lookup)", lookups)
+		}
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("GET /api/v0/sessions after post-recheck revoke: %d %s, want 401", rec.Code, rec.Body.String())
+		}
+		if note.Kind != "" || note.KeyName != "" {
+			t.Fatalf("caller note stamped on canceled request: %+v", note)
+		}
+		if n, exists := openCount(e, gone.ID); exists {
+			t.Fatalf("revoked key still has entry in keyReqs (len %d)", n)
+		}
+		e.api.keyUse.mu.Lock()
+		_, touched := e.api.keyUse.last[gone.ID]
+		e.api.keyUse.mu.Unlock()
+		if touched {
+			t.Fatalf("canceled request left %s in keyUse", gone.ID)
+		}
+	})
+
+	t.Run("revoked after second lookup before routing refuses POST events", func(t *testing.T) {
+		e := newEnv(t)
+		sid := seenSession(t, e)
+		gone := makeKeyAs(t, e, token, "gone")
+		before := e.store.Last()
+		var code int
+		hook := &revokedAtTheDoor{
+			KeyStore: e.api.cfg.Keys,
+			id:       gone.ID,
+			onKeyUsed: func() {
+				code, _ = with(t, e, token, "DELETE", "/api/v0/keys/"+gone.ID, "")
+			},
+		}
+		e.api.cfg.Keys = hook
+		body := `{"kind":"x.review.finding","session":"` + sid + `","text":"must not append"}`
+		req := httptest.NewRequest("POST", e.srv.URL+"/api/v0/events", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+gone.Key)
+		req.Header.Set("Content-Type", "application/json")
+		req, note := NoteCaller(req)
+		rec := httptest.NewRecorder()
+		e.api.ServeHTTP(rec, req)
+		if code != http.StatusNoContent {
+			t.Fatalf("revoke: %d", code)
+		}
+		hook.mu.Lock()
+		lookups := hook.lookups
+		hook.mu.Unlock()
+		if lookups != 2 {
+			t.Fatalf("KeyByHash lookups = %d, want 2 (revoke must fire after second lookup)", lookups)
+		}
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("POST /api/v0/events after post-recheck revoke: %d %s, want 401", rec.Code, rec.Body.String())
+		}
+		if note.Kind != "" || note.KeyName != "" {
+			t.Fatalf("caller note stamped on canceled request: %+v", note)
+		}
+		recs, _, err := e.store.Page(before, store.Filter{}, 100, store.PageBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range recs {
+			if r.Kind == "x.review.finding" {
+				t.Fatalf("POST /api/v0/events appended event after key was revoked: %+v", r)
+			}
+		}
+		if n, exists := openCount(e, gone.ID); exists {
+			t.Fatalf("revoked key still has entry in keyReqs (len %d)", n)
+		}
+		e.api.keyUse.mu.Lock()
+		_, touched := e.api.keyUse.last[gone.ID]
+		e.api.keyUse.mu.Unlock()
+		if touched {
+			t.Fatalf("canceled request left %s in keyUse", gone.ID)
+		}
+	})
+
 	t.Run("canceled context before stream headers sends no replay", func(t *testing.T) {
 		e := newEnv(t)
 		if _, _, err := e.store.Append(event.Event{ID: "evt_replay_1", Kind: "turn.started"}); err != nil {
@@ -462,11 +578,10 @@ func TestRevokeAtTheDoorClosesEventStream(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		req := httptest.NewRequest("GET", e.srv.URL+"/api/v0/events?store="+e.store.ID()+"&after=0", nil).WithContext(ctx)
-		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
-		e.api.ServeHTTP(rec, req)
-		if rec.Body.Len() != 0 {
-			t.Fatalf("canceled event stream wrote replay body: %q", rec.Body.String())
+		e.api.stream(rec, req)
+		if rec.Header().Get("Content-Type") != "" || rec.Body.Len() != 0 {
+			t.Fatalf("canceled event stream wrote headers/body: ct=%q body=%q", rec.Header().Get("Content-Type"), rec.Body.String())
 		}
 	})
 }
