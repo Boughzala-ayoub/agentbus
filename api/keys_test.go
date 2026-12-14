@@ -1958,9 +1958,24 @@ func TestEveryWriteRouteRefusesRevokedKeyAtHandlerEntry(t *testing.T) {
 					t.Fatalf("MCP revoked reply = %v, want isError=true with HTTP 401", v)
 				}
 				live := makeKeyAs(t, e, token, "live-"+rt.op)
+				mcpBefore := e.store.Last()
 				code, raw := with(t, e, live.Key, rt.method, tc.path, tc.body)
-				if code != http.StatusOK || json.Unmarshal([]byte(raw), &v) != nil || dig(v, "result", "isError") == true {
-					t.Fatalf("MCP live reply: %d %s, want 200 without isError", code, raw)
+				var liveV map[string]any
+				if code != http.StatusOK || json.Unmarshal([]byte(raw), &liveV) != nil || liveV["result"] == nil || dig(liveV, "result", "isError") == true {
+					t.Fatalf("MCP live reply: %d %s, want 200 with non-error result", code, raw)
+				}
+				recs, _, err := e.store.Page(mcpBefore, store.Filter{}, 100, store.PageBytes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var storedMCP bool
+				for _, r := range recs {
+					if r.Kind == "x.test.mcp" {
+						storedMCP = true
+					}
+				}
+				if !storedMCP {
+					t.Fatalf("MCP live control succeeded (%s) but did not store x.test.mcp", raw)
 				}
 				return
 			}
@@ -2375,6 +2390,92 @@ func TestTurnTokenEventStreamEndsOnAncestorRevoke(t *testing.T) {
 			t.Fatalf("direct turn MCP self-ancestor revoke: %v, want HTTP 204 No Content", v)
 		}
 	})
+
+	t.Run("fork checkpoint wait returns 401 on ancestor revoke", func(t *testing.T) {
+		base := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return base }
+		e := newJobsEnvAt(t, clock)
+		e.api.cfg.Now = clock
+		e.api.cfg.TurnWait = time.Hour
+		const machine = "con_0123456789abcdef"
+		const ref = "fld_0123456789abcdef"
+
+		r, err := e.q.RegisterRunner(queue.DefaultTeam, "fork-runner", nil, queue.HashToken("tok-fork"),
+			&queue.Capabilities{
+				Wall:      &queue.WallReport{Engine: "srt", Levels: []string{queue.WallCopy, queue.WallSandbox}},
+				Connector: machine,
+				Inventory: &queue.Inventory{Turns: queue.Class{Total: 4}, FolderJobs: queue.Class{Total: 4}, CPUs: 4},
+				Folders:   []queue.FolderInfo{{Ref: ref, Name: "repo"}},
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb := true
+		wsID := queue.NewID("ws_")
+		sID := "s_fork_wait"
+		if _, err := e.store.AppendOnce(event.Event{ID: "wc_" + wsID, Kind: event.WorkspaceCreated, Time: base,
+			Workspace: wsID, FolderRef: ref, Machine: machine, Sandbox: &sb, Mode: store.ModeCopy}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.store.AppendOnce(event.Event{ID: "sc_" + sID, Kind: event.SessionCreated, Time: base, Session: sID, Workspace: wsID}); err != nil {
+			t.Fatal(err)
+		}
+
+		root := makeKeyAs(t, e, token, "fork-root")
+		child := makeKeyAs(t, e, root.Key, "fork-child")
+		j, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "",
+			queue.Spec{Session: ids.SessionID(sID), Workspace: ids.WorkspaceID(wsID), FolderRef: ref, Machine: machine, Isolate: true, Harness: "claude", Prompt: "run"},
+			queue.Links{KeyID: child.ID, KeyName: child.Name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, at, ok, _, err := e.q.Take(r.ID, time.Minute, queue.LaneInteractive)
+		if err != nil || !ok {
+			t.Fatalf("take fork turn: ok=%v err=%v", ok, err)
+		}
+		if _, _, err := e.q.Start(r.ID, at.ID, at.Number, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		e.api.cfg.RunnerTokens = fakeTurns(e.store, map[string]run.Grant{
+			"tok_fork_wait": {Session: sID, Turn: j.Turn, Root: sID, Policy: policy.Of(policy.Copy)},
+		})
+
+		type resp struct {
+			code int
+			body string
+		}
+		done := make(chan resp, 1)
+		go func() {
+			req := httptest.NewRequest("POST", e.srv.URL+"/api/v0/workspaces", strings.NewReader(`{"from":{}}`))
+			req.Header.Set("Authorization", "Bearer tok_fork_wait")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			e.api.ServeHTTP(rec, req)
+			done <- resp{rec.Code, rec.Body.String()}
+		}()
+
+		testwait.Until(t, "checkpoint ask queued", func() bool {
+			asks, err := e.q.AttemptCheckpoints(r.ID, at.ID, at.Number)
+			return err == nil && len(asks) > 0
+		})
+		seqBefore := e.store.Last()
+		if code, raw := with(t, e, token, "DELETE", "/api/v0/keys/"+root.ID, ""); code != http.StatusNoContent {
+			t.Fatalf("revoke fork-root: %d %s", code, raw)
+		}
+		got := testwait.Recv(t, "fork request returns 401", done)
+		if got.code != http.StatusUnauthorized {
+			t.Fatalf("POST /api/v0/workspaces canceled by ancestor revoke: %d %s, want 401", got.code, got.body)
+		}
+		recs, _, err := e.store.Page(seqBefore, store.Filter{}, 100, store.PageBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range recs {
+			if r.Kind == event.WorkspaceCreated {
+				t.Fatalf("workspace created after ancestor revoke: %+v", r)
+			}
+		}
+	})
 }
 
 // GET routes that enqueue runner jobs or append durable events must also check
@@ -2385,6 +2486,7 @@ func TestGETWorkRoutesRefuseRevokedKey(t *testing.T) {
 	clock := func() time.Time { return base }
 	e := newJobsEnvAt(t, clock)
 	e.api.cfg.Now = clock
+	e.api.cfg.TurnWait = time.Hour // never race a short wall-clock timeout under -race
 	const machine = "con_0123456789abcdef"
 	const ref = "fld_0123456789abcdef"
 

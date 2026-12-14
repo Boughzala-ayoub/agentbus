@@ -259,15 +259,19 @@ func (q *Queue) AskHome(team, machine string) (Job, error) {
 }
 
 // AskHomeBy is AskHome asked by by: checked in the same transaction as the
-// home job insert, so a caller whose chain was revoked gets ErrTreeRevoked.
+// home job cleanup and insert, so a caller whose chain was revoked gets
+// ErrTreeRevoked and changes nothing.
 func (q *Queue) AskHomeBy(team, machine string, by *By) (Job, error) {
 	// What an earlier ask left: a job its caller gave up on (cancelled)
 	// that ended since. A job another caller is about to read was never
 	// cancelled, and stays until that caller drops it.
-	if err := q.dropJobs(team, KindHome, `cancel = ?`, 1); err != nil {
-		return Job{}, err
-	}
-	job, _, err := q.create(team, KindHome, "", Spec{Machine: machine}, Links{ApplyBy: by}, nil, "", nil)
+	links := Links{ApplyBy: by}
+	job, _, err := q.createAt(team, KindHome, "", Spec{Machine: machine}, links, nil, "", nil, nil, func(tx *sql.Tx) error {
+		if err := live(tx, team, linkParents(links)); err != nil {
+			return err
+		}
+		return dropJobsTx(tx, team, KindHome, `cancel = ?`, 1)
+	})
 	return job, err
 }
 

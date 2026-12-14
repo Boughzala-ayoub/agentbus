@@ -541,6 +541,30 @@ func TestQueueWritesRefuseRevokedChain(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Seed ended+cancelled preview, home, and processes jobs BEFORE revoking
+	// root so we verify a refused call does not delete eligible old jobs.
+	seedCancelled := func(kind string, makeJob func() (Job, error)) string {
+		t.Helper()
+		j, err := makeJob()
+		if err != nil {
+			t.Fatalf("seed %s: %v", kind, err)
+		}
+		if _, err := q.Cancel(DefaultTeam, j.ID); err != nil {
+			t.Fatalf("cancel %s: %v", kind, err)
+		}
+		return j.ID
+	}
+	oldPreviewID := seedCancelled(KindPreview, func() (Job, error) {
+		j, _, _, err := q.PreviewBy(DefaultTeam, wsPreview, nil)
+		return j, err
+	})
+	oldHomeID := seedCancelled(KindHome, func() (Job, error) {
+		return q.AskHomeBy(DefaultTeam, machine, nil)
+	})
+	oldProcsID := seedCancelled(KindProcesses, func() (Job, error) {
+		return q.AskProcessesBy(DefaultTeam, machine, turnJob.Turn, nil)
+	})
+
 	// Revoke only root (not child directly): every check below must walk the chain.
 	if _, err := q.RevokeKey(DefaultTeam, root.ID, now); err != nil {
 		t.Fatal(err)
@@ -608,9 +632,20 @@ func TestQueueWritesRefuseRevokedChain(t *testing.T) {
 	if _, err := q.AskProcessesBy(DefaultTeam, machine, turnJob.Turn, revBy); !errors.Is(err, ErrTreeRevoked) {
 		t.Errorf("AskProcessesBy: %v, want ErrTreeRevoked", err)
 	}
-	for _, kind := range []string{KindFolder, KindPreview, KindHome, KindProcesses} {
-		if got, err := q.List(DefaultTeam, Filter{Kind: kind}, 10); err != nil || len(got) != 0 {
-			t.Errorf("jobs of kind %s after refused create: %d (err=%v), want 0", kind, len(got), err)
+	if got, err := q.List(DefaultTeam, Filter{Kind: KindFolder}, 10); err != nil || len(got) != 0 {
+		t.Errorf("jobs of kind %s after refused create: %d (err=%v), want 0", KindFolder, len(got), err)
+	}
+	for _, tc := range []struct {
+		kind string
+		id   string
+	}{
+		{KindPreview, oldPreviewID},
+		{KindHome, oldHomeID},
+		{KindProcesses, oldProcsID},
+	} {
+		got, err := q.List(DefaultTeam, Filter{Kind: tc.kind}, 10)
+		if err != nil || len(got) != 1 || got[0].ID != tc.id {
+			t.Errorf("jobs of kind %s after refused create: %+v (err=%v), want intact old job %s", tc.kind, got, err, tc.id)
 		}
 	}
 	if _, err := q.AskCheckpoint(DefaultTeam, turnJob.Turn); !errors.Is(err, ErrTreeRevoked) {
@@ -618,6 +653,24 @@ func TestQueueWritesRefuseRevokedChain(t *testing.T) {
 	}
 	if err := q.AskUpdate(DefaultTeam, turnJob.Turn); !errors.Is(err, ErrTreeRevoked) {
 		t.Errorf("AskUpdate: %v, want ErrTreeRevoked", err)
+	}
+
+	// Live caller (beside) still cleans up the old ended+cancelled jobs and creates new ones.
+	liveBy := &By{Kind: "person", KeyID: beside.ID}
+	if j, _, _, err := q.PreviewBy(DefaultTeam, wsPreview, liveBy); err != nil {
+		t.Errorf("live PreviewBy: %v", err)
+	} else if got, err := q.List(DefaultTeam, Filter{Kind: KindPreview}, 10); err != nil || len(got) != 1 || got[0].ID != j.ID {
+		t.Errorf("preview jobs after live PreviewBy: %+v %v, want only new %s", got, err, j.ID)
+	}
+	if j, err := q.AskHomeBy(DefaultTeam, machine, liveBy); err != nil {
+		t.Errorf("live AskHomeBy: %v", err)
+	} else if got, err := q.List(DefaultTeam, Filter{Kind: KindHome}, 10); err != nil || len(got) != 1 || got[0].ID != j.ID {
+		t.Errorf("home jobs after live AskHomeBy: %+v %v, want only new %s", got, err, j.ID)
+	}
+	if j, err := q.AskProcessesBy(DefaultTeam, machine, turnJob.Turn, liveBy); err != nil {
+		t.Errorf("live AskProcessesBy: %v", err)
+	} else if got, err := q.List(DefaultTeam, Filter{Kind: KindProcesses}, 10); err != nil || len(got) != 1 || got[0].ID != j.ID {
+		t.Errorf("processes jobs after live AskProcessesBy: %+v %v, want only new %s", got, err, j.ID)
 	}
 
 	// Self-revoke of a live key still succeeds.
