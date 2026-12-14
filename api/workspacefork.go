@@ -226,9 +226,13 @@ func (a *API) checkpointNow(w http.ResponseWriter, r *http.Request, turn string)
 			}
 			return "", false
 		case <-deadline.C:
-			if a.revoked(r) {
-				writeError(w, http.StatusUnauthorized, "a valid bearer token is required")
-				return "", false
+			if ref := callerRef(r); a.cfg.Keys != nil && ref != "" {
+				if err := a.cfg.Keys.Live(queue.DefaultTeam, ref); writeRevoked(w, err) {
+					return "", false
+				} else if err != nil {
+					a.internal(w)
+					return "", false
+				}
 			}
 			writeError(w, http.StatusGatewayTimeout, fromNowSlow)
 			return "", false

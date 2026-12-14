@@ -388,10 +388,10 @@ func writeRevoked(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-// revoked reports whether r's caller chain is no longer live.
+// revoked reports whether r's caller chain is confirmed revoked.
 func (a *API) revoked(r *http.Request) bool {
 	ref := callerRef(r)
-	return a.cfg.Keys != nil && ref != "" && a.cfg.Keys.Live(queue.DefaultTeam, ref) != nil
+	return a.cfg.Keys != nil && ref != "" && errors.Is(a.cfg.Keys.Live(queue.DefaultTeam, ref), queue.ErrTreeRevoked)
 }
 
 // keyOf is the key not revoked whose SHA-256 is sum.

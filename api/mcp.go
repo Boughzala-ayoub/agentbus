@@ -81,6 +81,10 @@ type toolResult struct {
 	// status is the HTTP status of the route a call tool reached, for the
 	// record's tool.served only.
 	status int
+	// ran is true once at least one inner route call ran past authorization
+	// (not refused with 401), so toolServed preserves Control's completion
+	// record even if an ancestor key was revoked before toolServed appends.
+	ran bool
 }
 
 // POST /api/v0/mcp
@@ -268,12 +272,12 @@ func (a *API) toolsListed(r *http.Request, list []mcpTool) {
 
 // toolServed stores the turn's tool.served for one tool call the tool server
 // answered: the tool, whether it answered with an error, and a call tool's
-// route status. Only a turn token's calls are a turn's. A call that was
-// refused as unauthorized or failed before completing any route work checks
-// caller liveness so a revoked turn cannot write events; once a tool call
-// actually completed (non-error or non-401 route status), Control always
-// records its own completion audit event even if an ancestor key was revoked
-// right afterward (including when the call itself revoked an ancestor key).
+// route status. Only a turn token's calls are a turn's. Calls refused before
+// executing any route work (res.ran == false) check caller liveness so a
+// revoked turn cannot write events; once inner route work actually ran
+// (res.ran == true), Control always records its own completion audit event
+// even if an ancestor key was revoked right afterward (including when the call
+// itself revoked an ancestor key).
 func (a *API) toolServed(r *http.Request, name string, res toolResult) {
 	g := callerOf(r)
 	if g.Turn == "" {
@@ -283,13 +287,13 @@ func (a *API) toolServed(r *http.Request, name string, res toolResult) {
 	e := event.Event{ID: newEventID(), Kind: event.ToolServed, Time: a.cfg.Now().UTC(), Session: g.Session, Turn: g.Turn,
 		ToolName: name, ToolError: &isErr, Status: res.status}
 	var err error
-	if res.IsError && (res.status == 0 || res.status == http.StatusUnauthorized) {
+	if res.ran {
+		_, _, err = a.cfg.Store.Append(e)
+	} else {
 		err = a.withLive(r, func() error {
 			_, _, err := a.cfg.Store.Append(e)
 			return err
 		})
-	} else {
-		_, _, err = a.cfg.Store.Append(e)
 	}
 	if err != nil && !errors.Is(err, queue.ErrTreeRevoked) && a.cfg.Logf != nil {
 		a.cfg.Logf("store.error what=%s", e.Kind)
@@ -361,14 +365,17 @@ func (a *API) callTool(r *http.Request, st servedTool, args map[string]any, call
 	// Through the http.Handler, as any request: the route table serves this
 	// handler, so a direct call would make the table refer to itself.
 	http.Handler(a).ServeHTTP(rec, inner)
+	ran := rec.code != http.StatusUnauthorized
 	text := strings.TrimSpace(rec.body.String())
 	if rec.code >= 400 {
-		return fail(toolStatus(rec.code) + ": " + text)
+		res := fail(toolStatus(rec.code) + ": " + text)
+		res.ran = ran
+		return res
 	}
 	if text == "" {
 		text = toolStatus(rec.code)
 	}
-	return toolResult{Content: []textContent{{"text", text}}}
+	return toolResult{Content: []textContent{{"text", text}}, ran: ran}
 }
 
 // toolRecorder keeps the answer of one tool call's request.
