@@ -471,7 +471,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Always write 401: internal call_api, MCP and app requests share the
 		// outer key request's context and treat an unwritten status 0 as OK.
 		if ctx.Err() != nil {
-			a.keyUse.forget(g.KeyID)
+			if r.Context().Err() == nil || a.revoked(r) {
+				a.keyUse.forget(g.KeyID)
+			}
 			writeError(w, http.StatusUnauthorized, "a valid bearer token is required")
 			return
 		}

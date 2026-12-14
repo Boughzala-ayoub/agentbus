@@ -1836,12 +1836,13 @@ func TestEveryWriteRouteRefusesRevokedKeyAtHandlerEntry(t *testing.T) {
 	spareKey := makeKeyAs(t, e, token, "spare-target")
 
 	type routeCase struct {
-		path      string
-		body      string
-		hdrs      map[string]string
-		retired   bool // 410 Gone route (no mutation)
-		mcp       bool // JSON-RPC envelope (200 with isError:true + HTTP 401)
-		turnToken bool // route requires a turn token (askUpdate)
+		path       string
+		body       string
+		hdrs       map[string]string
+		retired    bool // 410 Gone route (no mutation)
+		mcp        bool // JSON-RPC envelope (200 with isError:true + HTTP 401)
+		turnToken  bool // route requires a turn token (askUpdate)
+		verifyLive func(*testing.T)
 	}
 
 	cases := map[string]routeCase{
@@ -1865,23 +1866,33 @@ func TestEveryWriteRouteRefusesRevokedKeyAtHandlerEntry(t *testing.T) {
 		"POST /api/v0/runners/pending/{id}/approve":       {path: "/api/v0/runners/pending/" + loginApprove.ID + "/approve", body: `{"code":"BCDF-GHJK"}`},
 		"POST /api/v0/runners/pending/{id}/refuse":        {path: "/api/v0/runners/pending/" + loginRefuse.ID + "/refuse"},
 		"POST /api/v0/runners/{id}/remove":                {path: "/api/v0/runners/" + offlineRunner.ID + "/remove"},
-		"PUT /api/v0/runners/{id}/turns-at-once":          {path: "/api/v0/runners/" + onlineRunner.ID + "/turns-at-once", body: `{"turns_at_once":3}`},
-		"POST /api/v0/folders":                            {path: "/api/v0/folders", body: `{"folder":"/tmp","machine":"` + machine + `"}`},
-		"POST /api/v0/folder-lists":                       {path: "/api/v0/folder-lists", body: `{"machine":"` + machine + `"}`},
-		"POST /api/v0/folder-makes":                       {path: "/api/v0/folder-makes", body: `{"machine":"` + machine + `","path":"/tmp","name":"sub"}`},
-		"POST /api/v0/approvals/{id}":                     {path: "/api/v0/approvals/ap-all-routes", body: `{"decision":"once"}`},
-		"POST /api/v0/events":                             {path: "/api/v0/events", body: `{"kind":"x.test.route","session":"` + sMain + `","text":"ok"}`},
-		"POST /api/v0/mcp":                                {path: "/api/v0/mcp", body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_api","arguments":{"method":"POST","path":"/api/v0/events","body":{"kind":"x.test.mcp","session":"` + sMain + `","text":"ok"}}}}`, mcp: true},
-		"POST /api/v0/signin/codes":                       {path: "/api/v0/signin/codes"},
-		"PUT /api/v0/settings/permissions":                {path: "/api/v0/settings/permissions", body: `{}`, hdrs: map[string]string{"If-Match": "*"}},
-		"PATCH /api/v0/settings/permissions":              {path: "/api/v0/settings/permissions", body: `{}`, hdrs: map[string]string{"If-Match": "*"}},
-		"PUT /api/v0/settings/instructions":               {path: "/api/v0/settings/instructions", body: `{"text":"new instructions"}`, hdrs: map[string]string{"If-Match": "*"}},
-		"DELETE /api/v0/subscriptions/{id}":               {path: "/api/v0/subscriptions/claude"},
-		"POST /api/v0/keys":                               {path: "/api/v0/keys", body: `{"name":"created-live"}`},
-		"DELETE /api/v0/keys/{id}":                        {path: "/api/v0/keys/" + spareKey.ID},
-		"POST /api/v0/updates":                            {path: "/api/v0/updates", turnToken: true},
-		"POST /api/v0/commands":                           {path: "/api/v0/commands", body: `{}`, retired: true},
-		"POST /api/v0/commands/{id}/stop":                 {path: "/api/v0/commands/c_0123456789abcdef/stop", retired: true},
+		"PUT /api/v0/runners/{id}/turns-at-once": {
+			path: "/api/v0/runners/" + onlineRunner.ID + "/turns-at-once",
+			body: `{"turns_at_once":3}`,
+			verifyLive: func(t *testing.T) {
+				t.Helper()
+				got, err := e.q.GetRunner(queue.DefaultTeam, onlineRunner.ID)
+				if err != nil || !got.CapacitySet || got.Capacity != 3 {
+					t.Fatalf("runner capacity after live control: cap=%d set=%v err=%v, want cap=3 set=true", got.Capacity, got.CapacitySet, err)
+				}
+			},
+		},
+		"POST /api/v0/folders":               {path: "/api/v0/folders", body: `{"folder":"/tmp","machine":"` + machine + `"}`},
+		"POST /api/v0/folder-lists":          {path: "/api/v0/folder-lists", body: `{"machine":"` + machine + `"}`},
+		"POST /api/v0/folder-makes":          {path: "/api/v0/folder-makes", body: `{"machine":"` + machine + `","path":"/tmp","name":"sub"}`},
+		"POST /api/v0/approvals/{id}":        {path: "/api/v0/approvals/ap-all-routes", body: `{"decision":"once"}`},
+		"POST /api/v0/events":                {path: "/api/v0/events", body: `{"kind":"x.test.route","session":"` + sMain + `","text":"ok"}`},
+		"POST /api/v0/mcp":                   {path: "/api/v0/mcp", body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_api","arguments":{"method":"POST","path":"/api/v0/events","body":{"kind":"x.test.mcp","session":"` + sMain + `","text":"ok"}}}}`, mcp: true},
+		"POST /api/v0/signin/codes":          {path: "/api/v0/signin/codes"},
+		"PUT /api/v0/settings/permissions":   {path: "/api/v0/settings/permissions", body: `{}`, hdrs: map[string]string{"If-Match": "*"}},
+		"PATCH /api/v0/settings/permissions": {path: "/api/v0/settings/permissions", body: `{}`, hdrs: map[string]string{"If-Match": "*"}},
+		"PUT /api/v0/settings/instructions":  {path: "/api/v0/settings/instructions", body: `{"text":"new instructions"}`, hdrs: map[string]string{"If-Match": "*"}},
+		"DELETE /api/v0/subscriptions/{id}":  {path: "/api/v0/subscriptions/claude"},
+		"POST /api/v0/keys":                  {path: "/api/v0/keys", body: `{"name":"created-live"}`},
+		"DELETE /api/v0/keys/{id}":           {path: "/api/v0/keys/" + spareKey.ID},
+		"POST /api/v0/updates":               {path: "/api/v0/updates", turnToken: true},
+		"POST /api/v0/commands":              {path: "/api/v0/commands", body: `{}`, retired: true},
+		"POST /api/v0/commands/{id}/stop":    {path: "/api/v0/commands/c_0123456789abcdef/stop", retired: true},
 	}
 	for _, name := range credentials.KeyNames {
 		p := "/api/v0/subscriptions/" + name + "/key"
@@ -2001,6 +2012,9 @@ func TestEveryWriteRouteRefusesRevokedKeyAtHandlerEntry(t *testing.T) {
 			e.api.ServeHTTP(liveRec, req)
 			if liveRec.Code < 200 || liveRec.Code >= 300 {
 				t.Fatalf("%s (live control request): %d %s, want 2xx", key, liveRec.Code, liveRec.Body.String())
+			}
+			if tc.verifyLive != nil {
+				tc.verifyLive(t)
 			}
 		})
 	}
@@ -2382,12 +2396,40 @@ func TestTurnTokenEventStreamEndsOnAncestorRevoke(t *testing.T) {
 		}
 		testwait.Recv(t, "sibling SSE closed after self-ancestor revoke", closed)
 
-		// Also via MCP call_api -> DELETE /api/v0/keys/{root2.ID}.
+		// Also via MCP call_api -> DELETE /api/v0/keys/{root2.ID}: must
+		// complete with 204 AND preserve Control's tool.served completion record
+		// even though the call revoked its own ancestor key.
 		root2 := makeKeyAs(t, e, token, "self-anc-2")
-		mkDirectTurn(t, e, root2, "tok_self_mcp")
+		_, turn2 := mkDirectTurn(t, e, root2, "tok_self_mcp")
 		v := callAPI(t, e, "tok_self_mcp", "DELETE", "/api/v0/keys/"+root2.ID, "")
 		if dig(v, "result", "isError") == true || resultText(v) != "HTTP 204 No Content" {
 			t.Fatalf("direct turn MCP self-ancestor revoke: %v, want HTTP 204 No Content", v)
+		}
+		var foundServed bool
+		for _, ev := range kindEvents(t, e, event.ToolServed) {
+			if ev.Turn == turn2 && ev.ToolName == "call_api" && ev.ToolError != nil && !*ev.ToolError && ev.Status == http.StatusNoContent {
+				foundServed = true
+			}
+		}
+		if !foundServed {
+			t.Fatalf("tool.served missing for completed call_api self-ancestor revoke (turn %s)", turn2)
+		}
+
+		// Plain client disconnect on a live key must not clear its keyUse stamp.
+		liveKey := makeKeyAs(t, e, token, "live-disconnect")
+		if code, raw := with(t, e, liveKey.Key, "GET", "/api/v0/keys", ""); code != http.StatusOK {
+			t.Fatalf("live key warm-up: %d %s", code, raw)
+		}
+		cctx, ccancel := context.WithCancel(context.Background())
+		ccancel()
+		dreq := httptest.NewRequest("GET", e.srv.URL+"/api/v0/keys", nil).WithContext(cctx)
+		dreq.Header.Set("Authorization", "Bearer "+liveKey.Key)
+		e.api.ServeHTTP(httptest.NewRecorder(), dreq)
+		e.api.keyUse.mu.Lock()
+		_, stillStamped := e.api.keyUse.last[liveKey.ID]
+		e.api.keyUse.mu.Unlock()
+		if !stillStamped {
+			t.Fatalf("client disconnect on live key %s cleared its keyUse stamp", liveKey.ID)
 		}
 	})
 

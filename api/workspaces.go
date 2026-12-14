@@ -49,6 +49,14 @@ func requestHash(parts ...string) string {
 // noun by id.
 func (a *API) idempotentCreate(w http.ResponseWriter, r *http.Request, kind event.Kind, idPath, key, hash, conflict, newID string,
 	resolve func() (event.Event, bool), reply func(id string)) {
+	a.idempotentCreateWith(w, r, kind, idPath, key, hash, conflict, newID, resolve, nil, reply)
+}
+
+// idempotentCreateWith is idempotentCreate with an optional afterAppend hook
+// that runs inside the same withLive lock right after a fresh AppendForKey
+// stores the event (never calling back into the queue or key store).
+func (a *API) idempotentCreateWith(w http.ResponseWriter, r *http.Request, kind event.Kind, idPath, key, hash, conflict, newID string,
+	resolve func() (event.Event, bool), afterAppend func(id string) error, reply func(id string)) {
 	if key != "" {
 		id, hitHash, found, err := a.cfg.Store.CreatedByKey(kind, idPath, key)
 		if err != nil {
@@ -74,7 +82,10 @@ func (a *API) idempotentCreate(w http.ResponseWriter, r *http.Request, kind even
 	err := a.withLive(r, func() error {
 		var err error
 		existingID, existingHash, stored, err = a.cfg.Store.AppendForKey(e, idPath)
-		return err
+		if err != nil || !stored || afterAppend == nil {
+			return err
+		}
+		return afterAppend(newID)
 	})
 	if writeRevoked(w, err) {
 		return
@@ -1057,7 +1068,20 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	hash := requestHash(parts...)
 	id := queue.NewID("")
-	a.idempotentCreate(w, r, event.SessionCreated, "$.session", body.IdempotencyKey, hash, sessionConflict, id,
+	var boundInTx ids.AgentID
+	var boundDone bool
+	var bindAgent func(string) error
+	if body.Agent != "" {
+		bindAgent = func(sID string) error {
+			var err error
+			boundInTx, err = a.cfg.Store.SetSessionAgent(ids.SessionID(sID), body.Agent, own.Harness, a.cfg.Now())
+			if err == nil {
+				boundDone = true
+			}
+			return err
+		}
+	}
+	a.idempotentCreateWith(w, r, event.SessionCreated, "$.session", body.IdempotencyKey, hash, sessionConflict, id,
 		func() (event.Event, bool) {
 			if fromFolder {
 				p, ok := a.folderPlace(w, r, c, body)
@@ -1108,6 +1132,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request) {
 			return event.Event{ID: "sc_" + id, Kind: event.SessionCreated, Time: a.cfg.Now().UTC(),
 				Session: id, Workspace: ws.ID, Title: title, Origin: asker, ReviewsTurn: reviewsTurn, ReviewsWorkspace: reviewsWS}, true
 		},
+		bindAgent,
 		func(sID string) {
 			sWS, sTitle, ok, err := a.cfg.Store.SessionWorkspace(sID)
 			if err != nil || !ok {
@@ -1117,7 +1142,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request) {
 			// A retry runs this too, so a session recorded by a call that
 			// failed before its on was made gets it now. Each follow-up write
 			// also checks liveness: a revoke landing after session.created
-			// stops here with 401 and leaves no on or agent binding.
+			// stops here with 401 and leaves no on.
 			if err := a.reportToOpener(sID, body.Report, c, asker); writeRevoked(w, err) {
 				return
 			} else if err != nil {
@@ -1125,18 +1150,20 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if body.Agent != "" {
-				var bound ids.AgentID
-				err := a.withLive(r, func() error {
-					var err error
-					bound, err = a.cfg.Store.SetSessionAgent(ids.SessionID(sID), body.Agent, own.Harness, a.cfg.Now())
-					return err
-				})
-				if writeRevoked(w, err) {
-					return
-				}
-				if err != nil {
-					a.internal(w)
-					return
+				bound := boundInTx
+				if !boundDone {
+					err := a.withLive(r, func() error {
+						var err error
+						bound, err = a.cfg.Store.SetSessionAgent(ids.SessionID(sID), body.Agent, own.Harness, a.cfg.Now())
+						return err
+					})
+					if writeRevoked(w, err) {
+						return
+					}
+					if err != nil {
+						a.internal(w)
+						return
+					}
 				}
 				if bound != body.Agent {
 					writeError(w, http.StatusConflict, otherAgent(bound, body.Agent))
