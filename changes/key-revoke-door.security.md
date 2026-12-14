@@ -1,4 +1,3 @@
-- **Revoking an API key rejects requests and streams opened concurrently with
-  the revoke.** A request authenticated just before `DELETE /api/v0/keys/{id}`
-  (or cockpit key eviction) could register after cancellation ran and keep an
-  event stream open.
+- **A revoked API key cannot write or keep streaming**: in-flight writes
+  check the caller's key chain with the write and return 401 if revoked,
+  and open event streams stop when their key or an ancestor key is revoked.

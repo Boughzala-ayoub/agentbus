@@ -130,11 +130,16 @@ func (q *Queue) AskUpdate(team, turn string) error {
 	if base == "" && rec.Mark >= 0 {
 		return ErrNotApplicable
 	}
-	if _, err := q.db.Exec(`INSERT INTO update_asks(team, turn, asks, base) VALUES(?,?,1,?)
-		ON CONFLICT(team, turn) DO UPDATE SET asks = asks + 1`, team, turn, base); err != nil {
-		return fmt.Errorf("queue: write update ask: %w", err)
-	}
-	return nil
+	return q.tx(func(tx *sql.Tx) error {
+		if err := live(tx, team, []string{turn}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO update_asks(team, turn, asks, base) VALUES(?,?,1,?)
+			ON CONFLICT(team, turn) DO UPDATE SET asks = asks + 1`, team, turn, base); err != nil {
+			return fmt.Errorf("queue: write update ask: %w", err)
+		}
+		return nil
+	})
 }
 
 // attemptUpdate is the asks of a turn job's agent, nil when it made none.

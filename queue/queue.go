@@ -3325,7 +3325,19 @@ func (q *Queue) jobBySubject(team, turn, kinds string) (Job, error) {
 // taken or running one is marked, and its runner hears it on its next
 // heartbeat. A job that has ended is returned as it is.
 func (q *Queue) Cancel(team, id string) (Job, error) {
-	err := q.tx(func(tx *sql.Tx) error { return cancelTx(tx, team, id, nanos(q.now())) })
+	return q.CancelBy(team, id, "")
+}
+
+// CancelBy is Cancel asked by by, a key id (key_...) or turn id: checked in
+// the same transaction as the cancel, so a caller whose chain was revoked
+// first gets ErrTreeRevoked and cancels nothing.
+func (q *Queue) CancelBy(team, id, by string) (Job, error) {
+	err := q.tx(func(tx *sql.Tx) error {
+		if err := live(tx, team, []string{by}); err != nil {
+			return err
+		}
+		return cancelTx(tx, team, id, nanos(q.now()))
+	})
 	if err != nil {
 		return Job{}, err
 	}

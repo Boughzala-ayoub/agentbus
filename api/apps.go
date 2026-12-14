@@ -567,7 +567,9 @@ func (a *API) gateAppCall(r *http.Request, c *caller, st servedTool, args map[st
 	rules := c.toolRules()
 	switch dec, rule := gateway.DecideTool(rules, st.def.Name); dec {
 	case gateway.Refuse:
-		a.recordToolRefused(g, st.def.Name, args, rule)
+		if res, ok := a.recordToolRefused(r, g, st.def.Name, args, rule); !ok {
+			return false, res
+		}
 		return false, toolFail(refusedToolText(rule))
 	case gateway.Ask:
 		return a.holdToolCall(r, g, st.def.Name, args)

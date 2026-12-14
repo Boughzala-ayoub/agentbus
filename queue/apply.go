@@ -362,6 +362,12 @@ var ErrNoCopyYet = errors.New("queue: the session has no copy yet")
 // ErrMachineOffline. Each preview is a new job: the folder may have changed
 // since the last one.
 func (q *Queue) Preview(team string, wsID ids.WorkspaceID) (job Job, turn string, applies int, err error) {
+	return q.PreviewBy(team, wsID, nil)
+}
+
+// PreviewBy is Preview asked by by: checked in the same transaction as the
+// preview job insert, so a caller whose chain was revoked gets ErrTreeRevoked.
+func (q *Queue) PreviewBy(team string, wsID ids.WorkspaceID, by *By) (job Job, turn string, applies int, err error) {
 	q.applyMu.Lock()
 	defer q.applyMu.Unlock()
 	ws, ok, err := q.Workspace(team, wsID)
@@ -412,7 +418,7 @@ func (q *Queue) Preview(team string, wsID ids.WorkspaceID) (job Job, turn string
 	if !has {
 		return Job{}, "", 0, ErrAllApplied
 	}
-	p, done, applying, err := q.planApply(team, turn, nil)
+	p, done, applying, err := q.planApply(team, turn, by)
 	switch {
 	case err != nil:
 		return Job{}, turn, applies, err

@@ -14,6 +14,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/gateway"
 	"github.com/staysup/agentbus/harness"
+	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/settings"
 	"github.com/staysup/agentbus/toolreg"
 )
@@ -256,7 +258,10 @@ func (a *API) toolsListed(r *http.Request, list []mcpTool) {
 	}
 	e := event.Event{ID: newEventID(), Kind: event.ToolsListed, Time: a.cfg.Now().UTC(), Session: g.Session, Turn: g.Turn,
 		Server: harness.ToolServer, Tools: names, ToolsHidden: hidden}
-	if _, err := a.cfg.Store.AppendFirst(e); err != nil && a.cfg.Logf != nil {
+	if err := a.withLive(r, func() error {
+		_, err := a.cfg.Store.AppendFirst(e)
+		return err
+	}); err != nil && !errors.Is(err, queue.ErrTreeRevoked) && a.cfg.Logf != nil {
 		a.cfg.Logf("store.error what=%s", e.Kind)
 	}
 }
@@ -273,7 +278,10 @@ func (a *API) toolServed(r *http.Request, name string, res toolResult) {
 	isErr := res.IsError
 	e := event.Event{ID: newEventID(), Kind: event.ToolServed, Time: a.cfg.Now().UTC(), Session: g.Session, Turn: g.Turn,
 		ToolName: name, ToolError: &isErr, Status: res.status}
-	if _, _, err := a.cfg.Store.Append(e); err != nil && a.cfg.Logf != nil {
+	if err := a.withLive(r, func() error {
+		_, _, err := a.cfg.Store.Append(e)
+		return err
+	}); err != nil && !errors.Is(err, queue.ErrTreeRevoked) && a.cfg.Logf != nil {
 		a.cfg.Logf("store.error what=%s", e.Kind)
 	}
 }

@@ -60,6 +60,9 @@ var ErrTurnNotRunning = errors.New("queue: the turn is not running")
 func (q *Queue) AskCheckpoint(team, turn string) (string, error) {
 	id := NewID("cpa_")
 	err := q.tx(func(tx *sql.Tx) error {
+		if err := live(tx, team, []string{turn}); err != nil {
+			return err
+		}
 		var state string
 		err := tx.QueryRow(`SELECT a.state FROM attempts a JOIN jobs j ON j.attempt = a.id
 			WHERE j.turn = ? AND j.team = ? AND j.kind = ?`, turn, team, KindTurn).Scan(&state)

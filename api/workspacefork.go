@@ -118,7 +118,7 @@ func (a *API) createForkWorkspace(w http.ResponseWriter, r *http.Request, body W
 	}
 	hash := body.hashOr(requestHash(withMaker(parts, maker)...))
 	id := queue.NewID("ws_")
-	a.idempotentCreate(w, event.WorkspaceCreated, "$.workspace", body.IdempotencyKey, hash, fromConflict, id,
+	a.idempotentCreate(w, r, event.WorkspaceCreated, "$.workspace", body.IdempotencyKey, hash, fromConflict, id,
 		func() (event.Event, bool) {
 			ws, found, err := a.cfg.Store.Workspace(src)
 			switch {
@@ -183,6 +183,8 @@ func (a *API) createForkWorkspace(w http.ResponseWriter, r *http.Request, body W
 func (a *API) checkpointNow(w http.ResponseWriter, r *http.Request, turn string) (string, bool) {
 	ask, err := a.cfg.Queue.AskCheckpoint(queue.DefaultTeam, turn)
 	switch {
+	case writeRevoked(w, err):
+		return "", false
 	case errors.Is(err, queue.ErrTurnNotRunning):
 		writeError(w, http.StatusConflict, fromNowStopped)
 		return "", false
